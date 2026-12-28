@@ -1408,3 +1408,36 @@ func TestDeferredLoaderDescriptionsKeepTheirPromptSource(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewingEditsShowsTheDiffAndWritesNothing(t *testing.T) {
+	root := t.TempDir()
+	w, err := newWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a.txt", "b.txt"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("old\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range []string{
+		`{"path":"a.txt","old":"old","new":"new","preview":true}`,
+		`{"edits":[{"path":"a.txt","old":"old","new":"new"},{"path":"b.txt","old":"old","new":"new"}],"preview":true}`,
+	} {
+		out, err := runTool(t, w, EditFileToolName, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "+new") || !strings.Contains(out, "no file was written") {
+			t.Fatalf("preview = %q, want the diff and that nothing was written", out)
+		}
+	}
+	for _, name := range []string{"a.txt", "b.txt"} {
+		if data, err := os.ReadFile(filepath.Join(root, name)); err != nil || string(data) != "old\n" {
+			t.Fatalf("%s = %q, %v after a preview", name, data, err)
+		}
+	}
+	if _, err := runTool(t, w, EditFileToolName, `{"path":"a.txt","old":"absent","new":"new","preview":true}`); err == nil {
+		t.Fatal("previewed an edit that does not fit")
+	}
+}

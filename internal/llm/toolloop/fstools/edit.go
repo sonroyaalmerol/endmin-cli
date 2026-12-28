@@ -29,9 +29,9 @@ const (
 
 var editFileText = editFileDescription.With(map[string]any{"HiddenNote": tooldef.HiddenNote})
 
-var editFileDescription = prompt.New("toolloop/edit_file", `Replace exact text in a workspace file and return a unified diff. Prefer this over sed -i, perl -pi and rewriting whole files. Set replaceAll to replace every occurrence; expectedCount asserts how many occurrences must exist. For one edit give path, old and new. To change several places or files in one call, give edits instead, a list of such edits. They apply in order, so an edit sees the ones before it. No file is written unless every edit fits, and when a write fails the files written before it are restored and the error says what became of each.{{.HiddenNote}}`, "HiddenNote")
+var editFileDescription = prompt.New("toolloop/edit_file", `Replace exact text in a workspace file and return a unified diff. Prefer this over sed -i, perl -pi and rewriting whole files. Set replaceAll to replace every occurrence; expectedCount asserts how many occurrences must exist. For one edit give path, old and new. To change several places or files in one call, give edits instead, a list of such edits. They apply in order, so an edit sees the ones before it. No file is written unless every edit fits, and when a write fails the files written before it are restored and the error says what became of each. Set preview to check the edits and see the diff without writing any file.{{.HiddenNote}}`, "HiddenNote")
 
-var EditFileArgKeys = []string{pathKey, "old", "new", "replaceAll", "expectedCount", EditsKey}
+var EditFileArgKeys = []string{pathKey, "old", "new", "replaceAll", "expectedCount", EditsKey, "preview"}
 
 func EditFileRequiredKeys(input map[string]any) []string {
 	if _, many := input[EditsKey]; many {
@@ -50,7 +50,8 @@ type fileEdit struct {
 
 type editFileArgs struct {
 	fileEdit
-	Edits []fileEdit `json:"edits,omitempty"`
+	Edits   []fileEdit `json:"edits,omitempty"`
+	Preview bool       `json:"preview,omitempty"`
 }
 
 func EditPaths(args json.RawMessage) []string {
@@ -85,7 +86,7 @@ func EditFileTool(w Workspace) tooldef.Tool {
 	return tooldef.Tool{
 		Name:        EditFileToolName,
 		Description: editFileText,
-		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"replaceAll":{"type":"boolean"},"expectedCount":{"type":"integer","minimum":1},"edits":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,"required":["path","old","new"],"properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"replaceAll":{"type":"boolean"},"expectedCount":{"type":"integer","minimum":1}}}}}}`),
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"preview":{"type":"boolean"},"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"replaceAll":{"type":"boolean"},"expectedCount":{"type":"integer","minimum":1},"edits":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,"required":["path","old","new"],"properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"replaceAll":{"type":"boolean"},"expectedCount":{"type":"integer","minimum":1}}}}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
 				return "", err
@@ -93,6 +94,9 @@ func EditFileTool(w Workspace) tooldef.Tool {
 			var parsed editFileArgs
 			if err := tooldef.DecodeArgs(args, &parsed); err != nil {
 				return "", err
+			}
+			if parsed.Edits == nil && parsed.Preview {
+				return editFiles(ctx, w, []fileEdit{parsed.fileEdit}, true)
 			}
 			if parsed.Edits == nil {
 				return editFile(ctx, w, parsed.fileEdit)
@@ -103,7 +107,7 @@ func EditFileTool(w Workspace) tooldef.Tool {
 			if len(parsed.Edits) == 0 {
 				return "", errors.New("the list of edits is empty")
 			}
-			return editFiles(ctx, w, parsed.Edits)
+			return editFiles(ctx, w, parsed.Edits, parsed.Preview)
 		},
 	}
 }
@@ -136,7 +140,7 @@ func editFile(ctx context.Context, w Workspace, one fileEdit) (string, error) {
 	return writeEdit(ctx, resolved, one.Path, content, done.text, crlf, info.Mode().Perm(), done.hunks, done.note)
 }
 
-func editFiles(ctx context.Context, w Workspace, edits []fileEdit) (string, error) {
+func editFiles(ctx context.Context, w Workspace, edits []fileEdit, preview bool) (string, error) {
 	const refused = "no file was written, as edits[%d] failed: %w"
 	resolved := make([]string, len(edits))
 	for i, one := range edits {
@@ -173,6 +177,9 @@ func editFiles(ctx context.Context, w Workspace, edits []fileEdit) (string, erro
 		file.After = done.text
 		notes[file.Path] += done.note
 	}
+	if preview {
+		return previewReport(ctx, files, notes), nil
+	}
 	if err := transaction.Apply(ctx, files); err != nil {
 		return "", err
 	}
@@ -189,6 +196,16 @@ func editFiles(ctx context.Context, w Workspace, edits []fileEdit) (string, erro
 	}
 	reports = append(reports, fmt.Sprintf("wrote %d file(s)", written))
 	return strings.Join(reports, "\n"), nil
+}
+
+func previewReport(ctx context.Context, files []*transaction.File, notes map[string]string) string {
+	reports := make([]string, 0, len(files)+1)
+	for _, file := range files {
+		if file.Changed() {
+			reports = append(reports, editReport(ctx, file.Shown, file.Before, file.After, nil, notes[file.Path]))
+		}
+	}
+	return strings.Join(append(reports, "preview only, no file was written"), "\n")
 }
 
 func editTarget(ctx context.Context, w Workspace, one fileEdit) (string, error) {
