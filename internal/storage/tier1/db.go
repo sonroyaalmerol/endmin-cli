@@ -344,7 +344,12 @@ func contextOrRoot(ctx context.Context) context.Context {
 }
 
 func dsnFor(path string) string {
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	slashed := filepath.ToSlash(path)
+	// Without a leading slash a Windows drive would be read as the URI's host.
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	u := url.URL{Scheme: "file", Path: slashed}
 	return u.String()
 }
 

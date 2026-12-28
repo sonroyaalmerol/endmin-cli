@@ -1066,3 +1066,14 @@ func BenchmarkKVPut(b *testing.B) {
 		}
 	}
 }
+
+func TestADatabasePathNeverBecomesTheURIHost(t *testing.T) {
+	for path, want := range map[string]string{
+		"C:/Users/a b/state.db": "file:///C:/Users/a%20b/state.db",
+		"/home/a/state.db":      "file:///home/a/state.db",
+	} {
+		if got := dsnFor(path); got != want {
+			t.Errorf("dsnFor(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
