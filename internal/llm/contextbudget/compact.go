@@ -14,6 +14,7 @@ import (
 const (
 	CompactedOutput = "[earlier tool output compacted]"
 	CompactedTurns  = "[earlier turns compacted]"
+	SaidEarlier     = "The user said earlier, oldest first:"
 
 	failedLabel         = " (failed)"
 	redactedFmt         = "[secret removed: %s]"
@@ -23,6 +24,10 @@ const (
 	minCompactBytes     = 512
 	failureExcerptBytes = 1 << 10
 	sourceBytes         = 160
+	saidBytes           = 160
+	minSaidBytes        = 48
+	maxSaidBytes        = 4 << 10
+	saidMark            = "- "
 	clipSteps           = 64
 
 	roleSystem    = "system"
@@ -125,6 +130,7 @@ type compaction struct {
 	calls    map[string]llm.ToolCall
 	unsolved map[int]bool
 	turns    []turn
+	carried  []string
 	recent   int
 	newest   int
 	size     int
@@ -146,6 +152,11 @@ func (p Policy) begin(messages []llm.Message, target int) *compaction {
 	c.recent = recentTurnStart(messages, recentTurns)
 	c.newest = recentTurnStart(messages, 1)
 	c.turns = c.splitTurns()
+	for _, t := range c.turns {
+		if t.kind == compactedNote {
+			c.carried = append(c.carried, saidIn(messages[t.start].Content)...)
+		}
+	}
 	return c
 }
 
@@ -311,11 +322,64 @@ func (c *compaction) clippableBytes(i int) int {
 }
 
 func (c *compaction) drop(i int) {
-	if !slices.ContainsFunc(c.turns, func(t turn) bool { return t.dropped }) {
-		c.size += minCompactBytes - c.noteBytes()
-	}
+	before := c.noteReserve()
 	c.turns[i].dropped = true
-	c.size -= MessageBytes(c.messages[c.turns[i].start:c.turns[i].end])
+	c.size += c.noteReserve() - before - MessageBytes(c.messages[c.turns[i].start:c.turns[i].end])
+}
+
+func (c *compaction) noteReserve() int {
+	dropped, said := false, len(c.carried) > 0
+	for _, t := range c.turns {
+		dropped = dropped || t.dropped
+		said = said || t.dropped && t.kind == userMessage
+	}
+	switch {
+	case !dropped:
+		return c.noteBytes()
+	case said:
+		return minCompactBytes + c.saidBudget()
+	}
+	return minCompactBytes
+}
+
+func (c *compaction) saidBudget() int { return min(c.target/8, maxSaidBytes) }
+
+func saidIn(note string) []string {
+	_, list, _ := strings.Cut(note, "\n"+SaidEarlier+"\n")
+	var said []string
+	for line := range strings.SplitSeq(list, "\n") {
+		text, ok := strings.CutPrefix(line, saidMark)
+		if !ok {
+			break
+		}
+		said = append(said, text)
+	}
+	return said
+}
+
+func (c *compaction) said() string {
+	lines := slices.Clone(c.carried)
+	for _, t := range c.turns {
+		if t.dropped && t.kind == userMessage {
+			lines = append(lines, base.OneLine(base.ClipBytes(c.policy.screen(conversationSource, c.messages[t.start].Content), saidBytes)))
+		}
+	}
+	room := c.saidBudget() - len(SaidEarlier) - 2
+	if len(lines) > 0 {
+		width := max(minSaidBytes, room/len(lines)-len(saidMark)-len("…\n"))
+		for i := range lines {
+			lines[i] = base.ClipBytes(lines[i], width)
+		}
+	}
+	first := len(lines)
+	for first > 0 && room >= len(lines[first-1])+len(saidMark)+1 {
+		first--
+		room -= len(lines[first]) + len(saidMark) + 1
+	}
+	if first == len(lines) {
+		return ""
+	}
+	return SaidEarlier + "\n" + saidMark + strings.Join(lines[first:], "\n"+saidMark) + "\n"
 }
 
 func (c *compaction) noteBytes() int {
@@ -352,7 +416,7 @@ func (c *compaction) withoutDropped() []llm.Message {
 			writeTranscript(&transcript, message)
 		}
 	}
-	kept[note].Content = lostImages(CompactedTurns, images) + "\n" + strings.TrimSpace(c.policy.saveAndClip(conversationSource, transcript.String(), 0))
+	kept[note].Content = lostImages(CompactedTurns, images) + "\n" + c.said() + strings.TrimSpace(c.policy.saveAndClip(conversationSource, transcript.String(), 0))
 	return kept
 }
 

@@ -379,3 +379,29 @@ func TestReplayedReasoningCountsAgainstTheWindow(t *testing.T) {
 		t.Fatalf("reasoning used %d bytes, want 8000", got)
 	}
 }
+
+func TestDroppedUserMessagesLeaveTheirWordsAcrossCompactions(t *testing.T) {
+	useSpill(t)
+	history := []llm.Message{{Role: "system", Content: "You are a worker."}, {Role: "user", Content: "Refactor authentication."}, {Role: "user", Content: "Keep the public API. " + strings.Repeat("detail ", 80)}}
+	grow := func(turns int) {
+		for i := range turns {
+			history = append(history, llm.Message{Role: "user", Content: fmt.Sprintf("note %d %s", i, strings.Repeat("y", 600))})
+		}
+		history = append(history, readTurn(turns, outputBytes)...)
+	}
+	const target = 8000
+	for round := range 2 {
+		grow(16 - 8*round)
+		history = contextbudget.Policy{}.Compact(history, target)
+		if size := contextbudget.MessageBytes(history); size > target {
+			t.Fatalf("round %d leaves %d bytes, want at most %d", round, size, target)
+		}
+		all := strings.Join(contents(history), "\n")
+		if !strings.Contains(all, contextbudget.SaidEarlier) || strings.Count(all, contextbudget.CompactedTurns) != 1 {
+			t.Fatalf("round %d kept %q, want one note with what the user said", round, all)
+		}
+		if round == 0 && !strings.Contains(all, "- Keep the public API.") {
+			t.Fatalf("round %d lost the constraint: %q", round, all)
+		}
+	}
+}
