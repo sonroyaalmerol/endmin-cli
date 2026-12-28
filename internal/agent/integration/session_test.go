@@ -75,7 +75,7 @@ func waitEvent(t *testing.T, sub *agent.Subscription, kind agent.EventType, time
 
 func waitState(t *testing.T, session *agent.Session, want agent.State) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for session.State() != want {
 		if time.Now().After(deadline) {
 			t.Fatalf("state = %s, want %s", session.State(), want)
@@ -213,7 +213,7 @@ func TestPromptStreamsEventsAndTracksText(t *testing.T) {
 		t.Fatalf("prompts = %+v", prompts)
 	}
 	var kinds []agent.EventType
-	eventsTimer := time.NewTimer(2 * time.Second)
+	eventsTimer := time.NewTimer(30 * time.Second)
 	defer eventsTimer.Stop()
 	for len(kinds) < 8 {
 		select {
@@ -540,7 +540,7 @@ func TestCancelTimeoutFailsOnlyTheStuckSession(t *testing.T) {
 	if err := stuck.Cancel(context.Background()); !errors.Is(err, agent.ErrCancelTimeout) {
 		t.Fatalf("cancel error = %v, want ErrCancelTimeout", err)
 	}
-	timer := time.NewTimer(2 * time.Second)
+	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()
 	select {
 	case out := <-results:

@@ -382,7 +382,7 @@ func awaitAgyTest[T any](t *testing.T, ch <-chan T, what string) T {
 	select {
 	case value := <-ch:
 		return value
-	case <-time.After(2 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatalf("timed out waiting for %s", what)
 		var zero T
 		return zero

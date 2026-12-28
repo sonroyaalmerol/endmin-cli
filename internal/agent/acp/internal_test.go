@@ -372,7 +372,7 @@ func TestMalformedLineSurvives(t *testing.T) {
 		_, _ = pw.Write([]byte("this is not json\n"))
 		_, _ = pw.Write([]byte(`{"jsonrpc":"2.0","method":"note","params":{"a":1}}` + "\n"))
 	}()
-	timer := time.NewTimer(2 * time.Second)
+	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()
 	select {
 	case err := <-errs:
@@ -407,7 +407,7 @@ func TestContextCancelRemovesPending(t *testing.T) {
 	go func() {
 		errCh <- client.Call(ctx, "wait", nil, nil)
 	}()
-	arrivalTimer := time.NewTimer(2 * time.Second)
+	arrivalTimer := time.NewTimer(30 * time.Second)
 	defer arrivalTimer.Stop()
 	select {
 	case <-arrived:

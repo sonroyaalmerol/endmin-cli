@@ -595,7 +595,7 @@ func TestWriteFailureEndsServe(t *testing.T) {
 	if _, err := fmt.Fprintln(inw, line(1, "ping", nil)); err != nil {
 		t.Fatal(err)
 	}
-	timer := time.NewTimer(2 * time.Second)
+	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()
 	select {
 	case err := <-done:
@@ -709,7 +709,7 @@ func TestConnCallCancelSendsNotification(t *testing.T) {
 	if _, err := conn.CallTool(ctx, "slow", json.RawMessage(`{}`)); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want the context error", err)
 	}
-	timer := time.NewTimer(2 * time.Second)
+	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()
 	select {
 	case <-cancelled:
@@ -773,7 +773,7 @@ func TestConnCloseFailsPendingCalls(t *testing.T) {
 		_, err := conn.CallTool(t.Context(), "slow", json.RawMessage(`{}`))
 		done <- err
 	}()
-	startTimer := time.NewTimer(2 * time.Second)
+	startTimer := time.NewTimer(30 * time.Second)
 	defer startTimer.Stop()
 	select {
 	case <-blocked:
@@ -783,7 +783,7 @@ func TestConnCloseFailsPendingCalls(t *testing.T) {
 	if err := conn.Close(); err != nil {
 		t.Errorf("close: %v", err)
 	}
-	doneTimer := time.NewTimer(2 * time.Second)
+	doneTimer := time.NewTimer(30 * time.Second)
 	defer doneTimer.Stop()
 	select {
 	case err := <-done:

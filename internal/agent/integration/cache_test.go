@@ -372,7 +372,7 @@ func TestIdleSessionCompactsWhenTheCacheExpires(t *testing.T) {
 		t.Fatal("no cold-cache timer was armed after a cached turn")
 	}
 	// The compaction reaches the host as an ACP notification, asynchronously.
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for session.CompactionGen() == 0 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}

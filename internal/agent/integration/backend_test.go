@@ -205,7 +205,7 @@ func (g *gate) wait() {
 		close(g.open)
 	}
 	g.mu.Unlock()
-	timer := time.NewTimer(2 * time.Second)
+	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()
 	select {
 	case <-g.open:

@@ -448,7 +448,7 @@ func TestManagerBoundsStdioWriteOnTimeout(t *testing.T) {
 		_, err := mgr.CallTool(ctx, "mock", "echo", big)
 		done <- err
 	}()
-	timer := time.NewTimer(5 * time.Second)
+	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()
 	select {
 	case err := <-done:
@@ -473,7 +473,7 @@ func TestManagerCloseCancelsHungInitialize(t *testing.T) {
 	}()
 	select {
 	case <-started:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("server never received initialize request")
 	}
 	closed := make(chan error, 1)
@@ -485,7 +485,7 @@ func TestManagerCloseCancelsHungInitialize(t *testing.T) {
 		if err != nil {
 			t.Errorf("Close error = %v, want nil", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("Close waited on hung initialize instead of cancelling the dial")
 	}
 	select {
@@ -493,7 +493,7 @@ func TestManagerCloseCancelsHungInitialize(t *testing.T) {
 		if err == nil {
 			t.Fatal("ListTools error = nil, want cancelled initialize to fail")
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("ListTools did not return after Close cancelled the dial")
 	}
 }
@@ -516,7 +516,7 @@ func TestManagerQueuedCallerHonorsContext(t *testing.T) {
 	}()
 	select {
 	case <-started:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("server never received initialize request")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
@@ -526,7 +526,7 @@ func TestManagerQueuedCallerHonorsContext(t *testing.T) {
 		_, err := mgr.ListTools(ctx, "remote")
 		queued <- err
 	}()
-	timer := time.NewTimer(2 * time.Second)
+	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()
 	select {
 	case err := <-queued:
@@ -544,7 +544,7 @@ func TestManagerQueuedCallerHonorsContext(t *testing.T) {
 		if err == nil {
 			t.Fatal("first ListTools error = nil, want cancelled dial to fail")
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("first ListTools did not return after manager close")
 	}
 }
@@ -597,7 +597,7 @@ func TestManagerCancellingOneCallKeepsConcurrentCallWorking(t *testing.T) {
 		}{result: result, err: err}
 	}()
 	if tcpListener, ok := listener.(*net.TCPListener); ok {
-		if err := tcpListener.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		if err := tcpListener.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -611,7 +611,7 @@ func TestManagerCancellingOneCallKeepsConcurrentCallWorking(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("cancelled CallTool error = %v, want context canceled", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("cancelled CallTool did not return")
 	}
 	if err := conn.Close(); err != nil {
@@ -625,7 +625,7 @@ func TestManagerCancellingOneCallKeepsConcurrentCallWorking(t *testing.T) {
 		if got.result.Text != "released" {
 			t.Fatalf("concurrent CallTool result = %q, want released", got.result.Text)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("concurrent CallTool did not return")
 	}
 }

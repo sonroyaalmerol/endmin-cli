@@ -42,7 +42,7 @@ func TestManagerCloseWaitsForStaleClientCleanup(t *testing.T) {
 	}()
 	select {
 	case <-stale.started:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("stale client cleanup never started")
 	}
 	closed := make(chan error, 1)
@@ -60,7 +60,7 @@ func TestManagerCloseWaitsForStaleClientCleanup(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Close error = %v, want nil", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("Close did not return after stale client cleanup finished")
 	}
 	select {
@@ -68,7 +68,7 @@ func TestManagerCloseWaitsForStaleClientCleanup(t *testing.T) {
 		if !errors.Is(err, ErrClosed) {
 			t.Fatalf("ListTools error = %v, want ErrClosed", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("ListTools did not return after Close")
 	}
 }

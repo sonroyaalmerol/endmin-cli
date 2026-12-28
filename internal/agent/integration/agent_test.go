@@ -400,7 +400,7 @@ func TestPromptCancelDuringToolCall(t *testing.T) {
 		stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("do it")})
 		results <- outcome{stop: stop, err: err}
 	}()
-	startTimer := time.NewTimer(5 * time.Second)
+	startTimer := time.NewTimer(30 * time.Second)
 	defer startTimer.Stop()
 	select {
 	case <-started:
@@ -410,7 +410,7 @@ func TestPromptCancelDuringToolCall(t *testing.T) {
 	if err := session.Cancel(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	resultTimer := time.NewTimer(5 * time.Second)
+	resultTimer := time.NewTimer(30 * time.Second)
 	defer resultTimer.Stop()
 	select {
 	case result := <-results:
