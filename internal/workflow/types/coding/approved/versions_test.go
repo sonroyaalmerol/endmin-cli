@@ -52,14 +52,14 @@ func (p project) read(name string) Versions {
 
 func (p project) approve(name string) {
 	p.t.Helper()
-	if err := p.read(name).Keep(p.store, p.run); err != nil {
+	if err := p.read(name).Keep(p.store, p.run, Reviewed); err != nil {
 		p.t.Fatal(err)
 	}
 }
 
 func (p project) since(name string) (string, []string) {
 	p.t.Helper()
-	diff, unseen, err := p.read(name).Diff(p.store, p.run, []string{name})
+	diff, unseen, err := p.read(name).Diff(p.store, p.run, Reviewed, []string{name})
 	if err != nil {
 		p.t.Fatal(err)
 	}

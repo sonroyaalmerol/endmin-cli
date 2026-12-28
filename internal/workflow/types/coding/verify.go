@@ -23,6 +23,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/approved"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/evidence"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/rules"
 )
@@ -360,7 +361,18 @@ func ReadChangeNote(store workflow.Store, path string) (string, error) {
 }
 
 func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
-	return e.evidence.WorkflowCheck(ctx, raw)
+	marker, live := e.liveMarker()
+	if !live || marker.Stage != workflow.StageExecute {
+		return e.evidence.WorkflowCheck(ctx, raw)
+	}
+	checked, readErr := e.lookAt(ctx, marker.ID)
+	res, err := e.evidence.WorkflowCheck(ctx, raw)
+	if err == nil && readErr == nil && evidence.Recorded(res) {
+		if err := checked.Keep(e.store, marker.ID, approved.Checked); err != nil {
+			e.host.Notify(spec.LevelWarning, fmt.Sprintf(checkedFailedFmt, err))
+		}
+	}
+	return res, err
 }
 
 func (e *Engine) workflowEvidence(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {

@@ -1,5 +1,5 @@
-// Package approved keeps what an approved pass review saw of each file, so the
-// next review is shown only what changed after it.
+// Package approved keeps what an approved pass review or a recorded check saw of
+// each file, so a later look is shown only what changed after it.
 package approved
 
 import (
@@ -17,13 +17,18 @@ import (
 )
 
 const (
-	noteDir         = "approved"
+	Reviewed Mark = "approved"
+	Checked  Mark = "checked"
+
 	present         = 'r'
 	executable      = 'x'
 	unavailable     = '?'
 	absent          = '-'
 	maxVersionBytes = 1 << 20
 )
+
+// Mark is the event whose view of the files is kept.
+type Mark string
 
 type Versions map[string][]byte
 
@@ -56,16 +61,16 @@ func Read(root string, files []string) (Versions, error) {
 	return versions, nil
 }
 
-func (v Versions) Keep(store workflow.Store, run string) error {
+func (v Versions) Keep(store workflow.Store, run string, mark Mark) error {
 	for file, version := range v {
-		if _, err := store.WriteNote(run, noteName(file), string(version)); err != nil {
+		if _, err := store.WriteNote(run, mark.note(file), string(version)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (v Versions) Diff(store workflow.Store, run string, files []string) (diff string, unseen []string, err error) {
+func (v Versions) Diff(store workflow.Store, run string, mark Mark, files []string) (diff string, unseen []string, err error) {
 	before, after := map[string]git.Blob{}, map[string]git.Blob{}
 	blobs := map[plumbing.Hash][]byte{}
 	add := func(side map[string]git.Blob, file string, version []byte) {
@@ -86,7 +91,7 @@ func (v Versions) Diff(store workflow.Store, run string, files []string) (diff s
 			unseen = append(unseen, file)
 			continue
 		}
-		seen, err := store.ReadFile(filepath.Join(store.RunDir(run), noteName(file)))
+		seen, err := store.ReadFile(filepath.Join(store.RunDir(run), mark.note(file)))
 		if errors.Is(err, fs.ErrNotExist) {
 			unseen = append(unseen, file)
 			continue
@@ -108,6 +113,7 @@ func (v Versions) Diff(store workflow.Store, run string, files []string) (diff s
 func known(version []byte) bool {
 	return len(version) > 0 && (version[0] == present || version[0] == executable || version[0] == absent)
 }
-func noteName(file string) string {
-	return filepath.Join(noteDir, progress.Key(file))
+
+func (m Mark) note(file string) string {
+	return filepath.Join(string(m), progress.Key(file))
 }

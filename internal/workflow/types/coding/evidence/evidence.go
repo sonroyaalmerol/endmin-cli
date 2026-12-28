@@ -59,6 +59,7 @@ const (
 	evidenceKindMutation  = "mutation"
 	mutationSnippetCap    = 512
 	evidenceRecordExt     = ".json"
+	recordedMark          = "\n\nevidence: "
 	reviewMutationCap     = 8
 	evidenceDirRel        = workflow.EvidenceDir
 	evidenceApprovalName  = "approval.json"
@@ -695,7 +696,21 @@ func checkResult(rec evidenceRecord, text string) adapter.ToolResult {
 	if rec.Delta != nil {
 		text += "\n\n" + rec.Delta.Summary()
 	}
-	return adapter.ToolResult{Text: text + "\n\nevidence: " + rec.ID}
+	return adapter.ToolResult{Text: text + recordedMark + rec.ID}
+}
+
+// Recorded says whether a check's answer names the record it left.
+func Recorded(res adapter.ToolResult) bool {
+	return !res.IsError && strings.Contains(res.Text, recordedMark)
+}
+
+// Verification describes the run's latest check against the current tree.
+func (r *Recorder) Verification(ctx context.Context, runID string) []string {
+	record, ok := r.latestCheckRecord(runID)
+	if !ok {
+		return nil
+	}
+	return r.describeCheck(ctx, runID, record)
 }
 
 func evidenceSummary(rec evidenceRecord, report checks.Report, delta *checks.Delta) string {
@@ -1199,6 +1214,10 @@ func (r *Recorder) WorkingChecks(ctx context.Context, runID string, data []byte)
 	if err := json.Unmarshal(data, &record); err != nil || record.Kind != evidenceKindCheck || record.Run != runID {
 		return []string{"UNKNOWN check record is invalid. Run workflow_check again."}
 	}
+	return r.describeCheck(ctx, runID, record)
+}
+
+func (r *Recorder) describeCheck(ctx context.Context, runID string, record evidenceRecord) []string {
 	if record.Timed || record.Report == nil || len(record.Report.Results) == 0 {
 		return []string{"INCOMPLETE " + record.ID + ". Run workflow_check again."}
 	}

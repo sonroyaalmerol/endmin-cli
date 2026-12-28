@@ -80,7 +80,7 @@ func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed
 		}
 	})
 	if pending == "" {
-		saveErr = errors.Join(saveErr, seen.Keep(e.store, run))
+		saveErr = errors.Join(saveErr, seen.Keep(e.store, run, approved.Reviewed))
 	}
 	return saveErr
 }
@@ -90,7 +90,7 @@ func (e *Engine) passDiff(ctx context.Context, run string, files []string) (appr
 	if err != nil {
 		return nil, "", err
 	}
-	since, unseen, err := now.Diff(e.store, run, files)
+	since, unseen, err := now.Diff(e.store, run, approved.Reviewed, files)
 	if err != nil {
 		return nil, "", err
 	}

@@ -327,6 +327,8 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 			result.Text += rules.Open(rules.CheckFmt, e.impl.deps.rules.Findings(ctx, marker.ID))
 		}
 		return result, err
+	case ToolWorkflowDelta:
+		return e.workflowDelta(ctx, params)
 	case ToolWorkflowEvidence:
 		return e.workflowEvidence(ctx, params)
 	case glossarytool.Name:
@@ -715,9 +717,9 @@ func ToolSets(desc adapter.Description) (all, active []string) {
 	return all, active
 }
 
-var exposedToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolWorkflowControl, ToolWorkflowHandoff, memorytool.HandoffName, ToolWorkflowCheck, ToolWorkflowEvidence, memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolCodeDependency, ToolCodeReferences, ToolCodeImplementations, ToolCodeDiagnostics, ToolCodeRename, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName}
+var exposedToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolWorkflowControl, ToolWorkflowHandoff, memorytool.HandoffName, ToolWorkflowCheck, ToolWorkflowEvidence, ToolWorkflowDelta, memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolCodeDependency, ToolCodeReferences, ToolCodeImplementations, ToolCodeDiagnostics, ToolCodeRename, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName}
 
-var ownToolNames = []string{browser.Name, design.Name, glossarytool.Name, memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", memorytool.HandoffName, "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolCodeDependency, ToolCodeReferences, ToolCodeImplementations, ToolCodeDiagnostics, ToolCodeRename, ToolDiscoverWorkerName}
+var ownToolNames = []string{browser.Name, design.Name, glossarytool.Name, memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", memorytool.HandoffName, "workflow_check", "workflow_evidence", ToolWorkflowDelta, "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolCodeDependency, ToolCodeReferences, ToolCodeImplementations, ToolCodeDiagnostics, ToolCodeRename, ToolDiscoverWorkerName}
 
 func ownTool(name string) (string, bool) {
 	if slices.Contains(exposedToolNames, name) {
@@ -895,6 +897,14 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 			Description:   ToolWorkflowCheckDesc.Text(),
 			DefaultActive: inactive(),
 			Parameters:    json.RawMessage(schemaWorkflowCheck),
+		},
+		{
+			Name:          ToolWorkflowDelta,
+			Label:         ToolWorkflowDeltaLabel,
+			Description:   ToolWorkflowDeltaDesc.Text(),
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaWorkflowDelta),
+			ExecutionMode: adapter.ExecutionParallel,
 		},
 		{
 			Name:          ToolWorkflowEvidence,
@@ -1299,7 +1309,7 @@ var stageAccess = access.Must(access.Rule[gate]{In: executing, Changes: access.A
 	access.Rule[gate]{In: access.Every, Tools: []string{toolloop.RunScriptToolName}, Check: onlyExecuteChanges(runScriptWrites, toolloop.RunScriptToolName+" with write=true is only allowed in the Execute stage; run read-only here or move writes to Execute"), Changes: runScriptWrites, Leaves: executing},
 	access.Rule[gate]{In: access.Every, Tools: append(append([]string{
 		memorytool.HandoffName, memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName, browser.Name,
-	}, codeTools...), append(EveryStage, ToolWorkflowCheck, ToolWorkflowEvidence, ToolWorkflowHandoff, ToolWorkflowControl)...)},
+	}, codeTools...), append(EveryStage, ToolWorkflowCheck, ToolWorkflowEvidence, ToolWorkflowDelta, ToolWorkflowHandoff, ToolWorkflowControl)...)},
 )
 
 func changes(ev adapter.ToolCallEvent) bool {
