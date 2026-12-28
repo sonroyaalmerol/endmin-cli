@@ -23,7 +23,7 @@ const (
 // The facts of runs that prompts state, registered from the code that
 // decides them.
 func init() {
-	prompt.Tools(AskUserTool, TodoTool, ReadMoreTool)
+	prompt.Tools(AskUserTool, TodoTool, ReadMoreTool, ContextInspectTool)
 	prompt.Value("CommitLines", CommitLines)
 	prompt.Value("DesignQuestions", designQuestions)
 	prompt.Value("AskOptionsMin", askOptionsMin)

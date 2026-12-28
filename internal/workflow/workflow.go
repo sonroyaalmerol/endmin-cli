@@ -525,6 +525,9 @@ const TodoTool = "todo"
 // ReadMoreTool reads the next part of a tool result that came in parts.
 const ReadMoreTool = "read_more"
 
+// ContextInspectTool shows where the run stands, on request.
+const ContextInspectTool = "context_inspect"
+
 // ReadMorePartBytes is how much of a long result one part holds, read with
 // read_more, with room left for what is said around it under agy's 10 KiB.
 const ReadMorePartBytes = 9000

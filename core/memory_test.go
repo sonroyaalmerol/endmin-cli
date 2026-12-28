@@ -423,3 +423,11 @@ func TestSwitchPromptReinjectsMemory(t *testing.T) {
 		t.Fatalf("switch prompt dropped the original prompt:\n%s", prompt)
 	}
 }
+
+func TestAModelCanAskWhereTheRunStands(t *testing.T) {
+	f, _ := steeredResearch(t, nil)
+	got := f.callTool(t, workflow.ContextInspectTool, map[string]any{})
+	if !strings.Contains(got, working.Open) || !strings.Contains(got, correction) {
+		t.Fatalf("context = %q, want the working context with the correction", got)
+	}
+}

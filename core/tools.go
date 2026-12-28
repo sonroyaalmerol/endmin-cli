@@ -110,7 +110,7 @@ const (
 	TodoToolName    = workflow.TodoTool
 )
 
-var PassthroughToolNames = []string{AskUserToolName, toolloop.WebFetchToolName, TodoToolName, toolloop.WebSearchToolName, guidance.ReadSkillName, workflow.ReadMoreTool, results.Search, results.Read}
+var PassthroughToolNames = []string{AskUserToolName, toolloop.WebFetchToolName, TodoToolName, toolloop.WebSearchToolName, guidance.ReadSkillName, workflow.ReadMoreTool, workflow.ContextInspectTool, results.Search, results.Read}
 
 type askUserArgs struct {
 	Question string   `json:"question"`
@@ -134,6 +134,7 @@ func newPassthrough(h *Host, client *toolloop.WebClient) map[string]toolloop.Too
 	tools[AskUserToolName] = askUserTool(h)
 	tools[TodoToolName] = todoTool(h)
 	tools[workflow.ReadMoreTool] = h.pages.ReadMoreTool()
+	tools[workflow.ContextInspectTool] = contextInspectTool(h)
 	for _, tool := range h.observations.Tools(h.resultScope) {
 		tools[tool.Name] = tool
 	}
@@ -142,9 +143,31 @@ func newPassthrough(h *Host, client *toolloop.WebClient) map[string]toolloop.Too
 }
 
 var (
-	askUserDescription = prompt.New("core/ask_user", `Ask the operator one question and wait for the answer. With options the operator picks one or types their own answer, so give {{.AskOptionsMin}} to {{.AskOptionsMax}} short, distinct options with the recommended one first; without options the answer is free text. Ask only when a decision is genuinely the operator's to make and the request, the repository and sensible defaults do not settle it: never to ask permission to continue or to confirm a plan you can carry out. Write the question so it stands on its own.`)
-	todoDescription    = prompt.New("core/todo", `Replace the operator-visible todo list. Each item has a title and a status of {{val "todo" "items.status" "pending"}}, {{val "todo" "items.status" "in_progress"}} or {{val "todo" "items.status" "done"}}.`)
+	askUserDescription        = prompt.New("core/ask_user", `Ask the operator one question and wait for the answer. With options the operator picks one or types their own answer, so give {{.AskOptionsMin}} to {{.AskOptionsMax}} short, distinct options with the recommended one first; without options the answer is free text. Ask only when a decision is genuinely the operator's to make and the request, the repository and sensible defaults do not settle it: never to ask permission to continue or to confirm a plan you can carry out. Write the question so it stands on its own.`)
+	contextInspectDescription = prompt.New("core/context_inspect", `Show what this run has on record now: the objective, corrections, decisions, pending plan steps, changed files, latest checks, open findings and the tokens left. Use it when you are unsure what still holds, instead of reading the run's files again. Search earlier tool results with {{tool "history_search"}}.`)
+	todoDescription           = prompt.New("core/todo", `Replace the operator-visible todo list. Each item has a title and a status of {{val "todo" "items.status" "pending"}}, {{val "todo" "items.status" "in_progress"}} or {{val "todo" "items.status" "done"}}.`)
 )
+
+var errNoWorkingContext = errors.New("no workflow stage is running in this conversation, so there is nothing on record")
+
+func contextInspectTool(h *Host) toolloop.Tool {
+	return toolloop.Tool{
+		Name:        workflow.ContextInspectTool,
+		Description: contextInspectDescription.Text(),
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`),
+		Parallel:    true,
+		Run: func(ctx context.Context, _ json.RawMessage) (string, error) {
+			block, err := h.driver.WorkingContext(ctx, h.steeredInStage())
+			if err != nil {
+				return "", err
+			}
+			if block == "" {
+				return "", errNoWorkingContext
+			}
+			return block, nil
+		},
+	}
+}
 
 func askUserTool(h *Host) toolloop.Tool {
 	return toolloop.Tool{

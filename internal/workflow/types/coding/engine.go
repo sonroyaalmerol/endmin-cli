@@ -1002,7 +1002,7 @@ var (
 	executing = access.In(workflow.StageExecute)
 )
 
-var EveryStage = []string{guidance.ReadSkillName, workflow.AskUserTool, workflow.TodoTool, workflow.ReadMoreTool, results.Search, results.Read}
+var EveryStage = []string{guidance.ReadSkillName, workflow.AskUserTool, workflow.TodoTool, workflow.ReadMoreTool, workflow.ContextInspectTool, results.Search, results.Read}
 
 var stageAccess = access.Must(access.Rule[gate]{In: executing, Changes: access.Always},
 	access.Rule[gate]{In: access.Every, Tools: []string{"read", "read_file"}, Check: checkRead},
