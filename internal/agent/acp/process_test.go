@@ -24,7 +24,9 @@ func TestSpawnTeesStderrIntoRingAndWriter(t *testing.T) {
 		if cfg.Stderr != nil {
 			_, _ = cfg.Stderr.Write([]byte("boom"))
 		}
-		return io.NopCloser(strings.NewReader("")), testkit.NopWriteCloser{}, testkit.NewCommand(nil), nil
+		cmd := fakeCommand{done: make(chan struct{})}
+		close(cmd.done)
+		return io.NopCloser(strings.NewReader("")), testkit.NopWriteCloser{}, cmd, nil
 	}
 	process, err := acp.Spawn(context.Background(), acp.Config{Starter: starter, Stderr: &user})
 	if err != nil {
@@ -41,18 +43,18 @@ func TestSpawnTeesStderrIntoRingAndWriter(t *testing.T) {
 	}
 }
 
-type stuckCommand struct {
+type fakeCommand struct {
 	done chan struct{}
 }
 
-func (c stuckCommand) Wait() error { <-c.done; return nil }
+func (c fakeCommand) Wait() error { <-c.done; return nil }
 
-func (c stuckCommand) Kill() error { return nil }
+func (c fakeCommand) Kill() error { return nil }
 
-func (c stuckCommand) Signal(os.Signal) error { return nil }
+func (c fakeCommand) Signal(os.Signal) error { return nil }
 
 func TestProcessCloseHonoursContext(t *testing.T) {
-	command := stuckCommand{done: make(chan struct{})}
+	command := fakeCommand{done: make(chan struct{})}
 	defer close(command.done)
 	starter := func(context.Context, acp.Config, []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
 		return io.NopCloser(strings.NewReader("")), testkit.NopWriteCloser{}, command, nil

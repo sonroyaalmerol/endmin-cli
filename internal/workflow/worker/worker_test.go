@@ -56,6 +56,7 @@ func provider(t *testing.T) (*httptest.Server, *[]string, *[]string) {
 		}
 		mu.Unlock()
 		if request.Model == "busy" {
+			w.Header().Set("Retry-After", "3600")
 			w.WriteHeader(http.StatusTooManyRequests)
 			if _, err := io.WriteString(w, `{"error":{"message":"rate limit exceeded"}}`); err != nil {
 				t.Error(err)
@@ -89,7 +90,9 @@ func TestTheWorkerDoesTheTaskWithItsToolsAndFailsOver(t *testing.T) {
 			return toolkit.Fail("web-1 refused: read the manual first"), nil
 		},
 	}
+	rec := &workerMetrics{}
 	cfg := worker.Config{
+		Metrics:      rec,
 		Role:         spec.Technician,
 		Client:       client,
 		Models:       []string{"test/busy", "test/worker"},
@@ -104,6 +107,7 @@ func TestTheWorkerDoesTheTaskWithItsToolsAndFailsOver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rec.checkFailover(t)
 	result, err := worker.Report(model, output)
 	if err != nil {
 		t.Fatal(err)
@@ -182,26 +186,8 @@ func (m *workerMetrics) RecordRunInfo(context.Context, metrics.RunInfo)    {}
 func (m *workerMetrics) RecordCacheTransition(context.Context, metrics.CacheTransition) {
 }
 
-func TestWorkerRunWiresFailoverMetricsAndScopesThemToRoleAndStage(t *testing.T) {
-	srv, _, _ := provider(t)
-	client := &llm.Client{
-		Providers: map[string]spec.Provider{"test": {BaseURL: srv.URL, Tools: spec.BoolPtr(true), JSONSchema: spec.BoolPtr(true)}},
-		Keys:      keys{},
-	}
-	rec := &workerMetrics{}
-	cfg := worker.Config{
-		Role:         spec.Technician,
-		Client:       client,
-		Models:       []string{"test/busy", "test/worker"},
-		SystemPrompt: prompt.Content("You are a worker."),
-		Stage:        spec.StageOperate,
-		Workspace:    t.TempDir(),
-		MaxTurns:     5,
-		Metrics:      rec,
-	}
-	if _, model, err := worker.Run(t.Context(), cfg, "Is web-1 up?", nil); err != nil || model != "test/worker" {
-		t.Fatalf("model = %q, err = %v; want the second candidate after the first was rate limited", model, err)
-	}
+func (rec *workerMetrics) checkFailover(t *testing.T) {
+	t.Helper()
 	if len(rec.failover) != 1 {
 		t.Fatalf("failover records = %d, want 1 after jumping from the rate-limited model", len(rec.failover))
 	}
@@ -311,6 +297,9 @@ func accountsProvider(t *testing.T, respond func(key, model string, turn int, bo
 			turns++
 		}
 		mu.Unlock()
+		if status == http.StatusTooManyRequests {
+			w.Header().Set("Retry-After", "3600")
+		}
 		if status != http.StatusOK {
 			w.WriteHeader(status)
 		} else {
