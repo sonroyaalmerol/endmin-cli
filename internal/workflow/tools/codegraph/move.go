@@ -70,39 +70,50 @@ func openGo(root, filename string) (*goFile, error) {
 	return f, nil
 }
 
-func (f *goFile) declaration(name string, line int) (int, int, error) {
+func (f *goFile) declaration(name string, line int) (ast.Decl, error) {
 	for _, decl := range f.tree.Decls {
 		var id *ast.Ident
-		var doc *ast.CommentGroup
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
 			if d.Body == nil || d.Name.Name == "init" {
 				continue
 			}
-			id, doc = d.Name, d.Doc
+			id = d.Name
 		case *ast.GenDecl:
 			if d.Tok != token.TYPE || len(d.Specs) != 1 {
 				continue
 			}
-			id, doc = d.Specs[0].(*ast.TypeSpec).Name, d.Doc
+			id = d.Specs[0].(*ast.TypeSpec).Name
 		default:
 			continue
 		}
-		if id.Name != name || f.set.PositionFor(id.Pos(), false).Line != line {
-			continue
+		if id.Name == name && f.set.PositionFor(id.Pos(), false).Line == line {
+			return decl, nil
 		}
-		start := decl.Pos()
-		if doc != nil {
-			start = doc.Pos()
-		}
-		lo, hi := f.set.PositionFor(start, false).Offset, f.set.PositionFor(decl.End(), false).Offset
-		tail, _, _ := strings.Cut(f.Before[hi:], "\n")
-		if strings.TrimSpace(tail) != "" || strings.TrimSpace(f.Before[strings.LastIndexByte(f.Before[:lo], '\n')+1:lo]) != "" {
-			return 0, 0, errors.New("choose a declaration on its own lines")
-		}
-		return lo, hi, nil
 	}
-	return 0, 0, errors.New("choose the declaration line of a function, method or single type")
+	return nil, errors.New("choose the declaration line of a function, method or single type")
+}
+
+type span struct{ lo, hi int }
+
+func (f *goFile) span(decl ast.Decl) (span, error) {
+	var doc *ast.CommentGroup
+	switch d := decl.(type) {
+	case *ast.FuncDecl:
+		doc = d.Doc
+	case *ast.GenDecl:
+		doc = d.Doc
+	}
+	start := decl.Pos()
+	if doc != nil {
+		start = doc.Pos()
+	}
+	at := span{f.set.PositionFor(start, false).Offset, f.set.PositionFor(decl.End(), false).Offset}
+	tail, _, _ := strings.Cut(f.Before[at.hi:], "\n")
+	if strings.TrimSpace(tail) != "" || strings.TrimSpace(f.Before[strings.LastIndexByte(f.Before[:at.lo], '\n')+1:at.lo]) != "" {
+		return span{}, errors.New("choose a declaration on its own lines")
+	}
+	return at, nil
 }
 
 func (f *goFile) reparse(text string) error {
@@ -111,20 +122,22 @@ func (f *goFile) reparse(text string) error {
 	return err
 }
 
-func selectors(node ast.Node) map[string]bool {
+func selectors[N ast.Node](nodes ...N) map[string]bool {
 	used := map[string]bool{}
-	for sel := range ast.Preorder(node) {
-		if expr, ok := sel.(*ast.SelectorExpr); ok {
-			if id, ok := expr.X.(*ast.Ident); ok {
-				used[id.Name] = true
+	for _, node := range nodes {
+		for sel := range ast.Preorder(node) {
+			if expr, ok := sel.(*ast.SelectorExpr); ok {
+				if id, ok := expr.X.(*ast.Ident); ok {
+					used[id.Name] = true
+				}
 			}
 		}
 	}
 	return used
 }
 
-func moveImports(src, dst *goFile) error {
-	remaining, used := selectors(src.tree), selectors(dst.tree.Decls[len(dst.tree.Decls)-1])
+func moveImports(src, dst *goFile, moved int) error {
+	remaining, used := selectors(src.tree), selectors(dst.tree.Decls[len(dst.tree.Decls)-moved:]...)
 	for _, spec := range append([]*ast.ImportSpec(nil), src.tree.Imports...) {
 		importPath, err := strconv.Unquote(spec.Path.Value)
 		if err != nil {
@@ -155,12 +168,39 @@ func moveImports(src, dst *goFile) error {
 			if !astutil.AddNamedImport(dst.set, dst.tree, alias, importPath) {
 				return fmt.Errorf("could not add %q", importPath)
 			}
+			dst.imports[local] = importPath
 		}
 		if !remaining[local] && !astutil.DeleteNamedImport(src.set, src.tree, alias, importPath) {
 			return fmt.Errorf("could not remove %q", importPath)
 		}
 	}
 	return nil
+}
+
+func (f *goFile) print() error {
+	var formatted bytes.Buffer
+	if err := format.Node(&formatted, f.set, f.tree); err != nil {
+		return err
+	}
+	f.After = formatted.String()
+	return f.reparse(f.After)
+}
+
+func moveWithin(src, dst *goFile, decl ast.Decl) error {
+	if src.tree.Name.Name != dst.tree.Name.Name {
+		return errors.New("choose files in the same Go package")
+	}
+	at, err := src.span(decl)
+	if err != nil {
+		return err
+	}
+	if err := src.reparse(src.Before[:at.lo] + src.Before[at.hi:]); err != nil {
+		return err
+	}
+	if err := dst.reparse(dst.Before + "\n\n" + src.Before[at.lo:at.hi] + "\n"); err != nil {
+		return err
+	}
+	return moveImports(src, dst, 1)
 }
 
 func (s Semantic) previewMove(ctx context.Context, found located, args renameArgs, key string) (string, error) {
@@ -184,20 +224,11 @@ func (s Semantic) previewMove(ctx context.Context, found located, args renameArg
 	if err != nil {
 		return "", err
 	}
-	if src.tree.Name.Name != dst.tree.Name.Name {
-		return "", errors.New("choose files in the same Go package")
-	}
-	lo, hi, err := src.declaration(args.Symbol[strings.LastIndexAny(args.Symbol, ".:")+1:], found.at.Point.Line+1)
+	decl, err := src.declaration(args.Symbol[strings.LastIndexAny(args.Symbol, ".:")+1:], found.at.Point.Line+1)
 	if err != nil {
 		return "", err
 	}
-	if err := src.reparse(src.Before[:lo] + src.Before[hi:]); err != nil {
-		return "", err
-	}
-	if err := dst.reparse(dst.Before + "\n\n" + src.Before[lo:hi] + "\n"); err != nil {
-		return "", err
-	}
-	if err := moveImports(src, dst); err != nil {
+	if err := moveWithin(src, dst, decl); err != nil {
 		return "", err
 	}
 	made := preview{key: key, unchanged: unchanged}
@@ -206,12 +237,7 @@ func (s Semantic) previewMove(ctx context.Context, found located, args renameArg
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		var formatted bytes.Buffer
-		if err := format.Node(&formatted, f.set, f.tree); err != nil {
-			return "", err
-		}
-		f.After = formatted.String()
-		if err := f.reparse(f.After); err != nil {
+		if err := f.print(); err != nil {
 			return "", err
 		}
 		end := lsp.Point{Line: strings.Count(f.Before, "\n"), Character: lsp.Columns(f.Before[strings.LastIndexByte(f.Before, '\n')+1:])}
