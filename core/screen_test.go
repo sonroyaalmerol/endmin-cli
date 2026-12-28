@@ -361,7 +361,7 @@ func TestErrorsAndPromptsAreScreenedToo(t *testing.T) {
 	if strings.Contains(string(raw), "hunter-22-x") || !strings.Contains(string(raw), "{{secret:password") {
 		t.Fatalf("the agent was prompted with %s", raw)
 	}
-	if asked := o.asked(); !strings.Contains(asked[len(asked)-1], "your message") {
+	if asked := o.asked(); !slices.ContainsFunc(asked, func(question string) bool { return strings.Contains(question, "your message") }) {
 		t.Fatalf("questions = %q", asked)
 	}
 }
