@@ -589,3 +589,37 @@ func TestACancelledWorkspaceCallStopsItsCommand(t *testing.T) {
 		t.Fatal("a cancelled command is still owed")
 	}
 }
+
+func TestBackgroundScoutsDeliverOnePromptAndAllowSteering(t *testing.T) {
+	f := newFixture(t, nil)
+	h := f.host
+	stopDriver(t, h)
+	releases := make([]chan struct{}, 4)
+	for i, id := range []string{"one", "two", "three", "four"} {
+		releases[i] = make(chan struct{})
+		job := slowJob(h, id, releases[i])
+		job.Tool = coding.ToolDiscoverWorkerName
+		job.Parallel = true
+	}
+	h.endPrompt()
+	for i, release := range releases {
+		close(release)
+		testkit.WaitFor(t, 5*time.Second, func() bool { return len(h.queue.JobResults()) == i+1 }, "scout result")
+		if i < len(releases)-1 {
+			if got, ok := h.queue.Next(); ok {
+				t.Fatalf("premature prompt = %q", got.Text)
+			}
+			h.queue.Push(conversation.Item{User: true, Steer: true, Text: "change scope"})
+			if got, ok := h.queue.Next(); !ok || got.Text != "change scope" {
+				t.Fatalf("steering = %+v, %v", got, ok)
+			}
+			h.queue.Release()
+		}
+	}
+	if got, ok := h.queue.Next(); !ok || strings.Count(got.Text, "implemented") != 4 {
+		t.Fatalf("grouped prompt = %q, %v", got.Text, ok)
+	}
+	if h.queue.Pending() != 0 {
+		t.Fatal("duplicate scout result")
+	}
+}

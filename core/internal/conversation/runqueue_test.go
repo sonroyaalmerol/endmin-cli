@@ -177,3 +177,41 @@ func TestQueueDropHarnessSteerKeepsTypedAndCommands(t *testing.T) {
 		t.Fatalf("queue after drop = %q, want %q", got, want)
 	}
 }
+
+func TestGroupHoldsOnlySuccessfulResultsUntilLastJob(t *testing.T) {
+	q := newQueue()
+	q.Push(Item{Job: "a", JobTool: "scout", Text: "first", Governance: true})
+	q.GroupJobs("scout", []string{"a", "b", "c"}, 12)
+	q.Push(Item{Job: "b", JobTool: "scout", Text: "failed", JobFailed: true, Governance: true})
+	if item, ok := q.Next(); !ok || !item.JobFailed {
+		t.Fatalf("failure = %+v, %v", item, ok)
+	}
+	q.Release()
+	if item, ok := q.Next(); ok {
+		t.Fatalf("early result = %+v", item)
+	}
+	q.Push(Item{Job: "c", JobTool: "scout", Text: "third", Governance: true})
+	if item, ok := q.Next(); !ok || item.Text != "first\n\nthird" {
+		t.Fatalf("results = %+v, %v", item, ok)
+	}
+}
+
+func TestGroupDoesNotDropLargeOrExplicitlyCollectedResults(t *testing.T) {
+	q := newQueue()
+	q.GroupJobs("scout", []string{"a", "b", "c"}, 8)
+	for _, id := range []string{"a", "b", "c"} {
+		q.Push(Item{Job: id, JobTool: "scout", Text: "result " + id, Governance: true})
+	}
+	if item, ok := q.TakeJob("b"); !ok || item.Text != "result b" {
+		t.Fatalf("explicit wait = %+v, %v", item, ok)
+	}
+	for _, id := range []string{"a", "c"} {
+		if item, ok := q.Next(); !ok || item.Text != "result "+id {
+			t.Fatalf("result = %+v, %v", item, ok)
+		}
+		q.Release()
+	}
+	if q.Pending() != 0 {
+		t.Fatal("extra results")
+	}
+}

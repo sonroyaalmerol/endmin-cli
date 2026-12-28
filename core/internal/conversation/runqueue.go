@@ -25,8 +25,11 @@ func (q *RunQueue) Steered() <-chan struct{} { return q.steered }
 type RunQueue struct {
 	mu sync.Mutex
 
-	items []Item
-	wake  chan struct{}
+	items      []Item
+	groupTool  string
+	groupLimit int
+	waiting    map[string]bool
+	wake       chan struct{}
 	// steered signals a user steer message, so a bridge call waiting on a
 	// job can hand it to an agent that cannot pull steering itself.
 	steered   chan struct{}
@@ -81,6 +84,7 @@ func (q *RunQueue) Push(item Item) bool {
 		q.mu.Unlock()
 		return false
 	}
+	delete(q.waiting, item.Job)
 	class := itemClass(item)
 	index := len(q.items)
 	for i, existing := range q.items {
@@ -100,15 +104,56 @@ func (q *RunQueue) Push(item Item) bool {
 	return item.User
 }
 
+func (q *RunQueue) GroupJobs(tool string, ids []string, limit int) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.groupTool, q.groupLimit = tool, limit
+	q.waiting = nil
+	if len(ids) == 0 {
+		return
+	}
+	q.waiting = make(map[string]bool, len(ids))
+	for _, id := range ids {
+		q.waiting[id] = true
+	}
+	for _, item := range q.items {
+		delete(q.waiting, item.Job)
+	}
+}
+
+func (q *RunQueue) grouped(item Item) bool {
+	return q.groupTool != "" && item.Job != "" && item.JobTool == q.groupTool && !item.JobFailed
+}
+
 func (q *RunQueue) Next() (Item, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if len(q.items) == 0 {
+	index := 0
+	for index < len(q.items) && len(q.waiting) > 0 && q.grouped(q.items[index]) {
+		index++
+	}
+	if index == len(q.items) {
 		return Item{}, false
 	}
-	item := q.items[0]
-	q.items[0] = Item{}
-	q.items = q.items[1:]
+	item := q.items[index]
+	if index == 0 {
+		q.items[0] = Item{}
+		q.items = q.items[1:]
+	} else {
+		q.items = slices.Delete(q.items, index, index+1)
+	}
+	if q.grouped(item) && len(q.items) > 0 {
+		var text strings.Builder
+		text.WriteString(item.Text)
+		for len(q.items) > 0 && q.grouped(q.items[0]) && text.Len()+2+len(q.items[0].Text) <= q.groupLimit {
+			text.WriteString("\n\n")
+			text.WriteString(q.items[0].Text)
+			item.Images = append(item.Images, q.items[0].Images...)
+			q.items[0] = Item{}
+			q.items = q.items[1:]
+		}
+		item.Text = text.String()
+	}
 	if item.User && !item.Governance && !q.isCommand(item.Text) {
 		steer, follow := q.modesLocked()
 		mode := follow
@@ -159,6 +204,7 @@ func (q *RunQueue) Abort() (*agent.Session, bool, []Item) {
 		}
 	}
 	q.items = nil
+	q.waiting = nil
 	prompting := q.prompting
 	hadClaim := q.claimed != nil
 	if prompting || hadClaim {
@@ -551,8 +597,9 @@ type Item struct {
 	Images []llm.Image
 	// Job is the background job whose result the item carries, and JobTool
 	// the tool that ran it.
-	Job     string
-	JobTool string
+	Job       string
+	JobTool   string
+	JobFailed bool
 }
 
 // QueueOf is what the user queued among items, as the composer shows it.

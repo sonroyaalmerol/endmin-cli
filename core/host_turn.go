@@ -31,6 +31,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
@@ -410,9 +411,14 @@ func (h *Host) sessionReplaced(ctx context.Context, previous string) {
 }
 
 func (h *Host) endPrompt() {
+	var scouts []string
 	for _, job := range h.jobs.All() {
 		toolbridge.Defer(bridgeHost{h: h}, job)
+		if job.Tool == coding.ToolDiscoverWorkerName && h.jobs.Get(job.ID) != nil {
+			scouts = append(scouts, job.ID)
+		}
 	}
+	h.queue.GroupJobs(coding.ToolDiscoverWorkerName, scouts, toolloop.MaxToolTextBytes)
 	h.queue.EndPrompt()
 }
 
@@ -422,12 +428,15 @@ func (h *Host) finishJob(job, tool string, result mcp.Result) {
 		(*shown)(job, session, result.IsError, result.Text)
 	}
 	result = h.fit(h.driverCtx, tool, result)
-	h.enqueue(conversation.Item{Text: result.Text, Images: result.Images, Governance: true, Job: job, JobTool: tool})
+	h.enqueue(conversation.Item{Text: result.Text, Images: result.Images, Governance: true, Job: job, JobTool: tool, JobFailed: result.IsError})
 }
 
 func (h *Host) takeFinishedJob(job string) (mcp.Result, bool) {
 	item, ok := h.queue.TakeJob(job)
-	return mcp.Result{Text: item.Text, Images: item.Images}, ok
+	if ok {
+		h.jobs.Remove(job)
+	}
+	return mcp.Result{Text: item.Text, Images: item.Images, IsError: item.JobFailed}, ok
 }
 
 func (h *Host) awaitingJobs() bool {
