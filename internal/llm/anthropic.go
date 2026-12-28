@@ -11,6 +11,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/wire"
 )
 
 const (
@@ -52,24 +53,24 @@ type anthropicMessage struct {
 }
 
 type anthropicBlock struct {
-	Type         string            `json:"type"`
-	Text         string            `json:"text,omitempty"`
-	Thinking     string            `json:"thinking,omitempty"`
-	ID           string            `json:"id,omitempty"`
-	Name         string            `json:"name,omitempty"`
-	Input        json.RawMessage   `json:"input,omitempty"`
-	ToolUseID    string            `json:"tool_use_id,omitempty"`
-	Content      any               `json:"content,omitempty"`
-	IsError      bool              `json:"is_error,omitempty"`
-	CacheControl *wireCacheControl `json:"cache_control,omitempty"`
-	Source       *anthropicSource  `json:"source,omitempty"`
+	Type         string             `json:"type"`
+	Text         string             `json:"text,omitempty"`
+	Thinking     string             `json:"thinking,omitempty"`
+	ID           string             `json:"id,omitempty"`
+	Name         string             `json:"name,omitempty"`
+	Input        json.RawMessage    `json:"input,omitempty"`
+	ToolUseID    string             `json:"tool_use_id,omitempty"`
+	Content      any                `json:"content,omitempty"`
+	IsError      bool               `json:"is_error,omitempty"`
+	CacheControl *wire.CacheControl `json:"cache_control,omitempty"`
+	Source       *anthropicSource   `json:"source,omitempty"`
 }
 
-func (c providerCompat) applyFormat(out *anthropicRequest, format *ResponseFormat) {
+func applyFormat(c providerCompat, out *anthropicRequest, format *ResponseFormat) {
 	if format == nil || format.Type != "json_schema" || len(bytes.TrimSpace(format.Schema)) == 0 {
 		return
 	}
-	if c.anthropicFirstParty {
+	if c.AnthropicFirstParty {
 		outputConfigOf(out).Format = &anthropicFormat{Type: format.Type, Schema: format.Schema}
 		return
 	}
@@ -99,10 +100,10 @@ func anthropicImages(images []Image) []anthropicBlock {
 }
 
 type anthropicTool struct {
-	Name         string            `json:"name"`
-	Description  string            `json:"description,omitempty"`
-	InputSchema  json.RawMessage   `json:"input_schema"`
-	CacheControl *wireCacheControl `json:"cache_control,omitempty"`
+	Name         string             `json:"name"`
+	Description  string             `json:"description,omitempty"`
+	InputSchema  json.RawMessage    `json:"input_schema"`
+	CacheControl *wire.CacheControl `json:"cache_control,omitempty"`
 }
 
 type anthropicChoice struct {
@@ -198,12 +199,12 @@ func anthropicRequestFrom(req ChatRequest, compat providerCompat, stream bool, o
 		out.Thinking = &anthropicThinking{Type: "enabled", BudgetTokens: budget}
 	}
 	req.least.applyAnthropic(&out)
-	compat.applyFormat(&out, req.ResponseFormat)
-	if compat.supportsAnthropicCache {
-		switch retention := cacheRetention(req.CacheRetention); retention {
+	applyFormat(compat, &out, req.ResponseFormat)
+	if compat.SupportsAnthropicCache {
+		switch retention := wire.CacheRetention(req.CacheRetention); retention {
 		case "none":
 		default:
-			control := &wireCacheControl{Type: "ephemeral"}
+			control := &wire.CacheControl{Type: "ephemeral"}
 			if retention == "long" {
 				control.TTL = "1h"
 			}

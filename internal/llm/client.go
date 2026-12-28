@@ -7,23 +7,19 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget/output"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,8 +55,8 @@ var (
 	ErrKeyFileMode      = errors.New("llm: the key file mode is too permissive")
 	ErrAuth             = errors.New("llm: authentication failed")
 	ErrResponseTooLarge = errors.New("llm: the response is larger than 8 MiB")
-	ErrNoChoices        = errors.New("llm: the response holds no choices")
-	ErrProviderError    = errors.New("llm: the provider reported an error")
+	ErrNoChoices        = wire.ErrNoChoices
+	ErrProviderError    = wire.ErrProviderError
 )
 
 type Doer = spec.Doer
@@ -219,44 +215,22 @@ func isNonAuthForbiddenCode(code string) bool {
 	return false
 }
 
-type ToolCall struct {
-	ID        string
-	Name      string
-	Arguments string
-}
+type (
+	Image          = wire.Image
+	ToolCall       = wire.ToolCall
+	ToolSpec       = wire.ToolSpec
+	ToolChoice     = wire.ToolChoice
+	ResponseFormat = wire.ResponseFormat
+	Message        = wire.Message
+	ChatResponse   = wire.ChatResponse
+	ByteBudget     = output.ByteBudget
+	providerCompat = wire.Compat
+)
 
-type ToolSpec struct {
-	Name        string
-	Description prompt.Text
-	Parameters  json.RawMessage
-}
-
-type ToolChoice struct {
-	Type string
-	Name string
-}
-
-type ResponseFormat struct {
-	Type   string
-	Name   string
-	Schema json.RawMessage
-	Strict bool
-}
-
-type Message struct {
-	Role    string
-	Content string
-	// Images are pictures that go with Content; a tool message's are the
-	// tool's result.
-	Images     []Image
-	ToolCalls  []ToolCall
-	ToolCallID string
-	Failed     bool
-	Name       string
-	// Reasoning is what the model thought before an assistant message, which
-	// some providers want back with it.
-	Reasoning string
-}
+var (
+	NewByteBudget = output.NewByteBudget
+	resolveCompat = wire.ResolveCompat
+)
 
 type ChatRequest struct {
 	Provider        string
@@ -280,14 +254,6 @@ type ChatRequest struct {
 	// Alive, when set, is called for every piece of a streamed answer that
 	// arrives, whatever it holds. It must be quick.
 	Alive func()
-}
-
-type ChatResponse struct {
-	Content      string
-	Reasoning    string
-	ToolCalls    []ToolCall
-	FinishReason string
-	Usage        json.RawMessage
 }
 
 type Delta struct {
@@ -378,15 +344,15 @@ func (c *Client) prepare(ctx context.Context, req ChatRequest, stream bool) (pre
 	headers := make(http.Header)
 	var body []byte
 	path := ChatCompletionsPath
-	if compat.isAnthropic() {
+	if compat.IsAnthropic() {
 		path = AnthropicMessagesPath
 	}
 	endpoint, err := joinEndpoint(baseURL, path)
 	if err != nil {
 		return preparedRequest{}, err
 	}
-	oauth := compat.isAnthropic() && anthropic.IsOAuthToken(key)
-	if compat.isAnthropic() {
+	oauth := compat.IsAnthropic() && anthropic.IsOAuthToken(key)
+	if compat.IsAnthropic() {
 		oauthVersion := ""
 		if oauth {
 			oauthVersion = anthropic.ClaudeCodeVersion()
@@ -399,7 +365,7 @@ func (c *Client) prepare(ctx context.Context, req ChatRequest, stream bool) (pre
 		if err != nil {
 			return preparedRequest{}, fmt.Errorf("llm: encode the request: %w", err)
 		}
-		cacheLong := cacheRetention(req.CacheRetention) == "long" && compat.supportsAnthropicCache
+		cacheLong := wire.CacheRetention(req.CacheRetention) == "long" && compat.SupportsAnthropicCache
 		if oauth {
 			anthropic.ApplyOAuthHeaders(headers, key, oauthVersion, cacheLong)
 		} else {
@@ -412,21 +378,21 @@ func (c *Client) prepare(ctx context.Context, req ChatRequest, stream bool) (pre
 			}
 		}
 	} else {
-		wire := wireRequestFrom(req, compat)
+		out := wireRequestFrom(req, compat)
 		if stream {
-			wire.Stream = true
-			if compat.supportsUsageInStreaming {
-				wire.StreamOptions = &wireStreamOptions{IncludeUsage: true}
+			out.Stream = true
+			if compat.SupportsUsageInStreaming {
+				out.StreamOptions = &wire.StreamOptions{IncludeUsage: true}
 			}
 		}
-		body, err = encodeRequest(wire, req)
+		body, err = encodeRequest(out, req)
 		if err != nil {
 			return preparedRequest{}, fmt.Errorf("llm: encode the request: %w", err)
 		}
 		headers.Set("Authorization", "Bearer "+key)
 	}
-	if compat.sessionHeader != "" {
-		headers.Set(compat.sessionHeader, conversationKey(req))
+	if compat.SessionHeader != "" {
+		headers.Set(compat.SessionHeader, conversationKey(req))
 	}
 	headers.Set("Content-Type", ContentTypeJSON)
 	doer := c.Doer
@@ -783,10 +749,10 @@ func (c *Client) attempt(ctx context.Context, prepared preparedRequest) (ChatRes
 
 // decodedResponse picks the decoder for the negotiated dialect.
 func decodedResponse(compat providerCompat, data []byte) (ChatResponse, error) {
-	if compat.isAnthropic() {
+	if compat.IsAnthropic() {
 		return decodeAnthropicResponse(data)
 	}
-	return decodeResponse(data)
+	return wire.DecodeResponse(data)
 }
 
 func newHTTPError(status int, body []byte) *HTTPError {
@@ -819,501 +785,25 @@ func retryAfter(resp *http.Response) (time.Duration, bool) {
 	return max(delay, 0), true
 }
 
-type wireMessage struct {
-	Role       string         `json:"role"`
-	Content    any            `json:"content"`
-	ToolCalls  []wireToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string         `json:"tool_call_id,omitempty"`
-	Name       string         `json:"name,omitempty"`
-	// ReasoningContent is sent, even empty, on every assistant message to a
-	// provider that wants its thinking back.
-	ReasoningContent *string `json:"reasoning_content,omitempty"`
-}
-
-// wireContentPart is the content-part form OpenRouter accepts cache_control
-// markers on.
-type wireContentPart struct {
-	Type         string            `json:"type"`
-	Text         string            `json:"text"`
-	CacheControl *wireCacheControl `json:"cache_control,omitempty"`
-}
-
-// wireImagePart is an image in the OpenAI content-part form.
-type wireImagePart struct {
-	Type     string `json:"type"`
-	ImageURL struct {
-		URL string `json:"url"`
-	} `json:"image_url"`
-}
-
-// imageParts is text and images as content parts, the text first.
-func imageParts(text string, images []Image) []any {
-	parts := []any{wireContentPart{Type: "text", Text: text}}
-	for _, img := range images {
-		part := wireImagePart{Type: "image_url"}
-		part.ImageURL.URL = img.dataURL()
-		parts = append(parts, part)
-	}
-	return parts
-}
-
-type wireCacheControl struct {
-	Type string `json:"type"`
-	TTL  string `json:"ttl,omitempty"`
-}
-
-type wireToolCall struct {
-	ID       string       `json:"id,omitempty"`
-	Type     string       `json:"type"`
-	Function wireFunction `json:"function"`
-}
-
-type wireFunction struct {
-	Name      string `json:"name"`
-	Arguments string `json:"arguments,omitempty"`
-}
-
-type wireTool struct {
-	Type     string       `json:"type"`
-	Function wireToolSpec `json:"function"`
-}
-
-type wireToolSpec struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	Parameters  json.RawMessage `json:"parameters,omitempty"`
-}
-
-type wireResponseFormat struct {
-	Type       string          `json:"type"`
-	JSONSchema *wireJSONSchema `json:"json_schema,omitempty"`
-}
-
-type wireJSONSchema struct {
-	Name   string          `json:"name"`
-	Schema json.RawMessage `json:"schema"`
-	Strict bool            `json:"strict,omitempty"`
-}
-
-type wireRequest struct {
-	Model                string              `json:"model"`
-	Messages             []wireMessage       `json:"messages"`
-	Tools                []wireTool          `json:"tools,omitempty"`
-	ToolChoice           any                 `json:"tool_choice,omitempty"`
-	ResponseFormat       *wireResponseFormat `json:"response_format,omitempty"`
-	MaxTokens            int                 `json:"max_tokens,omitempty"`
-	MaxCompletionTokens  int                 `json:"max_completion_tokens,omitempty"`
-	ReasoningEffort      string              `json:"reasoning_effort,omitempty"`
-	Reasoning            *wireReasoning      `json:"reasoning,omitempty"`
-	Thinking             *wireThinking       `json:"thinking,omitempty"`
-	PromptCacheKey       string              `json:"prompt_cache_key,omitempty"`
-	PromptCacheRetention string              `json:"prompt_cache_retention,omitempty"`
-	CacheControl         *wireCacheControl   `json:"cache_control,omitempty"`
-	Stream               bool                `json:"stream,omitempty"`
-	StreamOptions        *wireStreamOptions  `json:"stream_options,omitempty"`
-}
-
-type wireResponseMessage struct {
-	Role             string         `json:"role"`
-	Content          string         `json:"content"`
-	Reasoning        string         `json:"reasoning"`
-	ReasoningContent string         `json:"reasoning_content"`
-	ToolCalls        []wireToolCall `json:"tool_calls"`
-}
-
-type wireResponse struct {
-	Choices []struct {
-		Message      wireResponseMessage `json:"message"`
-		FinishReason string              `json:"finish_reason"`
-	} `json:"choices"`
-	Usage json.RawMessage `json:"usage"`
-	Error *struct {
-		Message string `json:"message"`
-		Type    string `json:"type"`
-	} `json:"error"`
+func wireRequestFrom(req ChatRequest, compat providerCompat) wire.Request {
+	out := wire.BuildRequest(wire.RequestInput{
+		Model:           req.Model,
+		Messages:        req.Messages,
+		Tools:           req.Tools,
+		ToolChoice:      req.ToolChoice,
+		ResponseFormat:  req.ResponseFormat,
+		MaxTokens:       req.MaxTokens,
+		ReasoningEffort: req.ReasoningEffort,
+		CacheRetention:  req.CacheRetention,
+		CacheKey:        req.CacheKey,
+	}, compat)
+	req.least.apply(&out, compat.OpenRouter)
+	return out
 }
 
 // anthropicCacheBeta enables Anthropic's extended prompt-cache window. It is
 // sent only when the request asks for the long retention.
 const anthropicCacheBeta = "extended-cache-ttl-2025-04-11"
-
-// maxCacheBreakpoints is Anthropic's documented limit on cache_control
-// breakpoints per request; OpenRouter applies the same rule to its content
-// parts.
-const maxCacheBreakpoints = 4
-
-func wireRequestFrom(req ChatRequest, compat providerCompat) wireRequest {
-	out := wireRequest{Model: req.Model}
-	if len(req.Messages) > 0 {
-		out.Messages = make([]wireMessage, 0, len(req.Messages))
-	}
-	if len(req.Tools) > 0 {
-		out.Tools = make([]wireTool, 0, len(req.Tools))
-	}
-	// reasoning_effort is an OpenAI-family field: a custom or third-party
-	// endpoint that does not document it rejects the whole request.
-	if compat.supportsReasoningEffort {
-		out.ReasoningEffort = req.ReasoningEffort
-	}
-	req.least.apply(&out, compat.openRouter)
-	if req.MaxTokens > 0 {
-		if compat.useMaxCompletionTokens {
-			out.MaxCompletionTokens = req.MaxTokens
-		} else {
-			out.MaxTokens = req.MaxTokens
-		}
-	}
-	retention := cacheRetention(req.CacheRetention)
-	if retention != "none" && compat.supportsPromptCacheKey && req.CacheKey != "" {
-		out.PromptCacheKey = req.CacheKey
-	}
-	if retention == "long" && compat.supportsPromptCacheRetention {
-		out.PromptCacheRetention = "24h"
-	}
-	marker := cacheMarker{enabled: compat.supportsCacheControl && retention != "none", retention: retention}
-	// The system prompt always takes an explicit marker, so the expensive
-	// shared prefix has a read point whatever happens later in the messages.
-	// Where the endpoint documents top-level automatic caching, that field
-	// caches the growing tail: it moves the breakpoint onto the last cacheable
-	// block every turn, tool results included, so each turn of a tool loop
-	// reads the previous one. Elsewhere the newest non-tool user turn takes the
-	// second marker, because an arbitrary endpoint may reject content parts on
-	// a tool message.
-	automatic := marker.enabled && compat.supportsAutomaticCache
-	if automatic {
-		out.CacheControl = marker.control()
-	}
-	lastSystem := -1
-	lastUser := -1
-	if marker.enabled {
-		for i, message := range req.Messages {
-			switch message.Role {
-			case "system":
-				if message.Content != "" {
-					lastSystem = i
-				}
-			case "user":
-				if message.Content != "" && !automatic {
-					lastUser = i
-				}
-			}
-		}
-	}
-	marked := 0
-	// Tool messages cannot carry images in this dialect: the images of a run
-	// of tool results follow it in one user message.
-	var pending []Image
-	flush := func() {
-		if len(pending) > 0 {
-			out.Messages = append(out.Messages, wireMessage{Role: "user", Content: imageParts("The images the tool calls above returned:", pending)})
-			pending = nil
-		}
-	}
-	for i, message := range req.Messages {
-		if message.Role != "tool" {
-			flush()
-		}
-		wire := wireMessage{
-			Role:       message.Role,
-			Content:    message.Content,
-			ToolCallID: message.ToolCallID,
-			Name:       message.Name,
-		}
-		if compat.returnsReasoning && message.Role == "assistant" {
-			wire.ReasoningContent = &req.Messages[i].Reasoning
-		}
-		if len(message.ToolCalls) > 0 {
-			wire.ToolCalls = make([]wireToolCall, 0, len(message.ToolCalls))
-		}
-		for _, call := range message.ToolCalls {
-			wire.ToolCalls = append(wire.ToolCalls, wireToolCall{
-				ID:       call.ID,
-				Type:     "function",
-				Function: wireFunction{Name: call.Name, Arguments: call.Arguments},
-			})
-		}
-		boundary := marker.enabled && message.Role != "tool" && marked < maxCacheBreakpoints && (i == lastSystem || i == lastUser)
-		switch {
-		case len(message.Images) > 0 && message.Role == "tool":
-			pending = append(pending, message.Images...)
-		case len(message.Images) > 0:
-			parts := imageParts(message.Content, message.Images)
-			if boundary {
-				parts[0] = wireContentPart{Type: "text", Text: message.Content, CacheControl: marker.control()}
-				marked++
-			}
-			wire.Content = parts
-		case boundary:
-			wire.Content = []wireContentPart{{
-				Type:         "text",
-				Text:         message.Content,
-				CacheControl: marker.control(),
-			}}
-			marked++
-		}
-		out.Messages = append(out.Messages, wire)
-	}
-	flush()
-	for _, tool := range req.Tools {
-		out.Tools = append(out.Tools, wireTool{
-			Type:     "function",
-			Function: wireToolSpec{Name: tool.Name, Description: tool.Description.String(), Parameters: tool.Parameters},
-		})
-	}
-	if req.ToolChoice != nil {
-		out.ToolChoice = wireToolChoice(*req.ToolChoice)
-	}
-	if req.ResponseFormat != nil {
-		out.ResponseFormat = wireFormat(*req.ResponseFormat)
-	}
-	return out
-}
-
-// cacheMarker encodes the provider cache_control marker for one request.
-type cacheMarker struct {
-	enabled   bool
-	retention string
-}
-
-func (m cacheMarker) control() *wireCacheControl {
-	control := &wireCacheControl{Type: "ephemeral"}
-	if m.retention == "long" {
-		control.TTL = "1h"
-	}
-	return control
-}
-
-func wireToolChoice(choice ToolChoice) any {
-	if choice.Type == "function" && choice.Name != "" {
-		return map[string]any{
-			"type":     "function",
-			"function": map[string]any{"name": choice.Name},
-		}
-	}
-	if choice.Type != "" {
-		return choice.Type
-	}
-	return "auto"
-}
-
-func wireFormat(format ResponseFormat) *wireResponseFormat {
-	if format.Type == "json_schema" {
-		return &wireResponseFormat{
-			Type: "json_schema",
-			JSONSchema: &wireJSONSchema{
-				Name:   format.Name,
-				Schema: format.Schema,
-				Strict: format.Strict,
-			},
-		}
-	}
-	return &wireResponseFormat{Type: format.Type}
-}
-
-func decodeResponse(data []byte) (ChatResponse, error) {
-	var payload wireResponse
-	dec := json.NewDecoder(bytes.NewReader(data))
-	if err := dec.Decode(&payload); err != nil {
-		return ChatResponse{}, fmt.Errorf("llm: decode the response: %w", err)
-	}
-	if payload.Error != nil && payload.Error.Message != "" {
-		return ChatResponse{}, fmt.Errorf("%w: %s", ErrProviderError, payload.Error.Message)
-	}
-	if len(payload.Choices) == 0 {
-		return ChatResponse{}, ErrNoChoices
-	}
-	choice := payload.Choices[0]
-	reasoning := choice.Message.Reasoning
-	if reasoning == "" {
-		reasoning = choice.Message.ReasoningContent
-	}
-	out := ChatResponse{
-		Content:      choice.Message.Content,
-		Reasoning:    reasoning,
-		FinishReason: choice.FinishReason,
-		Usage:        payload.Usage,
-	}
-	for _, call := range choice.Message.ToolCalls {
-		out.ToolCalls = append(out.ToolCalls, ToolCall{
-			ID:        call.ID,
-			Name:      call.Function.Name,
-			Arguments: call.Function.Arguments,
-		})
-	}
-	return out, nil
-}
-
-// providerCompat is the resolved compatibility profile of one provider/model
-// pair. It decides which wire dialect the request speaks and which of the
-// provider's optional cache and usage knobs are safe to send, so a custom
-// OpenAI-compatible proxy never receives a field it would reject.
-type providerCompat struct {
-	// anthropicMessages selects the native /messages wire dialect.
-	anthropicMessages        bool
-	anthropicFirstParty      bool
-	supportsUsageInStreaming bool
-	// supportsAnthropicCache enables native Anthropic cache_control
-	// breakpoints.
-	supportsAnthropicCache bool
-	// supportsCacheControl enables OpenRouter cache_control content parts,
-	// which only Claude models accept.
-	supportsCacheControl bool
-	// supportsAutomaticCache enables OpenRouter's top-level cache_control,
-	// which places the conversation-tail breakpoint on the last cacheable
-	// block of every request.
-	supportsAutomaticCache       bool
-	supportsPromptCacheKey       bool
-	supportsPromptCacheRetention bool
-	// supportsReasoningEffort gates the reasoning_effort field: a provider
-	// that does not document it rejects the request instead of ignoring it.
-	supportsReasoningEffort bool
-	useMaxCompletionTokens  bool
-	openRouter              bool
-	// sessionHeader names the header that carries the conversation, for
-	// providers that route by it.
-	sessionHeader string
-	// returnsReasoning sends each assistant message's thinking back as
-	// reasoning_content: DeepSeek's thinking mode refuses a request with tool
-	// calls it cannot match to its own output (endmin mints tool-call ids)
-	// unless it has them.
-	returnsReasoning bool
-}
-
-// isAnthropic reports whether the resolved profile speaks Anthropic's native
-// /messages dialect.
-func (c providerCompat) isAnthropic() bool {
-	return c.anthropicMessages
-}
-
-func resolveCompat(providerName string, provider spec.Provider, model string) providerCompat {
-	name := strings.ToLower(strings.TrimSpace(providerName))
-	host := baseURLHost(provider.BaseURL)
-	compat := providerCompat{supportsUsageInStreaming: true}
-
-	isCommandCode := name == spec.ProviderCommandCode || host == "api.commandcode.ai"
-	if isCommandCode {
-		compat.sessionHeader = "CommandCode-Session-Id"
-	}
-
-	anthropic := provider.API == spec.DialectAnthropicMessages ||
-		(isCommandCode && isAnthropicModel(model)) ||
-		(provider.API == "" && (name == "anthropic" || host == "api.anthropic.com"))
-	if anthropic {
-		compat.anthropicMessages = true
-		compat.anthropicFirstParty = host == "api.anthropic.com"
-		compat.supportsAnthropicCache = true
-		compat.supportsUsageInStreaming = true
-		applyCompatOverrides(&compat, provider.Compat)
-		return compat
-	}
-
-	// A reasoning model takes max_completion_tokens wherever it is served:
-	// an OpenAI-compatible proxy in front of an o-series model has the same
-	// field name as OpenAI itself.
-	compat.useMaxCompletionTokens = isReasoningModel(model)
-	switch {
-	case name == spec.ProviderOpenRouter || host == "openrouter.ai":
-		// OpenRouter only accepts cache_control content parts on Claude
-		// models; other models reject the marked content parts.
-		compat.openRouter = true
-		compat.supportsCacheControl = isAnthropicModel(model)
-		compat.supportsAutomaticCache = compat.supportsCacheControl
-		compat.supportsReasoningEffort = true
-	case name == spec.ProviderOpenCodeGo || host == "opencode.ai":
-		compat.sessionHeader = "x-opencode-session"
-	case name == spec.ProviderOpenAI || host == "api.openai.com":
-		compat.supportsPromptCacheKey = true
-		compat.supportsPromptCacheRetention = true
-		compat.supportsReasoningEffort = true
-	case name == spec.ProviderDeepSeek || host == "api.deepseek.com":
-		compat.returnsReasoning = true
-	}
-	applyCompatOverrides(&compat, provider.Compat)
-	return compat
-}
-
-// applyCompatOverrides applies the explicit provider config last so an
-// operator can opt in or out of any resolved default.
-func applyCompatOverrides(compat *providerCompat, overrides *spec.ProviderCompat) {
-	if overrides == nil {
-		return
-	}
-	if overrides.SupportsUsageInStreaming != nil {
-		compat.supportsUsageInStreaming = *overrides.SupportsUsageInStreaming
-	}
-	if overrides.SupportsCacheControl != nil {
-		compat.supportsCacheControl = *overrides.SupportsCacheControl
-		compat.supportsAnthropicCache = *overrides.SupportsCacheControl
-	}
-	if overrides.SupportsPromptCacheKey != nil {
-		compat.supportsPromptCacheKey = *overrides.SupportsPromptCacheKey
-	}
-	if overrides.SupportsPromptCacheRetention != nil {
-		compat.supportsPromptCacheRetention = *overrides.SupportsPromptCacheRetention
-	}
-	if overrides.SupportsReasoningEffort != nil {
-		compat.supportsReasoningEffort = *overrides.SupportsReasoningEffort
-	}
-	if overrides.UseMaxCompletionTokens != nil {
-		compat.useMaxCompletionTokens = *overrides.UseMaxCompletionTokens
-	}
-}
-
-func baseURLHost(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
-	parsed, err := url.Parse(trimmed)
-	if err != nil {
-		return ""
-	}
-	return strings.ToLower(parsed.Hostname())
-}
-
-// isAnthropicModel matches the Claude model ids an OpenRouter cache_control
-// part is valid for.
-func isAnthropicModel(model string) bool {
-	id := strings.ToLower(strings.TrimSpace(model))
-	if id == "" {
-		return false
-	}
-	if strings.HasPrefix(id, "anthropic/") || strings.HasPrefix(id, "claude") {
-		return true
-	}
-	if _, tail, ok := strings.Cut(id, "/"); ok {
-		return strings.HasPrefix(tail, "claude")
-	}
-	return false
-}
-
-// isReasoningModel matches the OpenAI reasoning families that take
-// max_completion_tokens instead of max_tokens.
-func isReasoningModel(model string) bool {
-	id := strings.ToLower(strings.TrimSpace(model))
-	if _, tail, ok := strings.Cut(id, "/"); ok {
-		id = tail
-	}
-	for _, prefix := range []string{"o1", "o3", "o4", "gpt-5"} {
-		if strings.HasPrefix(id, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-// cacheRetention normalizes a requested retention. An empty value means the
-// provider's default short-lived cache.
-func cacheRetention(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "none":
-		return "none"
-	case "long":
-		return "long"
-	default:
-		return "short"
-	}
-}
 
 // CacheTTL is how long a prompt cache entry outlives its last use under a
 // retention. Long retention is an hour on Anthropic and OpenRouter and up to a
@@ -1322,240 +812,10 @@ func cacheRetention(value string) string {
 // in-memory retention. Erring short only costs one cache write on a cache that
 // was still warm.
 func CacheTTL(retention string) time.Duration {
-	if cacheRetention(retention) == "long" {
+	if wire.CacheRetention(retention) == "long" {
 		return time.Hour
 	}
 	return 5 * time.Minute
-}
-
-const (
-	KeysDirName   = "keys"
-	keyFilePerm   = 0o600
-	permOtherBits = 0o077
-	secretPrefix  = "provider/"
-)
-
-type SecretSource interface {
-	Secret(name string) (string, bool, error)
-}
-
-// Renewer is a SecretSource with keys that end, such as those of a sign-in.
-// Renew renews the key of a provider when it is about to.
-type Renewer interface {
-	Renew(ctx context.Context, provider string) error
-}
-
-type KeyResolver struct {
-	Providers map[string]spec.Provider
-	AgentDir  string
-	Env       func(string) string
-	Secrets   SecretSource
-}
-
-func (r KeyResolver) APIKey(ctx context.Context, provider string) (string, error) {
-	if ctx == nil {
-		return "", ErrNilContext
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	name := strings.TrimSpace(provider)
-	if err := spec.CheckProviderName(name); err != nil {
-		return "", fmt.Errorf("%w: %w", ErrUnknownProvider, err)
-	}
-	if r.Secrets != nil {
-		if accounts, ok := r.Secrets.(AccountSource); ok {
-			cred, err := accounts.Credential(ctx, name, AccountFor(ctx, name))
-			if err != nil {
-				return "", err
-			}
-			key := strings.TrimSpace(cred.Key)
-			if key == "" {
-				return "", fmt.Errorf("%w: %s", ErrNoKey, name)
-			}
-			return key, nil
-		}
-		if renewer, ok := r.Secrets.(Renewer); ok {
-			if err := renewer.Renew(ctx, name); err != nil {
-				return "", fmt.Errorf("llm: the key of %s: %w", name, err)
-			}
-		}
-		return r.secretKey(name)
-	}
-	env := r.Env
-	if env == nil {
-		env = os.Getenv
-	}
-	if configured, ok := spec.LookupProvider(r.Providers, name); ok && configured.APIKeyEnv != "" {
-		if key := strings.TrimSpace(env(configured.APIKeyEnv)); key != "" {
-			return key, nil
-		}
-	}
-	if key := strings.TrimSpace(env(spec.APIKeyEnvName(name))); key != "" {
-		return key, nil
-	}
-	return r.fileKey(name)
-}
-
-func (r KeyResolver) secretKey(provider string) (string, error) {
-	key, ok, err := r.Secrets.Secret(secretPrefix + provider)
-	if err != nil {
-		return "", fmt.Errorf("llm: read the secret for %s: %w", provider, err)
-	}
-	key = strings.TrimSpace(key)
-	if !ok || key == "" {
-		return "", fmt.Errorf("%w: %s", ErrNoKey, provider)
-	}
-	return key, nil
-}
-
-func (r KeyResolver) fileKey(provider string) (string, error) {
-	if strings.TrimSpace(r.AgentDir) == "" {
-		return "", fmt.Errorf("%w: %s", ErrNoKey, provider)
-	}
-	path := filepath.Join(r.AgentDir, KeysDirName, provider)
-	info, err := os.Stat(path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return "", fmt.Errorf("%w: %s", ErrNoKey, provider)
-	case err != nil:
-		return "", fmt.Errorf("llm: stat the key file for %s: %w", provider, err)
-	case !info.Mode().IsRegular():
-		return "", fmt.Errorf("llm: the key file for %s is not a regular file", provider)
-	case runtime.GOOS != "windows" && info.Mode().Perm()&permOtherBits != 0:
-		return "", fmt.Errorf("%w: %s is %04o, want %04o", ErrKeyFileMode, path, info.Mode().Perm(), keyFilePerm)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("llm: read the key file for %s: %w", provider, err)
-	}
-	key := strings.TrimSpace(string(data))
-	if key == "" {
-		return "", fmt.Errorf("%w: %s", ErrNoKey, provider)
-	}
-	return key, nil
-}
-
-// Usage is the normalized token accounting of one completion. CacheReadTokens
-// are prompt tokens the provider served from its prompt cache; they are part
-// of PromptTokens for every provider that reports them. ReasoningTokens is the
-// share of CompletionTokens the model spent thinking, reported separately so a
-// cheap reply that thought hard is still accounted for.
-type Usage struct {
-	PromptTokens       int64
-	CompletionTokens   int64
-	TotalTokens        int64
-	CacheReadTokens    int64
-	CacheWriteTokens   int64
-	CacheWrite5mTokens int64
-	CacheWrite1hTokens int64
-	ReasoningTokens    int64
-	ServiceTier        string
-}
-
-// usageFields covers every provider spelling of the usage object. The OpenAI
-// family nests cache reads under prompt_tokens_details, DeepSeek puts them at
-// the top level, and Anthropic names them cache_*_input_tokens.
-type usageFields struct {
-	PromptTokens             int64  `json:"prompt_tokens"`
-	CompletionTokens         int64  `json:"completion_tokens"`
-	TotalTokens              int64  `json:"total_tokens"`
-	InputTokens              int64  `json:"input_tokens"`
-	OutputTokens             int64  `json:"output_tokens"`
-	ReasoningTokens          int64  `json:"reasoning_tokens"`
-	CacheReadInputTokens     int64  `json:"cache_read_input_tokens"`
-	CacheCreationInputTokens int64  `json:"cache_creation_input_tokens"`
-	PromptCacheHitTokens     int64  `json:"prompt_cache_hit_tokens"`
-	PromptCacheMissTokens    int64  `json:"prompt_cache_miss_tokens"`
-	CacheWriteTokens         int64  `json:"cache_write_tokens"`
-	ServiceTier              string `json:"service_tier"`
-	CacheCreation            *struct {
-		Ephemeral5mInputTokens int64 `json:"ephemeral_5m_input_tokens"`
-		Ephemeral1hInputTokens int64 `json:"ephemeral_1h_input_tokens"`
-	} `json:"cache_creation"`
-	PromptTokensDetails *struct {
-		CachedTokens int64 `json:"cached_tokens"`
-	} `json:"prompt_tokens_details"`
-	CompletionTokensDetails *struct {
-		ReasoningTokens int64 `json:"reasoning_tokens"`
-	} `json:"completion_tokens_details"`
-}
-
-// ParseUsage normalizes a provider usage object. It reports false for an
-// absent or empty payload so callers can skip a usage update.
-func ParseUsage(raw json.RawMessage) (Usage, bool) {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || trimmed == "null" {
-		return Usage{}, false
-	}
-	var fields usageFields
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return Usage{}, false
-	}
-	usage := Usage{
-		PromptTokens:     fields.PromptTokens,
-		CompletionTokens: fields.CompletionTokens,
-		TotalTokens:      fields.TotalTokens,
-		CacheWriteTokens: fields.CacheCreationInputTokens,
-		ReasoningTokens:  fields.ReasoningTokens,
-		ServiceTier:      fields.ServiceTier,
-	}
-	if fields.CacheCreation != nil {
-		usage.CacheWrite5mTokens = fields.CacheCreation.Ephemeral5mInputTokens
-		usage.CacheWrite1hTokens = fields.CacheCreation.Ephemeral1hInputTokens
-	}
-	if usage.CacheWriteTokens == 0 {
-		// OpenRouter and a few OpenAI-compatible proxies report the stored
-		// prefix as cache_write_tokens rather than Anthropic's spelling.
-		usage.CacheWriteTokens = fields.CacheWriteTokens
-	}
-	if usage.CacheWriteTokens == 0 {
-		usage.CacheWriteTokens = usage.CacheWrite5mTokens + usage.CacheWrite1hTokens
-	}
-	if usage.ReasoningTokens == 0 && fields.CompletionTokensDetails != nil {
-		usage.ReasoningTokens = fields.CompletionTokensDetails.ReasoningTokens
-	}
-	usage.CacheReadTokens = fields.CacheReadInputTokens
-	if usage.CacheReadTokens == 0 {
-		usage.CacheReadTokens = fields.PromptCacheHitTokens
-	}
-	if usage.CacheReadTokens == 0 && fields.PromptTokensDetails != nil {
-		usage.CacheReadTokens = fields.PromptTokensDetails.CachedTokens
-	}
-	// Anthropic reports the uncached input, the cache read and the cache
-	// write separately, so the prompt size is their sum. DeepSeek's
-	// prompt_cache_miss_tokens is deliberately ignored: a miss is not a
-	// cache write.
-	if fields.PromptTokens == 0 && (fields.InputTokens != 0 || usage.CacheReadTokens != 0 || usage.CacheWriteTokens != 0) {
-		usage.PromptTokens = fields.InputTokens + usage.CacheReadTokens + usage.CacheWriteTokens
-	}
-	// output_tokens is the only completion count Anthropic and some proxies
-	// report; map it whenever the OpenAI field is absent, whether or not a
-	// prompt count came along with it.
-	if usage.CompletionTokens == 0 {
-		usage.CompletionTokens = fields.OutputTokens
-	}
-	if usage.TotalTokens == 0 {
-		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
-	}
-	if usage.PromptTokens == 0 && usage.CompletionTokens == 0 && usage.TotalTokens == 0 {
-		return Usage{}, false
-	}
-	return usage, true
-}
-
-type ByteBudget struct {
-	limit  int
-	buffer []byte
-	reason string
-}
-
-// appendWriter appends what is written to buf.
-type appendWriter struct{ buf []byte }
-
-func (w *appendWriter) Write(p []byte) (int, error) {
-	w.buf = append(w.buf, p...)
-	return len(p), nil
 }
 
 // encodeRequest is v as the JSON of a request, encoded into one buffer sized
@@ -1564,8 +824,8 @@ func (w *appendWriter) Write(p []byte) (int, error) {
 // cost.
 func encodeRequest(v any, req ChatRequest) ([]byte, error) {
 	size := 1024
-	if wire, ok := v.(wireRequest); ok {
-		for _, m := range wire.Messages {
+	if out, ok := v.(wire.Request); ok {
+		for _, m := range out.Messages {
 			if m.ReasoningContent != nil {
 				size += len(*m.ReasoningContent)
 			}
@@ -1584,59 +844,5 @@ func encodeRequest(v any, req ChatRequest) ([]byte, error) {
 		size += len(tool.Name) + len(tool.Description.String()) + len(tool.Parameters) + 64
 	}
 	// Escapes make text longer than its bytes; an eighth covers most.
-	// The encoder writes through its own pooled buffer into this one, sized
-	// once: given a bytes.Buffer it would grow it for the worst-case escaping
-	// of every long string. The v1 options keep the output byte for byte what
-	// json.Marshal makes.
-	out := &appendWriter{buf: make([]byte, 0, size+size/8)}
-	options := json.DefaultOptionsV1()
-	if err := jsonv2.MarshalEncode(jsontext.NewEncoder(out, options), v, options); err != nil {
-		return nil, err
-	}
-	return bytes.TrimRight(out.buf, "\n"), nil
-}
-
-func NewByteBudget(limit, hint int) *ByteBudget {
-	return &ByteBudget{limit: limit, buffer: make([]byte, 0, hint)}
-}
-
-// Bytes is the output written so far.
-func (b *ByteBudget) Bytes() []byte {
-	return b.buffer
-}
-
-// WriteLine appends line n, with an unpadded line number, and reports whether it
-// fit; see Write.
-func (b *ByteBudget) WriteLine(n int, text []byte) bool {
-	if b.reason != "" {
-		return false
-	}
-	digits := 1
-	for v := n; v >= 10; v /= 10 {
-		digits++
-	}
-	need := digits + 1 + len(text) + 1
-	if remaining := b.limit - len(b.buffer); remaining <= 0 || need > remaining {
-		b.SetReason("bytes")
-		return false
-	}
-	b.buffer = strconv.AppendInt(b.buffer, int64(n), 10)
-	b.buffer = append(b.buffer, '\t')
-	b.buffer = append(b.buffer, text...)
-	b.buffer = append(b.buffer, '\n')
-	return true
-}
-
-func (b *ByteBudget) Len() int {
-	return len(b.buffer)
-}
-
-func (b *ByteBudget) Reason() string {
-	return b.reason
-}
-
-func (b *ByteBudget) SetReason(reason string) {
-	if b.reason == "" {
-		b.reason = reason
-	}
+	return wire.Encode(v, size+size/8)
 }

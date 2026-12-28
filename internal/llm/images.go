@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"image"
@@ -25,23 +24,6 @@ import (
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // decodes WebP images
 )
-
-// Image is a picture a model reads. Data is PNG, JPEG, GIF or WebP.
-type Image struct {
-	MediaType string
-	Data      []byte
-}
-
-// Hash names the image by its content.
-func (i Image) Hash() string {
-	sum := sha256.Sum256(i.Data)
-	return hex.EncodeToString(sum[:])
-}
-
-// Base64 is the image's data as base64.
-func (i Image) Base64() string { return base64.StdEncoding.EncodeToString(i.Data) }
-
-func (i Image) dataURL() string { return "data:" + i.MediaType + ";base64," + i.Base64() }
 
 const (
 	// maxImageSide is the longest side an image is sent at: larger ones

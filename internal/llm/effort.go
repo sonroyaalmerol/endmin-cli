@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -33,15 +34,15 @@ const thinkRoom = 2048
 // leastSettings are the settings to try for a provider, the least first. A
 // provider whose settings are not known is sent none.
 func leastSettings(name string, provider spec.Provider, compat providerCompat) []leastSetting {
-	host := baseURLHost(provider.BaseURL)
+	host := wire.BaseURLHost(provider.BaseURL)
 	asks := []leastSetting{}
 	switch {
 	case provider.Compat != nil && provider.Compat.SupportsReasoningEffort != nil && !*provider.Compat.SupportsReasoningEffort:
-	case compat.isAnthropic():
+	case compat.IsAnthropic():
 		asks = append(asks, leastSetting{off: true}, leastSetting{effort: "low"})
 	case name == "zai" || host == "api.z.ai", name == "deepseek" || host == "api.deepseek.com":
 		asks = append(asks, leastSetting{off: true})
-	case compat.supportsReasoningEffort, name == "ollama-cloud" || host == "ollama.com":
+	case compat.SupportsReasoningEffort, name == "ollama-cloud" || host == "ollama.com":
 		asks = append(asks, leastSetting{effort: "none"}, leastSetting{effort: "minimal"}, leastSetting{effort: "low"})
 	}
 	return append(asks, leastSetting{})
@@ -87,7 +88,7 @@ func (c *Client) BudgetReply(req *ChatRequest, window int64, stream bool) {
 	if ok && (effort == spec.LeastEffort || effort == "none") && req.MaxTokens > 0 {
 		req.MaxTokens += thinkRoom
 	}
-	anthropic := resolveCompat(req.Provider, provider, id).isAnthropic()
+	anthropic := resolveCompat(req.Provider, provider, id).IsAnthropic()
 	if anthropic && req.MaxTokens <= 0 {
 		req.MaxTokens = anthropicCeiling(req.Provider, id, stream)
 	}
@@ -167,16 +168,6 @@ func refusesEffort(err error) bool {
 	return errors.As(err, &status) && (status.Status == 400 || status.Status == 422) && effortRefusalRe.MatchString(status.Body)
 }
 
-// wireThinking is the switch of providers that have one for thinking.
-type wireThinking struct {
-	Type string `json:"type"`
-}
-
-// wireReasoning is how OpenRouter takes an effort.
-type wireReasoning struct {
-	Effort string `json:"effort"`
-}
-
 type anthropicOutput struct {
 	Effort string           `json:"effort,omitempty"`
 	Format *anthropicFormat `json:"format,omitempty"`
@@ -187,13 +178,13 @@ type anthropicFormat struct {
 	Schema json.RawMessage `json:"schema,omitempty"`
 }
 
-func (s *leastSetting) apply(out *wireRequest, openRouter bool) {
+func (s *leastSetting) apply(out *wire.Request, openRouter bool) {
 	switch {
 	case s == nil:
 	case s.off:
-		out.Thinking = &wireThinking{Type: "disabled"}
+		out.Thinking = &wire.Thinking{Type: "disabled"}
 	case s.effort != "" && openRouter:
-		out.Reasoning = &wireReasoning{Effort: s.effort}
+		out.Reasoning = &wire.Reasoning{Effort: s.effort}
 	default:
 		out.ReasoningEffort = s.effort
 	}
