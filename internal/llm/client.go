@@ -268,8 +268,8 @@ type ChatRequest struct {
 	MaxTokens       int
 	ReasoningEffort string
 	// least is how a request asks for the least thinking; see sendLeast.
-	least         *leastSetting
-	replyBudgeted bool
+	least        *leastSetting
+	budgetWindow int64
 	// CacheRetention selects the prompt cache lifetime: "" and "short" keep
 	// the provider default, "long" asks for the extended window and "none"
 	// disables caching altogether.
@@ -598,12 +598,14 @@ func httpStatus(err error) int {
 
 func callRecord(req ChatRequest, response ChatResponse, started time.Time, ttft time.Duration) metrics.CallRecord {
 	record := metrics.CallRecord{
-		Provider:     req.Provider,
-		RequestModel: req.Model,
-		FinishReason: response.FinishReason,
-		Duration:     time.Since(started),
-		TTFT:         ttft,
-		Context:      contextBytes(req),
+		Provider:      req.Provider,
+		RequestModel:  req.Model,
+		FinishReason:  response.FinishReason,
+		Duration:      time.Since(started),
+		TTFT:          ttft,
+		Context:       contextBytes(req),
+		ContextWindow: int(req.budgetWindow),
+		ReplyLimit:    req.MaxTokens,
 	}
 	if usage, ok := ParseUsage(response.Usage); ok {
 		record.PromptTokens = usage.PromptTokens

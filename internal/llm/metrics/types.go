@@ -95,6 +95,7 @@ type CallRecord struct {
 	CacheWrite1hTokens int64              `json:"cacheWrite1hTokens,omitempty"`
 	WastedTokens       int64              `json:"wastedTokens,omitempty"`
 	ContextWindow      int                `json:"contextWindow,omitempty"`
+	ReplyLimit         int                `json:"replyLimit,omitempty"`
 	Duration           time.Duration      `json:"duration"`
 	TTFT               time.Duration      `json:"ttft,omitempty"`
 	Cost               spec.CostBreakdown `json:"cost"`

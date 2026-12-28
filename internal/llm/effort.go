@@ -72,10 +72,10 @@ func (c *Client) atEffort(ctx context.Context, req ChatRequest, send send) (Chat
 }
 
 func (c *Client) BudgetReply(req *ChatRequest, window int64, stream bool) {
-	if req.replyBudgeted {
+	if req.budgetWindow > 0 {
 		return
 	}
-	req.replyBudgeted = true
+	req.budgetWindow = window
 	id, effort := spec.SplitEffort(req.Model)
 	if effort == "" {
 		effort = req.ReasoningEffort
@@ -104,7 +104,7 @@ func (c *Client) sendLeast(ctx context.Context, req ChatRequest, send send) (Cha
 	if !ok {
 		return send(ctx, req)
 	}
-	if !req.replyBudgeted && req.MaxTokens > 0 {
+	if req.budgetWindow == 0 && req.MaxTokens > 0 {
 		req.MaxTokens += thinkRoom
 	}
 	settings := leastSettings(strings.ToLower(req.Provider), provider, resolveCompat(req.Provider, provider, req.Model))

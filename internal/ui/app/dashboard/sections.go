@@ -17,6 +17,8 @@ const (
 	Latency
 	Tools
 	Insights
+	Context
+	Trace
 	Count
 )
 
@@ -26,6 +28,8 @@ var Tabs = [Count]string{
 	"3 Latency & Context",
 	"4 Tools & Reliability",
 	"5 Insights (all projects)",
+	"6 Context",
+	"7 Trace",
 }
 
 type section struct {
@@ -36,6 +40,10 @@ type section struct {
 func Blocks(tab Tab, snap metrics.MetricsSnapshot, envelopes []metrics.Envelope) []view.Node {
 	var sections []section
 	switch tab {
+	case Context:
+		sections = contextSections(snap.Totals, envelopes)
+	case Trace:
+		sections = traceSections(envelopes)
 	case TokenUsage:
 		sections = tokenSections(snap)
 	case Latency:

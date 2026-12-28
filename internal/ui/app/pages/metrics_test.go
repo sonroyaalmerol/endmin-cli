@@ -284,3 +284,48 @@ func renderNodes(nodes []view.Node) string {
 	walk(nodes)
 	return b.String()
 }
+
+func TestInspectionScopesReportedUsageAndBoundsTrace(t *testing.T) {
+	source := newFakeMetricsSource(t, true)
+	p := testMetricsPage(t, source)
+	ctx := metrics.WithScope(t.Context(), metrics.CallScope{RunID: "run-live", SessionID: "sess-live", Stage: "execute", Role: "reviewer"})
+	source.collector.RecordCall(ctx, metrics.CallRecord{RequestModel: "example", ContextWindow: 12000, ReplyLimit: 5000, PromptTokens: 3700, Context: metrics.ContextBytes{Schemas: 4096}, Error: "sensitive provider error"})
+	source.collector.RecordCall(t.Context(), metrics.CallRecord{RequestModel: "other-session", Context: metrics.ContextBytes{System: 123}})
+	for range 2 {
+		source.collector.RecordToolCall(ctx, metrics.ToolRecord{Name: "read_file", Input: 1, Status: metrics.ToolOK})
+	}
+	source.collector.RecordCompaction(ctx, metrics.CompactionRecord{Trigger: "watermark", TokensBefore: 9200, TokensAfter: 4200})
+	source.collector.RecordToolCall(ctx, metrics.ToolRecord{Name: "read_file", Input: 1, Status: metrics.ToolOK})
+	p.Focus(dashboard.Context, "sess-live", "run-live")
+	if p.scope().kind != scopeRun {
+		t.Fatalf("wanted active run, got %+v", p.scope())
+	}
+	got := renderNodes(p.Nodes())
+	for _, want := range []string{"example", "Prompt 3700 tokens", "Window 12000 tokens", "Reply limit 5000", "Duplicate calls 1", "Repeated after compaction 1"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("context lacks %q: %s", want, got)
+		}
+	}
+	p.Focus(dashboard.Trace, "sess-live", "")
+	if p.scope().kind != scopeSession {
+		t.Fatalf("wanted active session, got %+v", p.scope())
+	}
+	trace := renderNodes(p.Nodes())
+	for _, want := range []string{"execute reviewer", "Compaction watermark", "read_file", "recovery", "duplicate", "Switch", "Retry", "Cache warm_hit"} {
+		if !strings.Contains(trace, want) {
+			t.Fatalf("trace lacks %q: %s", want, trace)
+		}
+	}
+	for _, bad := range []string{"sensitive provider error", "other-session"} {
+		if strings.Contains(trace+got, bad) {
+			t.Fatalf("unexpected detail: %q", bad)
+		}
+	}
+	for i := range 100 {
+		source.collector.RecordToolCall(ctx, metrics.ToolRecord{Name: fmt.Sprintf("step-%03d", i)})
+	}
+	trace = renderNodes(p.Nodes())
+	if strings.Count(trace, "step-") != 80 || strings.Index(trace, "step-099") > strings.Index(trace, "step-020") {
+		t.Fatalf("want most recent 80 steps, newest first: %s", trace)
+	}
+}

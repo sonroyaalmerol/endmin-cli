@@ -54,6 +54,8 @@ var localCommands = []commandDef{
 	{name: "/daemon", desc: "manage the daemon (status, restart, stop, logs)"},
 	{name: "/hindsight", desc: "list and edit learned tool-call rules (list, on, off, warn, refuse, rm)"},
 	{name: "/hotkeys", desc: "show keyboard shortcuts"},
+	{name: "/context", desc: "inspect the latest prompt, reply limit and repeated reads"},
+	{name: "/trace", desc: "show recent model, tool and workflow events"},
 	{name: "/metrics", desc: "open token and cost metrics dashboard"},
 	{name: "/mouse", desc: "toggle mouse clicks"},
 	{name: "/quit", desc: "quit endmin"},

@@ -11,6 +11,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/chatlog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/clock"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/dashboard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/overlay"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/pages"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/setup"
@@ -485,6 +486,14 @@ func (a *App) local(name, arg string) Cmd {
 		a.notice("info", "copied the last answer")
 	case "/hotkeys":
 		a.tr.PushTable("Keys and commands", a.hotkeys())
+	case "/context", "/trace":
+		cmd := a.openMetricsPage()
+		tab := dashboard.Context
+		if name == "/trace" {
+			tab = dashboard.Trace
+		}
+		a.metricsPage.Focus(tab, a.activeSession, a.currentRunID())
+		return cmd
 	case "/metrics":
 		return a.toggleMetricsPage()
 	case "/usage":

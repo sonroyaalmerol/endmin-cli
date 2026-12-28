@@ -207,6 +207,17 @@ func (p *MetricsPage) Tab() dashboard.Tab { return p.tab }
 
 func (p *MetricsPage) SetTab(tab dashboard.Tab) { p.tab = tab }
 
+func (p *MetricsPage) Focus(tab dashboard.Tab, session, run string) {
+	p.tab = tab
+	for i, scope := range p.scopes {
+		if run != "" && scope.kind == scopeRun && scope.id == run || run == "" && scope.kind == scopeSession && scope.id == session {
+			p.scopeIdx = i
+			return
+		}
+	}
+	p.scopeIdx = 0
+}
+
 func (p *MetricsPage) NextTab() { p.tab = (p.tab + 1) % dashboard.Count }
 
 func (p *MetricsPage) WantsInsights() bool { return p.tab == dashboard.Insights && p.insights == nil }
@@ -276,7 +287,11 @@ func (p *MetricsPage) Nodes() []view.Node {
 		tabs.Children = append(tabs.Children, view.Node{Kind: view.Text, Text: name, Tone: tone, Do: DoMetrics + strconv.Itoa(i+1)})
 		tabs.Actions = append(tabs.Actions, view.Action{Do: DoMetrics + strconv.Itoa(i+1), Key: strconv.Itoa(i + 1)})
 	}
-	tabs.Children = []view.Node{{Kind: view.Row, Children: tabs.Children}}
+	var rows []view.Node
+	for row := range slices.Chunk(tabs.Children, 3) {
+		rows = append(rows, view.Node{Kind: view.Row, Children: row})
+	}
+	tabs.Children = rows
 	tabs.Actions = append(tabs.Actions,
 		view.Action{Do: DoMetrics + "next", Key: "tab", Label: "next tab"},
 		view.Action{Do: DoMetrics + "scope", Key: "s", Label: "scope"},
