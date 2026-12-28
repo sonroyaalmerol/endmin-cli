@@ -34,6 +34,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/results"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -108,7 +109,7 @@ const (
 	TodoToolName    = workflow.TodoTool
 )
 
-var PassthroughToolNames = []string{AskUserToolName, toolloop.WebFetchToolName, TodoToolName, toolloop.WebSearchToolName, guidance.ReadSkillName, workflow.ReadMoreTool}
+var PassthroughToolNames = []string{AskUserToolName, toolloop.WebFetchToolName, TodoToolName, toolloop.WebSearchToolName, guidance.ReadSkillName, workflow.ReadMoreTool, results.Search, results.Read}
 
 type askUserArgs struct {
 	Question string   `json:"question"`
@@ -132,6 +133,9 @@ func newPassthrough(h *Host, client *toolloop.WebClient) map[string]toolloop.Too
 	tools[AskUserToolName] = askUserTool(h)
 	tools[TodoToolName] = todoTool(h)
 	tools[workflow.ReadMoreTool] = h.pages.ReadMoreTool()
+	for _, tool := range h.observations.Tools(h.resultScope) {
+		tools[tool.Name] = tool
+	}
 	tools[guidance.ReadSkillName] = h.guide.Tool()
 	return tools
 }
@@ -866,6 +870,21 @@ func (a bridgeHost) RecordTool(name string, args []byte, failed bool, started ti
 
 func (a bridgeHost) MemoryReminder(tool string, args json.RawMessage) string {
 	return a.h.memoryReminder(a.h.agentSession(), tool, args)
+}
+
+func (h *Host) resultScope() results.Scope {
+	frame := h.stack.top()
+	run := frame.runID
+	if frame.workflow == TypeHome {
+		run = "home:" + h.SessionID()
+	}
+	_, stage := h.stageInfo()
+	return results.Scope{Run: run, Stage: stage, Allowed: func(name string) bool { return h.toolActive(workspaceCanonical(name)) }}
+}
+
+func (a bridgeHost) ObserveResult(name string) func(string, bool) {
+	scope := a.h.resultScope()
+	return func(text string, failed bool) { a.h.observations.Add(scope, name, text, failed) }
 }
 
 func (a bridgeHost) Fit(ctx context.Context, source string, result mcp.Result) mcp.Result {

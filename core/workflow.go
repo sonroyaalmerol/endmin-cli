@@ -63,6 +63,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/results"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/working"
@@ -288,6 +289,7 @@ type Host struct {
 
 	harness      harness.Harness
 	pages        toolbridge.Pages
+	observations results.History
 	asked        questions
 	runtimesMu   sync.Mutex
 	runtimes     map[string]*hostRuntime

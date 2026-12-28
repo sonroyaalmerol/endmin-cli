@@ -252,6 +252,7 @@ const (
 func (b *Handler) startJob(ctx context.Context, name string, params json.RawMessage, mode jobMode, progress func(string)) (*Job, error) {
 	host := b.host
 	jobCtx, cancel, stop := host.JobContext(ctx)
+	observe := host.ObserveResult(name)
 	job := NewJob(host.NewID(), name, cancel)
 	job.Parallel = b.Parallel(name)
 	job.setSink(progress)
@@ -270,6 +271,9 @@ func (b *Handler) startJob(ctx context.Context, name string, params json.RawMess
 		source := toolloop.CallSource(name, params)
 		result.Text = host.Gate().ToModel(jobCtx, modelio.Input{Source: source, Text: result.Text})
 		err = host.Gate().Err(jobCtx, source, err)
+		if err == nil {
+			observe(result.Text, result.IsError)
+		}
 		job.Out = JobOutcome{Text: result.Text, IsError: result.IsError, Terminate: result.Terminate, Err: err, Images: result.Images}
 	})
 	if !started {
@@ -286,8 +290,17 @@ func (b *Handler) startJob(ctx context.Context, name string, params json.RawMess
 // it is no job, so it holds up no other call and a user's message waits for it.
 func (b *Handler) within(ctx context.Context, name string, args json.RawMessage, call func(context.Context) (mcp.Result, error)) (mcp.Result, error) {
 	host := b.host
+	var observe func(string, bool)
+	if host.WorkspaceCallable(name) {
+		observe = host.ObserveResult(name)
+	}
 	if b.Parallel(name) {
-		return call(ctx)
+		result, err := call(ctx)
+		if err == nil && observe != nil {
+			result.Text = host.Gate().ToModel(ctx, modelio.Input{Source: toolloop.CallSource(name, args), Text: result.Text})
+			observe(result.Text, result.IsError)
+		}
+		return result, err
 	}
 	jobCtx, cancel, stop := host.JobContext(ctx)
 	job := NewJob(host.NewID(), name, cancel)
@@ -299,6 +312,9 @@ func (b *Handler) within(ctx context.Context, name string, args json.RawMessage,
 		result, err := call(jobCtx)
 		source := toolloop.CallSource(name, args)
 		result.Text = host.Gate().ToModel(jobCtx, modelio.Input{Source: source, Text: result.Text})
+		if err == nil && observe != nil {
+			observe(result.Text, result.IsError)
+		}
 		job.Out = JobOutcome{Text: result.Text, IsError: result.IsError, Err: host.Gate().Err(jobCtx, source, err), Images: result.Images}
 	})
 	if !started {

@@ -105,6 +105,7 @@ type Host interface {
 	Hindsight() *hindsight.Engine
 	Hook(ctx context.Context, event, name string, args json.RawMessage, failed bool) error
 	APISession() bool
+	ObserveResult(name string) func(string, bool)
 	RecordTool(name string, args []byte, failed bool, started time.Time, resultBytes int)
 	MemoryReminder(tool string, args json.RawMessage) string
 	Fit(ctx context.Context, source string, result mcp.Result) mcp.Result

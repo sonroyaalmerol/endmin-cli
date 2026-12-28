@@ -46,6 +46,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	glossarytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossary"
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/results"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/evidence"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/fastbreaker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/rules"
@@ -1281,7 +1282,7 @@ var (
 	executing = access.In(workflow.StageExecute)
 )
 
-var EveryStage = []string{guidance.ReadSkillName, workflow.AskUserTool, workflow.TodoTool, workflow.ReadMoreTool}
+var EveryStage = []string{guidance.ReadSkillName, workflow.AskUserTool, workflow.TodoTool, workflow.ReadMoreTool, results.Search, results.Read}
 
 var stageAccess = access.Must(access.Rule[gate]{In: executing, Changes: access.Always},
 	access.Rule[gate]{In: access.Every, Tools: []string{"read", "read_file"}, Check: checkRead},

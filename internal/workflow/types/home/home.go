@@ -27,6 +27,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	codegraphtools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/results"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
 
@@ -55,7 +56,7 @@ const (
 var Native = []string{"read", "edit", toolloop.WriteToolName, toolloop.RunProgramToolName, "ls", "grep", "find", toolloop.ReadFileToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName, toolloop.EditFileToolName, toolloop.GitInspectToolName, toolloop.ProjectCheckToolName, toolloop.RunScriptToolName, toolloop.BackgroundToolName, toolloop.WaitUntilToolName}
 
 // Passthrough are the host's tools every home session has.
-var Passthrough = []string{guidance.ReadSkillName, workflow.AskUserTool, workflow.TodoTool, workflow.ReadMoreTool, toolloop.WebSearchToolName, toolloop.WebFetchToolName}
+var Passthrough = []string{guidance.ReadSkillName, workflow.AskUserTool, workflow.TodoTool, workflow.ReadMoreTool, results.Search, results.Read, toolloop.WebSearchToolName, toolloop.WebFetchToolName}
 
 func init() {
 	prompt.Value("EditFiles", EditFiles)

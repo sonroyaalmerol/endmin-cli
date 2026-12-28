@@ -540,3 +540,17 @@ func TestAWorkflowTypeGetsTheGate(t *testing.T) {
 		t.Fatal("the type cannot run workers on agent models")
 	}
 }
+
+func TestRecoverScreenedObservation(t *testing.T) {
+	f, _ := screened(t, func(opts *Options) { opts.WorkflowType = TypeHome }, hideOne)
+	f.file(t, ".env", envFile)
+	f.callTool(t, "read_file", map[string]any{"path": ".env"})
+	got := f.callTool(t, "history_search", map[string]any{"query": "PORT=8080"})
+	if !strings.Contains(got, "obs1") || strings.Contains(got, "tr0ub4dor") {
+		t.Fatal(got)
+	}
+	got = f.callTool(t, "read_result", map[string]any{"id": "obs1"})
+	if !strings.Contains(got, "PORT=8080") || strings.Contains(got, "tr0ub4dor") {
+		t.Fatal(got)
+	}
+}
