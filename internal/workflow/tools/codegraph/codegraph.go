@@ -1,4 +1,4 @@
-// Package codegraph offers the code graph tools: symbol outlines, symbol search, definitions, callers, callees and change impact.
+// Package codegraph offers the code graph tools: symbol outlines, symbol search, definitions, callers, callees, change impact and dependencies.
 package codegraph
 
 import (
@@ -16,6 +16,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck/dependencies"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	graph "github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
@@ -29,6 +30,7 @@ const (
 	CodeCallersTool    = "code_callers"
 	CodeCalleesTool    = "code_callees"
 	CodeImpactTool     = "code_impact"
+	CodeDependencyTool = "code_dependency"
 
 	GetSymbolsLabel     = "Outline file symbols"
 	CodeSymbolsLabel    = "Search code graph symbols"
@@ -36,6 +38,7 @@ const (
 	CodeCallersLabel    = "Find code callers"
 	CodeCalleesLabel    = "Find code callees"
 	CodeImpactLabel     = "Estimate change impact"
+	CodeDependencyLabel = "Inspect a dependency"
 
 	GetSymbolsSchema     = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`
 	CodeSymbolsSchema    = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":200},"limit":{"type":"integer","minimum":1,"maximum":100}}}`
@@ -43,6 +46,7 @@ const (
 	CodeGraphSchema      = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"depth":{"type":"integer","minimum":1,"maximum":5}}}`
 	CodeCalleesSchema    = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"depth":{"type":"integer","minimum":1,"maximum":5},"to":{"type":"string","minLength":1,"maxLength":300}}}`
 	CodeImpactSchema     = `{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"symbols":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"diff":{"type":"boolean"}}}`
+	CodeDependencySchema = `{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string","minLength":1,"maxLength":300}}}`
 
 	ErrCodeNoStage      = "The code graph tools need an active workflow run for their working directory."
 	ErrCodeQuery        = "A code graph search needs a nonempty query."
@@ -52,6 +56,7 @@ const (
 	ErrCodeMissing      = "No declaration matches that symbol."
 	ErrCodeSymbolsQuery = "A code graph lookup needs a nonempty query or symbol."
 	ErrCodeImpactTarget = "code_impact needs files or symbols."
+	ErrCodeDependency   = "code_dependency needs the name of a package."
 	ErrGetSymbolsPath   = "get_symbols needs a nonempty file or directory path."
 	ErrGetSymbolsEscape = "get_symbols only reads paths inside the workspace."
 	ErrGetSymbolsFile   = "not an indexed source file"
@@ -85,6 +90,7 @@ var definitions = []definition{
 	{name: CodeCallersTool, label: CodeCallersLabel, description: prompt.New(sourcePrefix+CodeCallersTool, "List the transitive callers of a symbol from the static code graph, up to depth {{.MaxGraphDepth}}. Every edge is labelled exact or heuristic."), schema: CodeGraphSchema, run: CodeCallers},
 	{name: CodeCalleesTool, label: CodeCalleesLabel, description: prompt.New(sourcePrefix+CodeCalleesTool, "List the transitive callees of a symbol from the static code graph, up to depth {{.MaxGraphDepth}}. Give to, another symbol, for a shortest chain of calls that reaches it at any depth instead. Every edge is labelled exact or heuristic."), schema: CodeCalleesSchema, run: CodeCallees},
 	{name: CodeImpactTool, label: CodeImpactLabel, description: prompt.New(sourcePrefix+CodeImpactTool, "Estimate the declarations, packages and tests affected by files, symbols or the pending diff (git diff HEAD). Uses reverse call edges and labels the graph precision."), schema: CodeImpactSchema, run: CodeImpact},
+	{name: CodeDependencyTool, label: CodeDependencyLabel, description: prompt.New(sourcePrefix+CodeDependencyTool, "Inspect a dependency of the project by its package name: the versions its manifests declare, the versions its lock files resolve and what requires them, and the source files that import it. Reads Go, npm, Cargo and Python projects, nested ones included, without running a package manager. Lock files it cannot read are named."), schema: CodeDependencySchema, run: CodeDependency},
 }
 
 func (d definition) spec() adapter.ToolSpec {
@@ -340,6 +346,27 @@ func CodeImpact(ctx context.Context, cwd string, opts graph.Options, raw json.Ra
 		return "", errors.New(ErrCodeImpact)
 	}
 	return withSummary(graph.FormatImpact(result), g), nil
+}
+
+func CodeDependency(ctx context.Context, cwd string, _ graph.Options, raw json.RawMessage) (string, error) {
+	var params struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return "", err
+	}
+	name := strings.TrimSpace(params.Name)
+	if name == "" {
+		return "", errors.New(ErrCodeDependency)
+	}
+	report, err := dependencies.Inspect(ctx, cwd, name)
+	if errors.Is(err, dependencies.ErrNotUsed) {
+		return err.Error(), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return report.String(), nil
 }
 
 func PendingDiff(ctx context.Context, cwd string) (string, error) {

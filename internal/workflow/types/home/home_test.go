@@ -127,6 +127,7 @@ func TestHomeOffersEveryCodeGraphTool(t *testing.T) {
 		codegraphtools.CodeCallersTool,
 		codegraphtools.CodeCalleesTool,
 		codegraphtools.CodeImpactTool,
+		codegraphtools.CodeDependencyTool,
 	} {
 		if !slices.Contains(typ.Tools, want) {
 			t.Fatalf("home Tools = %v, lack %q", typ.Tools, want)

@@ -62,6 +62,7 @@ func TestToolsOfferEveryCodeGraphToolInParallel(t *testing.T) {
 		codegraph.CodeCallersTool,
 		codegraph.CodeCalleesTool,
 		codegraph.CodeImpactTool,
+		codegraph.CodeDependencyTool,
 	}
 	names := make([]string, 0, len(tools))
 	for _, tool := range tools {
@@ -84,6 +85,7 @@ func TestLoopToolsOfferEveryCodeGraphToolInParallel(t *testing.T) {
 		codegraph.CodeCallersTool,
 		codegraph.CodeCalleesTool,
 		codegraph.CodeImpactTool,
+		codegraph.CodeDependencyTool,
 	}
 	names := make([]string, 0, len(tools))
 	for _, tool := range tools {
@@ -113,6 +115,7 @@ func TestToolsAndLoopToolsReturnTheSameResults(t *testing.T) {
 		{codegraph.CodeCalleesTool, `{"symbol":"Retry","depth":2}`, []string{".backoff"}},
 		{codegraph.CodeCalleesTool, `{"symbol":"Retry","to":"backoff"}`, []string{".Retry", "calls (exact)", ".backoff"}},
 		{codegraph.CodeCalleesTool, `{"symbol":"backoff","to":"Retry"}`, []string{"no chain of calls from backoff to Retry"}},
+		{codegraph.CodeDependencyTool, `{"name":"example.com/absent"}`, []string{"example.com/absent"}},
 		{codegraph.CodeImpactTool, `{"symbols":["retrymod.backoff"]}`, []string{"affected decls=", ".Retry"}},
 	}
 	for _, tc := range cases {

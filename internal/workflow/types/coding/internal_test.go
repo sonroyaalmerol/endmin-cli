@@ -34,7 +34,7 @@ func TestImplementerGetsEveryCodeGraphTool(t *testing.T) {
 	for _, tool := range tools {
 		names = append(names, tool.Name)
 	}
-	for _, want := range []string{ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact} {
+	for _, want := range []string{ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolCodeDependency} {
 		if !slices.Contains(names, want) {
 			t.Fatalf("implementer tools = %v lack %q; every code graph tool must be offered", names, want)
 		}

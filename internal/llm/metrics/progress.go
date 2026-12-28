@@ -37,7 +37,7 @@ func ToolClass(name string) string {
 	switch name {
 	case "read", "read_file", "ls", "get_symbols", "code_definition", "mem_artifact_read":
 		return ClassRead
-	case "grep", "grep_search", "glob_files", "find", "code_symbols", "code_callers", "code_callees", "code_references", "code_implementations":
+	case "grep", "grep_search", "glob_files", "find", "code_symbols", "code_callers", "code_callees", "code_references", "code_implementations", "code_dependency":
 		return ClassSearch
 	case "edit", "edit_file", "write", "apply_patch", "code_rename":
 		return ClassEdit
