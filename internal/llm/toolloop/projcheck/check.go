@@ -214,7 +214,7 @@ func (w Workspace) runProjectCheck(ctx context.Context, args projectcheck.Reques
 	if args.Kind == projectcheck.KindTest && checked.Complete && checked.Status == projectcheck.StatusPassed {
 		w.Focus.Remember(dir, args.Run, argv[0])
 	}
-	note := scopeNote(checked)
+	note := scopeNote(checked) + failureNote(checked)
 	if slot, ok := ctx.Value(SlotKey{}).(*Slot); ok {
 		slot.Result = &checked
 	}
@@ -236,4 +236,20 @@ func scopeNote(checked projectcheck.Result) string {
 		note += "focused check: run the check without scope before you submit. Omit dir for the full workspace\n"
 	}
 	return note
+}
+
+func failureNote(result projectcheck.Result) string {
+	if result.Status != projectcheck.StatusFailed || len(result.FailedTests)+len(result.Diagnostics) == 0 {
+		return ""
+	}
+	const maxEntries = 8
+	var out base.TextBuffer
+	out.Addf("Failure index (%d tests, %d diagnostics)\n", result.Failed, len(result.Diagnostics))
+	for _, test := range result.FailedTests[:min(len(result.FailedTests), maxEntries)] {
+		out.Addf("test %q %q\n", test.Package, test.Name)
+	}
+	for _, d := range result.Diagnostics[:min(len(result.Diagnostics), maxEntries)] {
+		out.Addf("%s:%d: %s\n", d.File, d.Line, base.ClipBytes(d.Msg, 240))
+	}
+	return out.String()
 }

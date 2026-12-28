@@ -23,6 +23,18 @@ func List(root string) string {
 		if cmd.Dir != "" {
 			where = fmt.Sprintf(" dir=%q", cmd.Dir)
 		}
+		if kind == KindTest {
+			switch runner {
+			case RunnerGo:
+				where += " language=Go focus=run,packages supports=race,fmt"
+			case RunnerCargo:
+				where += " language=Rust focus=run"
+			case RunnerPytest:
+				where += " language=Python focus=run"
+			case RunnerNode:
+				where += " language=JavaScript focus=run"
+			}
+		}
 		lines = append(lines, fmt.Sprintf("%s (runner=%s kind=%s%s): %s", cmd.Name, runner, kind, where, strings.Join(cmd.Argv, " ")))
 	}
 	if len(lines) == 0 {
