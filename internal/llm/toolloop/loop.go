@@ -157,7 +157,10 @@ type Loop struct {
 	// ShellApproval decides about commands of high risk; nil refuses them.
 	ShellApproval guard.Approval
 	CheckSelector projectcheck.Selector
-	OnMutation    func(MutationResult)
+	// TouchedProjects are the checks of the nested projects a change touches,
+	// which a full check of the workspace runs too.
+	TouchedProjects func(context.Context) []projectcheck.Command
+	OnMutation      func(MutationResult)
 	// OnEvent receives each step of the run as it happens, for live display.
 	OnEvent   func(LoopEvent)
 	OnAccount func(provider, from, to, reason string)
@@ -225,6 +228,7 @@ func (l *Loop) prepare() (spec.Schema, map[string]Tool, []llm.ToolSpec, error) {
 	workspace.approve = l.ShellApproval
 	workspace.env = l.Env
 	workspace.checkSelector = l.CheckSelector
+	workspace.touchedProjects = l.TouchedProjects
 	workspace.onMutation = l.OnMutation
 	if l.background == nil {
 		l.background = NewBackground()

@@ -2,6 +2,7 @@ package toolloop
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -133,5 +134,67 @@ func TestAScopedProjectTestThatFellBackSaysWhy(t *testing.T) {
 	}
 	if !strings.HasPrefix(report, "scope impacted fell back: no test reaches the change\n") {
 		t.Errorf("report = %q, want the fallback named first", report)
+	}
+}
+
+func checkWithNested(t *testing.T, kind string, files map[string]string) (string, projectcheck.Result) {
+	t.Helper()
+	root := t.TempDir()
+	for name, text := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ws, err := newWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws.touchedProjects = func(context.Context) []projectcheck.Command {
+		return projectcheck.Touched(root, []string{"svc/svc.go"})
+	}
+	var slot checkSlot
+	report, err := projectCheckTool(ws).Run(context.WithValue(t.Context(), checkSlotKey{}, &slot), json.RawMessage(`{"kind":"`+kind+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report, *slot.result
+}
+
+const (
+	passingTest = "import \"testing\"\n\nfunc TestOne(t *testing.T) {}\n"
+	failingTest = "import \"testing\"\n\nfunc TestTwo(t *testing.T) { t.Fatal(\"broken\") }\n"
+)
+
+func TestAFullCheckRunsTheNestedProjectsTheChangeTouches(t *testing.T) {
+	files := map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.24\n", "m_test.go": "package m\n\n" + passingTest,
+		"svc/go.mod": "module example.com/svc\n\ngo 1.24\n", "svc/svc_test.go": "package svc\n\n" + failingTest,
+	}
+	report, result := checkWithNested(t, "test", files)
+	want := []projectcheck.TestID{{Dir: "svc", Package: "example.com/svc", Name: "TestTwo"}}
+	if result.PassedCheck() || result.Passed != 1 || !slices.Equal(result.FailedTests, want) {
+		t.Errorf("result = %+v, want the nested failure to fail the check", result)
+	}
+	if !strings.Contains(report, "svc: ") || strings.Contains(report, "focused check") {
+		t.Errorf("report = %q, want both projects and no focus note", report)
+	}
+	files["svc/svc_test.go"] = "package svc\n\n" + passingTest
+	if report, result := checkWithNested(t, "test", files); !result.PassedCheck() || result.Passed != 2 {
+		t.Errorf("result = %+v from %q, want both suites to verify the workspace", result, report)
+	}
+}
+
+func TestEveryTestTargetOfANestedProjectCounts(t *testing.T) {
+	report, result := checkWithNested(t, "test", map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.24\n", "m_test.go": "package m\n\n" + passingTest,
+		"svc/go.mod": "module example.com/svc\n\ngo 1.24\n", "svc/svc_test.go": "package svc\n\n" + passingTest,
+		"svc/Makefile": "test:\n\t@exit 1\n",
+	})
+	if result.PassedCheck() || result.Passed != 2 || !strings.Contains(report, "svc: ") {
+		t.Errorf("result = %+v from %q, want the failing make target to fail the check", result, report)
 	}
 }

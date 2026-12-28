@@ -105,10 +105,11 @@ type workspace struct {
 	outside  guard.Outside
 	write    bool
 	// approve decides about commands of high risk; nil refuses them.
-	approve       guard.Approval
-	background    *Background
-	checkSelector projectcheck.Selector
-	onMutation    func(MutationResult)
+	approve         guard.Approval
+	background      *Background
+	checkSelector   projectcheck.Selector
+	touchedProjects func(context.Context) []projectcheck.Command
+	onMutation      func(MutationResult)
 }
 
 type WorkspaceOption func(*workspace)
@@ -1318,7 +1319,7 @@ func splitDiffGitPaths(rest string) (string, string, bool) {
 	return "", "", false
 }
 
-var projectCheckDescription = prompt.New("toolloop/project_check", `Run a native project check. Use kind list for detected targets. Without root targets, kind test runs the nested suites together. Set dir to a listed workspace-relative project directory and runner to disambiguate mixed projects. Use a python runner for unittest. Missing runners use the host installer when available. Use kind prepare with a runner to request it without running project code. For test, run filters names with go, cargo, pytest or node. Omit run for a full suite. Go also accepts packages, race, vet and read-only fmt. Set scope instead of packages and run to check only what your changes affect or what failed before; a check narrowed this way is not the final one. Use the shell for unsupported flags and benchmarks.`)
+var projectCheckDescription = prompt.New("toolloop/project_check", `Run a native project check. Use kind list for detected targets. Nested projects you changed are checked together with the root. Without root targets, kind test runs every nested suite. Set dir to a listed workspace-relative project directory and runner to disambiguate mixed projects. Use a python runner for unittest. Missing runners use the host installer when available. Use kind prepare with a runner to request it without running project code. For test, run filters names with go, cargo, pytest or node. Omit run for a full suite. Go also accepts packages, race, vet and read-only fmt. Set scope instead of packages and run to check only what your changes affect or what failed before, with go, cargo, pytest or node; a check narrowed this way is not the final one. Use the shell for unsupported flags and benchmarks.`)
 
 type checkSlotKey struct{}
 
@@ -1385,41 +1386,68 @@ func projectCheckTool(w workspace) Tool {
 					return "", errors.New("prepare requires a supported runner")
 				}
 			}
-			if args.Dir == "" && args.Runner == "" && args.Kind == projectcheck.KindTest && args.Run == "" && !args.Race && len(args.Packages) == 0 && args.Scope == "" && len(projectcheck.Detect(w.root)) == 0 {
-				return w.nestedTests(ctx, args.TimeoutMS)
+			if dir == w.root && args.Kind != projectcheck.KindFmt && args.Run == "" && len(args.Packages) == 0 && args.Scope == "" {
+				return w.fullCheck(ctx, args)
 			}
 			return w.runProjectCheck(ctx, args, dir)
 		},
 	}
 }
 
-func (w workspace) nestedTests(ctx context.Context, timeoutMS int) (string, error) {
-	projects, err := projectcheck.Projects(w.root)
-	if err != nil {
-		return "", err
+// fullCheck runs a check of the root with the same check of each nested project
+// the change touches. Without checks at the root it runs every nested suite.
+func (w workspace) fullCheck(ctx context.Context, args projectcheck.Request) (string, error) {
+	var requests []projectcheck.Request
+	switch {
+	case len(projectcheck.Detect(w.root)) > 0:
+		var touched []projectcheck.Command
+		if w.touchedProjects != nil {
+			touched = w.touchedProjects(ctx)
+		}
+		if len(touched) == 0 {
+			return w.runProjectCheck(ctx, args, w.root)
+		}
+		requests = append([]projectcheck.Request{args}, projectcheck.OfKind(touched, args.Kind)...)
+	case args.Runner == "" && args.Kind == projectcheck.KindTest && !args.Race:
+		projects, err := projectcheck.Projects(w.root)
+		if err != nil {
+			return "", err
+		}
+		requests = projectcheck.OfKind(slices.DeleteFunc(projects, func(cmd projectcheck.Command) bool { return cmd.Kind != projectcheck.KindTest }), args.Kind)
+	default:
+		return w.runProjectCheck(ctx, args, w.root)
 	}
+	if len(requests) == 0 {
+		return "", errors.New("no matching test check for runner in the workspace")
+	}
+	return w.checkEach(ctx, args, requests)
+}
+
+func (w workspace) checkEach(ctx context.Context, args projectcheck.Request, requests []projectcheck.Request) (string, error) {
 	var report base.TextBuffer
-	combined := projectcheck.Result{Kind: projectcheck.KindTest, Status: projectcheck.StatusPassed, Complete: true, Root: w.root}
-	ran := false
-	for _, cmd := range projects {
-		if cmd.Kind != projectcheck.KindTest {
-			continue
-		}
-		dir, err := projectcheck.Directory(w.root, cmd.Dir)
+	combined := projectcheck.Result{Kind: args.Kind, Status: projectcheck.StatusPassed, Complete: true, Root: w.root}
+	for _, request := range requests {
+		request.TimeoutMS = args.TimeoutMS
+		dir, err := projectcheck.Directory(w.root, request.Dir)
 		if err != nil {
 			return "", err
 		}
+		project := request.Dir
+		request.Dir = ""
 		var slot checkSlot
-		text, err := w.runProjectCheck(context.WithValue(ctx, checkSlotKey{}, &slot), projectcheck.Request{Kind: cmd.Kind, Runner: cmd.Argv[0], TimeoutMS: timeoutMS}, dir)
+		text, err := w.runProjectCheck(context.WithValue(ctx, checkSlotKey{}, &slot), request, dir)
+		if ctx.Err() != nil || project == "" && err != nil {
+			return "", cmp.Or(err, ctx.Err())
+		}
 		if err != nil {
-			return "", err
+			// The other projects still tell something when one cannot run.
+			text, slot.result = "could not run: "+err.Error(), &projectcheck.Result{Status: projectcheck.StatusFailed}
 		}
-		if slot.result == nil {
-			return "", errors.New("missing nested test result")
-		}
-		ran = true
-		report.Addf("%s: %s\n", cmd.Dir, text)
 		one := slot.result
+		if one == nil {
+			return "", errors.New("missing project check result")
+		}
+		report.Addf("%s: %s\n", cmp.Or(project, "."), text)
 		combined.Passed += one.Passed
 		combined.Failed += one.Failed
 		combined.Skipped += one.Skipped
@@ -1427,12 +1455,11 @@ func (w workspace) nestedTests(ctx context.Context, timeoutMS int) (string, erro
 		if combined.Status != projectcheck.StatusFailed && one.Status != projectcheck.StatusPassed {
 			combined.Status = one.Status
 		}
-		if len(combined.FailedTests) < projectcheck.MaxCheckEntries {
-			combined.FailedTests = append(combined.FailedTests, one.FailedTests[:min(len(one.FailedTests), projectcheck.MaxCheckEntries-len(combined.FailedTests))]...)
+		for i := range one.FailedTests {
+			one.FailedTests[i].Dir = project
 		}
-	}
-	if !ran {
-		return "", errors.New("no matching test check for runner in the workspace")
+		left := projectcheck.MaxCheckEntries - len(combined.FailedTests)
+		combined.FailedTests = append(combined.FailedTests, one.FailedTests[:min(len(one.FailedTests), left)]...)
 	}
 	if slot, ok := ctx.Value(checkSlotKey{}).(*checkSlot); ok {
 		slot.result = &combined
@@ -1441,11 +1468,7 @@ func (w workspace) nestedTests(ctx context.Context, timeoutMS int) (string, erro
 }
 
 func (w workspace) runProjectCheck(ctx context.Context, args projectcheck.Request, dir string) (string, error) {
-	selector := w.checkSelector
-	if dir != w.root {
-		selector = nil
-	}
-	argv, selection, err := args.Select(ctx, dir, selector)
+	argv, selection, err := args.Select(ctx, dir, w.checkSelector)
 	if err != nil {
 		return "", err
 	}
@@ -1470,6 +1493,9 @@ func (w workspace) runProjectCheck(ctx context.Context, args projectcheck.Reques
 	}
 	checked := checkResult(dir, args.Kind, argv, &result)
 	checked.Scope, checked.Focused, checked.Fallback = args.Scope, selection.Narrows() || (args.Dir != "" && dir != w.root), selection.Fallback
+	for i := range checked.FailedTests {
+		checked.FailedTests[i].Dir = args.Dir
+	}
 	note := scopeNote(checked)
 	if slot, ok := ctx.Value(checkSlotKey{}).(*checkSlot); ok {
 		slot.result = &checked
