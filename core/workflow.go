@@ -510,6 +510,14 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	host.insights = telemetry.NewInsights(insightsHost{h: host})
 	host.vault = newVault(host)
 	host.toModel = modelio.NewGate(append([]modelio.Middleware{host.vault}, opts.ToModel...)...)
+	started := false
+	defer func() {
+		if !started {
+			if closeErr := host.closeStores(); closeErr != nil {
+				host.log.Warn("close the stores", "error", closeErr)
+			}
+		}
+	}()
 	host.openMetrics()
 	if rt != nil {
 		host.runtimes[primaryRuntimeKey] = &hostRuntime{profile: opts.AgentProfile, rt: rt}
@@ -531,7 +539,6 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		client = toolloop.NewWebClient()
 	}
 	host.passthrough = newPassthrough(host, client)
-	started := false
 	defer func() {
 		if !started {
 			if closeErr := host.harness.Close(); closeErr != nil {
@@ -1025,8 +1032,14 @@ func (h *Host) Close(ctx context.Context) error {
 	}
 	// The agent is gone, so nothing can read what was attached any more.
 	err = errors.Join(err, h.closeRuntimes(ctx), h.background.Close(), h.attached.Close(), h.harness.Close(), h.hook(ctx, "SessionEnd", "", nil, false))
+	return errors.Join(err, h.closeStores())
+}
+
+// closeStores closes the stores the host opened itself.
+func (h *Host) closeStores() error {
+	var err error
 	if h.mem != nil && h.memOwned {
-		err = errors.Join(err, h.mem.Close())
+		err = h.mem.Close()
 	}
 	if h.metricsOpened {
 		err = errors.Join(err, h.metricsStore.Close())
