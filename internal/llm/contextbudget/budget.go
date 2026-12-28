@@ -3,6 +3,9 @@
 package contextbudget
 
 import (
+	"errors"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -30,6 +33,8 @@ func WindowOrDefault(window int) int64 {
 	return DefaultWindow
 }
 
+var ErrWindow = errors.New("the required prompt, tools and reply exceed the model window")
+
 type Budget struct {
 	Window       int64
 	Output       int64
@@ -38,12 +43,15 @@ type Budget struct {
 }
 
 func (b Budget) limit() int64 {
-	output := min(b.Output, b.Window/2)
-	return min(b.Window*watermarkPercent/percentWhole, b.Window-output)
+	return min(b.Window*watermarkPercent/percentWhole, b.Window-b.Output)
 }
 
 func (b Budget) Exceeded(promptTokens int64) bool {
 	return promptTokens >= b.limit()
+}
+
+func (b Budget) Fits(messages []llm.Message) bool {
+	return PromptTokens(messages, nil)+b.SchemaTokens <= b.Window-b.Output
 }
 
 func (b Budget) Target() int {

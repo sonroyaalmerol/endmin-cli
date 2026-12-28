@@ -268,7 +268,8 @@ type ChatRequest struct {
 	MaxTokens       int
 	ReasoningEffort string
 	// least is how a request asks for the least thinking; see sendLeast.
-	least *leastSetting
+	least         *leastSetting
+	replyBudgeted bool
 	// CacheRetention selects the prompt cache lifetime: "" and "short" keep
 	// the provider default, "long" asks for the extended window and "none"
 	// disables caching altogether.
@@ -298,6 +299,7 @@ type Client struct {
 	images         imageCache
 	Providers      map[string]spec.Provider
 	ContextWindows map[string]int
+	MaxTokens      map[string]int
 	// Vision are the models that describe images, in order, for a model
 	// whose provider refused them.
 	Vision   []string
@@ -318,7 +320,7 @@ type Client struct {
 // NewClient asks for the gate so that no client is built without a thought for
 // it; nil is for clients whose input already passed one.
 func NewClient(cfg spec.ModelConfig, keys KeySource, doer Doer, gate *modelio.Gate) *Client {
-	return &Client{Gate: gate, Providers: cfg.Providers, ContextWindows: cfg.ContextWindows, Vision: cfg.Chain(spec.Vision), Keys: keys, Doer: doer}
+	return &Client{Gate: gate, Providers: cfg.Providers, ContextWindows: cfg.ContextWindows, MaxTokens: cfg.MaxTokens, Vision: cfg.Chain(spec.Vision), Keys: keys, Doer: doer}
 }
 
 // preparedRequest is everything one request needs beyond the caller's

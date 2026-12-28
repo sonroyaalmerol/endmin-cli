@@ -3,6 +3,8 @@ package contextbudget_test
 import (
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -41,7 +43,9 @@ func TestBudgetReservesRoomForALargeReply(t *testing.T) {
 }
 
 func TestReplyReserveNeverTakesMoreThanHalfTheWindow(t *testing.T) {
-	budget := contextbudget.Budget{Window: 1000, Output: 5000}
+	req := llm.ChatRequest{Provider: "openai", Model: "custom", MaxTokens: 5000}
+	(&llm.Client{}).BudgetReply(&req, 1000, true)
+	budget := contextbudget.Budget{Window: 1000, Output: int64(req.MaxTokens)}
 	if budget.Exceeded(499) {
 		t.Fatal("499 tokens exceeded the budget, want half the window left for the prompt")
 	}

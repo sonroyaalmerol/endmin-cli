@@ -71,6 +71,32 @@ func (c *Client) atEffort(ctx context.Context, req ChatRequest, send send) (Chat
 	return c.sendStepping(ctx, req, send)
 }
 
+func (c *Client) BudgetReply(req *ChatRequest, window int64, stream bool) {
+	if req.replyBudgeted {
+		return
+	}
+	req.replyBudgeted = true
+	id, effort := spec.SplitEffort(req.Model)
+	if effort == "" {
+		effort = req.ReasoningEffort
+	}
+	if req.MaxTokens <= 0 {
+		req.MaxTokens = (spec.ModelConfig{MaxTokens: c.MaxTokens}).MaxTokensFor(req.Provider + "/" + id)
+	}
+	provider, ok := spec.LookupProvider(c.Providers, req.Provider)
+	if ok && (effort == spec.LeastEffort || effort == "none") && req.MaxTokens > 0 {
+		req.MaxTokens += thinkRoom
+	}
+	anthropic := resolveCompat(req.Provider, provider, id).isAnthropic()
+	if anthropic && req.MaxTokens <= 0 {
+		req.MaxTokens = anthropicCeiling(req.Provider, id, stream)
+	}
+	req.MaxTokens = min(req.MaxTokens, max(1, int(window/2)))
+	if anthropic {
+		req.MaxTokens = withThinkingRoom(req.MaxTokens, anthropicThinkingBudget(effort))
+	}
+}
+
 // sendLeast sends req with as little thinking as the model allows.
 func (c *Client) sendLeast(ctx context.Context, req ChatRequest, send send) (ChatResponse, error) {
 	req.ReasoningEffort = ""
@@ -78,7 +104,7 @@ func (c *Client) sendLeast(ctx context.Context, req ChatRequest, send send) (Cha
 	if !ok {
 		return send(ctx, req)
 	}
-	if req.MaxTokens > 0 {
+	if !req.replyBudgeted && req.MaxTokens > 0 {
 		req.MaxTokens += thinkRoom
 	}
 	settings := leastSettings(strings.ToLower(req.Provider), provider, resolveCompat(req.Provider, provider, req.Model))

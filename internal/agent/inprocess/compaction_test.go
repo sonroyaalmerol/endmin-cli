@@ -95,7 +95,7 @@ func TestCompactHistoryKeepsUserMessagesWhenItDropsOldTurns(t *testing.T) {
 	history := denseTurnHistory(strings.Repeat("x", 4000), "never touch the generated files")
 	s := &session{history: history, toolList: tools}
 	const target = int64(600)
-	out := s.compactHistory(context.Background(), compactionSize(target, tools), watermarkTrigger)
+	out := s.compactHistory(context.Background(), s.budgetLocked(compactionSize(target, tools)), watermarkTrigger)
 	if got := contextbudget.PromptTokens(out, nil); got > target {
 		t.Fatalf("compactHistory left %d tokens, want at most %d", got, target)
 	}
@@ -129,7 +129,7 @@ func TestCompactHistoryClipsALoneOversizedTurn(t *testing.T) {
 	}
 	s := &session{history: history, toolList: tools}
 	target := int64(300)
-	out := s.compactHistory(context.Background(), compactionSize(target, tools), watermarkTrigger)
+	out := s.compactHistory(context.Background(), s.budgetLocked(compactionSize(target, tools)), watermarkTrigger)
 	if last := out[len(out)-1]; len(last.Content) >= len(content) || !strings.Contains(last.Content, savedNote) {
 		t.Fatalf("final content = %d bytes, want it clipped", len(last.Content))
 	}
@@ -199,7 +199,7 @@ func TestCompactHistoryCalibratesAgainstObservedPromptTokens(t *testing.T) {
 		t.Fatalf("precondition: raw estimate %d and observed %d do not describe a dense prompt over the watermark", raw, observed)
 	}
 	s.recordPromptTokens(observed)
-	out := s.compactHistory(context.Background(), size, watermarkTrigger)
+	out := s.compactHistory(context.Background(), s.budgetLocked(size), watermarkTrigger)
 	if len(out) >= len(history) {
 		t.Fatalf("compactHistory left %d messages, want the calibrated target to drop old turns from %d", len(out), len(history))
 	}
@@ -222,7 +222,7 @@ func TestCompactHistoryLeavesUncalibratedHistoryWithinBudget(t *testing.T) {
 	if raw >= size/2 {
 		t.Fatalf("precondition: raw estimate %d exceeds the uncalibrated target", raw)
 	}
-	out := s.compactHistory(context.Background(), size, watermarkTrigger)
+	out := s.compactHistory(context.Background(), s.budgetLocked(size), watermarkTrigger)
 	if len(out) != len(history) {
 		t.Fatalf("compactHistory left %d messages, want the uncalibrated history unchanged at %d", len(out), len(history))
 	}
@@ -239,7 +239,7 @@ func TestCompactHistoryIgnoresObservationBelowEstimate(t *testing.T) {
 	s := &session{history: history, toolList: tools}
 	raw := contextbudget.PromptTokens(history, tools)
 	s.recordPromptTokens(raw / 2)
-	out := s.compactHistory(context.Background(), size, watermarkTrigger)
+	out := s.compactHistory(context.Background(), s.budgetLocked(size), watermarkTrigger)
 	if len(out) != len(history) {
 		t.Fatalf("compactHistory left %d messages, want an observation below the estimate to keep the history at %d", len(out), len(history))
 	}

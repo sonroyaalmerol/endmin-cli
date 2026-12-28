@@ -168,3 +168,54 @@ func TestOverflowAfterWatermarkCompactionMovesToTheNextModel(t *testing.T) {
 		t.Fatalf("models = %v, want %v because a second compaction leaves the rejected prompt unchanged", got, want)
 	}
 }
+
+func TestReplyReserveTracksTheActiveModelAndThinkingEffort(t *testing.T) {
+	const window = 32000
+	for _, tc := range []struct {
+		name, model, effort string
+		fallback            bool
+		want                int
+	}{
+		{"custom", "anthropic/custom", "", false, 8192},
+		{"thinking", "anthropic/custom", "high", false, 9216},
+		{"fallback", "openai/first", "high", true, 9216},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &scriptedCompleter{}
+			content := strings.Repeat("x", 23200*4)
+			s := &session{id: "s", logger: slog.New(slog.DiscardHandler), model: tc.model, effort: tc.effort, history: []llm.Message{{Role: "user", Content: content}}}
+			if tc.fallback {
+				client.errs = []error{&llm.HTTPError{Status: 429}}
+				s.fallbacks = []string{"anthropic/custom"}
+			}
+			if _, err := s.run(t.Context(), APIOptions{Client: client, ContextWindow: func(string) int { return window }}); err != nil {
+				t.Fatal(err)
+			}
+			req := client.requests[len(client.requests)-1]
+			if req.MaxTokens != tc.want || requestTokens(req)+int64(req.MaxTokens) > window {
+				t.Fatalf("sent %d prompt tokens and %d reply tokens, want room for %d in %d", requestTokens(req), req.MaxTokens, tc.want, window)
+			}
+			if (req.Messages[0].Content == content) != (tc.effort == "") {
+				t.Fatal("only the larger thinking reply should cause compaction")
+			}
+		})
+	}
+}
+
+func TestImpossibleThinkingBudgetPreservesHistoryForFallback(t *testing.T) {
+	c := &scriptedCompleter{}
+	content := strings.Repeat("abc", 16000)
+	s := &session{id: "s", logger: slog.New(slog.DiscardHandler), model: "anthropic/custom:high", history: []llm.Message{{Role: "user", Content: content}}, fallbacks: []string{largeModel}}
+	window := func(model string) int {
+		if model == largeModel {
+			return largeWindow
+		}
+		return smallWindow
+	}
+	if _, err := s.run(t.Context(), APIOptions{Client: c, ContextWindow: window}); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.requests) != 1 || c.requests[0].Provider != "openai" || c.requests[0].Messages[0].Content != content {
+		t.Fatalf("models = %v, want only the fallback with the full history", requestedModels(c.requests))
+	}
+}

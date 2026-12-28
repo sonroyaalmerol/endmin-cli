@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -134,5 +135,47 @@ func TestStreamBudgetIncludesToolArguments(t *testing.T) {
 		if err != ErrResponseTooLarge {
 			t.Fatalf("tool argument limit returned %v", err)
 		}
+	}
+}
+
+func TestBudgetMatchesWireAfterEffortSelection(t *testing.T) {
+	c := NewClient(spec.ModelConfig{
+		Providers: map[string]spec.Provider{"custom": {API: spec.DialectAnthropicMessages}},
+		MaxTokens: map[string]int{"openai/example": 1000},
+	}, nil, nil, nil)
+	for _, tc := range []struct {
+		provider, model, effort string
+		want                    int
+	}{
+		{"custom", "example:high", "low", 9216},
+		{"openai", "example:none", "high", 3048},
+		{"openai", "example", "", 1000},
+		{"openai", "unspecified", "", 0},
+		{"custom", "example", "", 8192},
+	} {
+		t.Run(tc.provider+"/"+tc.model, func(t *testing.T) {
+			req := ChatRequest{Provider: tc.provider, Model: tc.model, ReasoningEffort: tc.effort}
+			c.BudgetReply(&req, 32000, true)
+			if req.MaxTokens != tc.want {
+				t.Fatalf("reserved %d, want %d", req.MaxTokens, tc.want)
+			}
+			_, err := c.atEffort(t.Context(), req, func(_ context.Context, req ChatRequest) (ChatResponse, error) {
+				tokens := wireRequestFrom(req, providerCompat{}).MaxTokens
+				if req.Provider == "custom" {
+					wire, err := anthropicRequestFrom(req, providerCompat{}, true, "")
+					if err != nil {
+						t.Fatal(err)
+					}
+					tokens = wire.MaxTokens
+				}
+				if tokens != tc.want {
+					t.Fatalf("wire max_tokens = %d, want %d", tokens, tc.want)
+				}
+				return ChatResponse{}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

@@ -635,28 +635,6 @@ func (l *Loop) assemble(workspace workspace) ([]Tool, error) {
 }
 
 func (l *Loop) ask(ctx context.Context, messages []llm.Message, specs []llm.ToolSpec, choice *llm.ToolChoice, cacheKey string) (llm.ChatResponse, []llm.Message, error) {
-	messages, err := l.compact(ctx, messages, specs)
-	if err != nil {
-		return llm.ChatResponse{}, messages, err
-	}
-	response, err := l.call(ctx, messages, specs, choice, cacheKey)
-	if failover.IsContextOverflow(err) && failover.Classify(err) == failover.RequestRejected {
-		size := contextbudget.MessageBytes(messages)
-		if shrunk := l.shrink(ctx, messages, specs, size/2, overflowTrigger); contextbudget.MessageBytes(shrunk) < size {
-			messages = shrunk
-			response, err = l.call(ctx, messages, specs, choice, cacheKey)
-		}
-	}
-	if err != nil {
-		return llm.ChatResponse{}, messages, err
-	}
-	if usage, ok := llm.ParseUsage(response.Usage); ok && usage.PromptTokens > 0 {
-		l.calibration = contextbudget.Calibration{Reported: usage.PromptTokens, Estimated: contextbudget.PromptTokens(messages, specs)}
-	}
-	return response, messages, nil
-}
-
-func (l *Loop) call(ctx context.Context, messages []llm.Message, specs []llm.ToolSpec, choice *llm.ToolChoice, cacheKey string) (llm.ChatResponse, error) {
 	if choice == nil || l.noForcedChoice.Load() {
 		choice = &llm.ToolChoice{Type: "auto"}
 	}
@@ -671,8 +649,41 @@ func (l *Loop) call(ctx context.Context, messages []llm.Message, specs []llm.Too
 		CacheKey:       cacheKey,
 		CacheRetention: l.cacheRetention(),
 	}
+	models := spec.ModelConfig{ContextWindows: l.Client.ContextWindows}
+	window := contextbudget.WindowOrDefault(contextbudget.ConfiguredWindow(models, l.Model.Key()))
+	l.Client.BudgetReply(&request, window, true)
+	budget := contextbudget.Budget{
+		Window:       window,
+		Output:       int64(request.MaxTokens),
+		SchemaTokens: contextbudget.PromptTokens(nil, specs),
+		Calibration:  l.calibration,
+	}
+	messages, err := l.compact(ctx, messages, specs, budget)
+	if err != nil {
+		return llm.ChatResponse{}, messages, err
+	}
+	request.Messages = messages
+	response, err := l.call(ctx, request)
+	if failover.IsContextOverflow(err) && failover.Classify(err) == failover.RequestRejected {
+		size := contextbudget.MessageBytes(messages)
+		if shrunk := l.shrink(ctx, messages, specs, size/2, overflowTrigger); contextbudget.MessageBytes(shrunk) < size {
+			messages = shrunk
+			request.Messages = messages
+			response, err = l.call(ctx, request)
+		}
+	}
+	if err != nil {
+		return llm.ChatResponse{}, messages, err
+	}
+	if usage, ok := llm.ParseUsage(response.Usage); ok && usage.PromptTokens > 0 {
+		l.calibration = contextbudget.Calibration{Reported: usage.PromptTokens, Estimated: contextbudget.PromptTokens(messages, specs)}
+	}
+	return response, messages, nil
+}
+
+func (l *Loop) call(ctx context.Context, request llm.ChatRequest) (llm.ChatResponse, error) {
 	response, err := l.stream(ctx, request)
-	if err == nil || choice.Type == "auto" || !rejectsToolChoice(err) {
+	if err == nil || request.ToolChoice.Type == "auto" || !rejectsToolChoice(err) {
 		return response, err
 	}
 	// Some models take no forced tool: the nudge before this call still asks
@@ -970,27 +981,17 @@ func (ids *toolCallIDs) mint() string {
 	}
 }
 
-func (l *Loop) compact(ctx context.Context, messages []llm.Message, specs []llm.ToolSpec) ([]llm.Message, error) {
-	if l.PromptByteBudget > 0 {
+func (l *Loop) compact(ctx context.Context, messages []llm.Message, specs []llm.ToolSpec, budget contextbudget.Budget) ([]llm.Message, error) {
+	if l.PromptByteBudget > 0 && contextbudget.MessageBytes(messages) > l.PromptByteBudget {
+		messages = l.shrink(ctx, messages, specs, l.PromptByteBudget*compactTargetPercent/percentWhole, budgetTrigger)
 		if contextbudget.MessageBytes(messages) > l.PromptByteBudget {
-			messages = l.shrink(ctx, messages, specs, l.PromptByteBudget*compactTargetPercent/percentWhole, budgetTrigger)
-			if contextbudget.MessageBytes(messages) > l.PromptByteBudget {
-				return messages, errors.New("the required prompt exceeds the worker byte budget")
-			}
+			return messages, errors.New("the required prompt exceeds the worker byte budget")
 		}
-		return messages, nil
-	}
-	models := spec.ModelConfig{ContextWindows: l.Client.ContextWindows}
-	budget := contextbudget.Budget{
-		Window:       contextbudget.WindowOrDefault(contextbudget.ConfiguredWindow(models, l.Model.Key())),
-		Output:       int64(l.MaxTokens),
-		SchemaTokens: contextbudget.PromptTokens(nil, specs),
-		Calibration:  l.calibration,
 	}
 	if budget.Exceeded(l.calibration.Grown(contextbudget.PromptTokens(messages, specs))) {
 		messages = l.shrink(ctx, messages, specs, budget.Target(), budgetTrigger)
-		if contextbudget.PromptTokens(messages, specs) > budget.Window-min(budget.Output, budget.Window/2) {
-			return messages, errors.New("the required prompt and tools exceed the worker context window")
+		if !budget.Fits(messages) {
+			return messages, failover.With(failover.RequestRejected, contextbudget.ErrWindow)
 		}
 	}
 	return messages, nil

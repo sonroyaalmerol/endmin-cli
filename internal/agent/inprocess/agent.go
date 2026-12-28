@@ -824,11 +824,16 @@ func (s *session) budgetLocked(size int64) contextbudget.Budget {
 
 // compactHistory shrinks the conversation once its prompt passes the 80%
 // watermark or a provider rejects the request for exceeding its context window.
-func (s *session) compactHistory(ctx context.Context, size int64, trigger string) []llm.Message {
+func (s *session) compactHistory(ctx context.Context, budget contextbudget.Budget, trigger string) []llm.Message {
 	s.mu.Lock()
 	messagesBefore := len(s.history)
 	tokensBefore := contextbudget.PromptTokens(s.history, nil)
-	compacted := compactionPolicy.Compact(s.history, s.budgetLocked(size).Target())
+	compacted := compactionPolicy.Compact(s.history, budget.Target())
+	if !budget.Fits(compacted) {
+		out := slices.Clone(s.history)
+		s.mu.Unlock()
+		return out
+	}
 	changed := !slices.EqualFunc(compacted, s.history, sameMessage)
 	if changed {
 		// The generation tells the client that the prompt it injected may be
@@ -894,9 +899,6 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 		// is dropped before that rewrite rather than after the next one.
 		if s.cacheCold(sentAt, model) {
 			messages = s.maskColdHistory(ctx, size)
-		}
-		if overWatermark(s.grownPromptTokens(messages, tools), size) {
-			messages = s.compactHistory(ctx, size, watermarkTrigger)
 		}
 		response, used, sent, err := s.completeWithFailover(ctx, opts, messages, tools, effort, model)
 		if err != nil {
@@ -1007,6 +1009,23 @@ type partialCompletionError struct{ err error }
 
 func (e *partialCompletionError) Error() string { return "partial completion" }
 
+func (s *session) requestBudget(opts APIOptions, model string, request *llm.ChatRequest) contextbudget.Budget {
+	size := contextSize(opts.ContextWindow, model)
+	_, stream := opts.Client.(StreamCompleter)
+	client, ok := opts.Client.(interface {
+		BudgetReply(*llm.ChatRequest, int64, bool)
+	})
+	if !ok {
+		client = &llm.Client{}
+	}
+	client.BudgetReply(request, size, stream)
+	s.mu.Lock()
+	budget := s.budgetLocked(size)
+	s.mu.Unlock()
+	budget.Output = int64(request.MaxTokens)
+	return budget
+}
+
 func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, messages []llm.Message, tools []llm.ToolSpec, effort, model string) (llm.ChatResponse, string, []llm.Message, error) {
 	attempts := make([]failover.Attempt, 0, 1)
 	compacted := false
@@ -1027,6 +1046,12 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 			CacheKey:       s.cacheKey(provider),
 			CacheRetention: s.retention(opts, model),
 		}
+		budget := s.requestBudget(opts, model, &request)
+		tokens := budget.Calibration.Grown(contextbudget.PromptTokens(messages, tools))
+		if budget.Exceeded(tokens) && budget.Fits(nil) {
+			messages = s.compactHistory(ctx, budget, watermarkTrigger)
+			request.Messages = messages
+		}
 		var response llm.ChatResponse
 		err := failover.WalkAccounts(ctx, failover.AccountWalkOptions{
 			Provider: provider,
@@ -1034,6 +1059,9 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 			Source:   opts.Accounts,
 			Metrics:  s.recorder(),
 			Try: func(attemptCtx context.Context, _ string) error {
+				if !budget.Fits(messages) {
+					return failover.With(failover.RequestRejected, contextbudget.ErrWindow)
+				}
 				var partial bool
 				var completeErr error
 				response, partial, completeErr = s.complete(attemptCtx, opts.Client, request)
@@ -1065,7 +1093,7 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 		if kind == failover.RequestRejected && !compacted && failover.IsContextOverflow(err) {
 			compacted = true
 			rejected := messages
-			messages = s.compactHistory(ctx, contextSize(opts.ContextWindow, model), "overflow")
+			messages = s.compactHistory(ctx, budget, "overflow")
 			if !slices.EqualFunc(messages, rejected, sameMessage) {
 				continue
 			}
@@ -1089,27 +1117,7 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 		})
 		model = next
 		compacted = false
-		size := contextSize(opts.ContextWindow, model)
-		if overWatermark(s.calibratedPromptTokens(messages, tools), size) {
-			messages = s.compactHistory(ctx, size, watermarkTrigger)
-		}
 	}
-}
-
-func overWatermark(tokens, size int64) bool {
-	return contextbudget.Budget{Window: size}.Exceeded(tokens)
-}
-
-func (s *session) grownPromptTokens(messages []llm.Message, tools []llm.ToolSpec) int64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.calibration.Grown(contextbudget.PromptTokens(messages, tools))
-}
-
-func (s *session) calibratedPromptTokens(messages []llm.Message, tools []llm.ToolSpec) int64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.calibration.Tokens(contextbudget.PromptTokens(messages, tools))
 }
 
 // cacheKey scopes the prompt cache key to the session and the provider. It

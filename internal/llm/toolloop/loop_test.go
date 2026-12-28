@@ -926,14 +926,14 @@ func TestLoopKeepsTheWholeHistoryInALargerWindow(t *testing.T) {
 	}
 }
 
-func TestLoopExplicitByteBudgetOverridesTheWindow(t *testing.T) {
+func TestLoopLargeByteBudgetStillRespectsTheWindow(t *testing.T) {
 	_, hts := newScript(t, notesThenSubmit(6))
 	loop, rec := noteLoop(t, hts.URL, 8000, func(l *toolloop.Loop) { l.PromptByteBudget = 1 << 20 })
 	if _, err := loop.Run(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(rec.CompactionRecords()); got != 0 {
-		t.Fatalf("compactions = %d, want none under the explicit budget", got)
+	if got := len(rec.CompactionRecords()); got == 0 {
+		t.Fatal("the explicit byte budget must not bypass the model window")
 	}
 }
 

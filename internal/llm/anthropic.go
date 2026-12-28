@@ -194,9 +194,7 @@ func anthropicRequestFrom(req ChatRequest, compat providerCompat, stream bool, o
 	if budget := anthropicThinkingBudget(req.ReasoningEffort); budget > 0 {
 		// Anthropic requires max_tokens to exceed budget_tokens: the answer
 		// gets whatever room is left after the reasoning spent its budget.
-		if out.MaxTokens <= budget {
-			out.MaxTokens = budget + 1024
-		}
+		out.MaxTokens = withThinkingRoom(out.MaxTokens, budget)
 		out.Thinking = &anthropicThinking{Type: "enabled", BudgetTokens: budget}
 	}
 	req.least.applyAnthropic(&out)
@@ -254,6 +252,13 @@ func firstUserText(messages []Message) string {
 		}
 	}
 	return ""
+}
+
+func withThinkingRoom(limit, budget int) int {
+	if limit <= budget {
+		return budget + 1024
+	}
+	return limit
 }
 
 // anthropicThinkingBudget maps the provider-neutral reasoning effort onto
