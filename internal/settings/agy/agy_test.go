@@ -474,7 +474,9 @@ func TestDiscoverUnavailable(t *testing.T) {
 	if _, err := NewSource("", "", dir).Credentials(); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("error = %v", err)
 	}
-	t.Setenv("PATH", t.TempDir())
+	for _, name := range []string{"PATH", "HOME", "USERPROFILE", "LOCALAPPDATA"} {
+		t.Setenv(name, t.TempDir())
+	}
 	if _, err := NewSource("", "", "").Credentials(); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("error = %v", err)
 	}
