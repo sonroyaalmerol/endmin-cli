@@ -77,7 +77,7 @@ func (h *History) visible(scope Scope) []record {
 var (
 	errUnavailable    = errors.New("observation unavailable in this run")
 	searchDescription = prompt.New("results/search", "Search recent tool output in this run before repeating an investigation. Filter by literal query, tool or failed status. Newest first. Pass an observation id to {{tool \"read_result\"}}. Earlier results may be stale.")
-	readDescription   = prompt.New("results/read", "Read historical output by id from {{tool \"history_search\"}}. Use a start line, numbered as that search reports it, or tail, a literal query with surrounding context lines, or a top-level JSON field. Set logs to group repeated lines with counts and first and last occurrences. Optionally compare against an earlier observation id. This does not refresh evidence.")
+	readDescription   = prompt.New("results/read", "Read historical output by id from {{tool \"history_search\"}}. Use a start line, numbered as that search reports it, or tail, a literal query with surrounding context lines, or a top-level JSON field. Set logs to group repeated lines with counts and first and last occurrences. Optionally compare against an earlier observation id. For a timeline, supply an array of additional observation ids in timeline and an RFC3339 window from through until. Only timestamped lines with a time zone are merged. This does not refresh evidence.")
 )
 
 func (h *History) Tools(scope func() Scope) []toolloop.Tool {
@@ -120,12 +120,15 @@ func (h *History) Tools(scope func() Scope) []toolloop.Tool {
 			}
 			return base.ClipBytes(out.String(), response), nil
 		}},
-		{ToolSpec: llm.ToolSpec{Name: Read, Description: readDescription.Text(), Parameters: json.RawMessage(`{"type":"object","required":["id"],"additionalProperties":false,"properties":{"id":{"type":"string"},"start":{"type":"integer","minimum":1},"tail":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":200},"query":{"type":"string"},"context":{"type":"integer","minimum":0,"maximum":10},"field":{"type":"string"},"logs":{"type":"boolean"},"compare":{"type":"string"}}}`)}, Parallel: true, Run: func(ctx context.Context, args json.RawMessage) (string, error) {
+		{ToolSpec: llm.ToolSpec{Name: Read, Description: readDescription.Text(), Parameters: json.RawMessage(`{"type":"object","required":["id"],"additionalProperties":false,"properties":{"id":{"type":"string"},"start":{"type":"integer","minimum":1},"tail":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":200},"query":{"type":"string"},"context":{"type":"integer","minimum":0,"maximum":10},"field":{"type":"string"},"logs":{"type":"boolean"},"compare":{"type":"string"},"timeline":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":15},"from":{"type":"string"},"until":{"type":"string"}}}`)}, Parallel: true, Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			p := selection{Limit: 50}
 			if err := toolloop.DecodeArgs(args, &p); err != nil {
 				return "", err
 			}
 			items := h.visible(scope())
+			if p.Timeline != nil || p.From != "" || p.Until != "" {
+				return p.timeline(ctx, items)
+			}
 			if p.Logs && p.ID != "" && p.ID != p.Compare {
 				return p.logs(ctx, items)
 			}
@@ -143,15 +146,18 @@ func (h *History) Tools(scope func() Scope) []toolloop.Tool {
 }
 
 type selection struct {
-	Logs    bool   `json:"logs"`
-	Compare string `json:"compare"`
-	ID      string `json:"id"`
-	Start   *int   `json:"start"`
-	Tail    bool   `json:"tail"`
-	Limit   int    `json:"limit"`
-	Query   string `json:"query"`
-	Context int    `json:"context"`
-	Field   string `json:"field"`
+	Timeline []string `json:"timeline"`
+	From     string   `json:"from"`
+	Until    string   `json:"until"`
+	Logs     bool     `json:"logs"`
+	Compare  string   `json:"compare"`
+	ID       string   `json:"id"`
+	Start    *int     `json:"start"`
+	Tail     bool     `json:"tail"`
+	Limit    int      `json:"limit"`
+	Query    string   `json:"query"`
+	Context  int      `json:"context"`
+	Field    string   `json:"field"`
 }
 
 func (p selection) read(text string) (string, error) {

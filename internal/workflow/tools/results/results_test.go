@@ -88,3 +88,20 @@ func TestCompareLogs(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestTimelineOrdersByInstantAndHonorsVisibility(t *testing.T) {
+	var h results.History
+	scope := results.Scope{Run: "a", Allowed: func(tool string) bool { return tool == "logs" }}
+	h.Add(scope, "logs", "untimed\n2026-12-27T12:01:00Z request\n2026-12-27T12:02:00Z after", false)
+	h.Add(scope, "logs", "2026-12-27T13:00:00+01:00 start\n2026-12-27T12:00:01 unzoned", false)
+	h.Add(scope, "other", "2026-12-27T12:00:01Z private", false)
+	read := h.Tools(func() results.Scope { return scope })[1].Run
+	args := `{"id":"obs1","timeline":["obs2"],"from":"2026-12-27T12:00:00Z","until":"2026-12-27T12:02:00Z"}`
+	got, err := read(t.Context(), []byte(args))
+	if err != nil || !strings.Contains(got, "2 events") || !strings.Contains(got, "2 lines without") || !strings.Contains(got, "obs2:1") || strings.Index(got, "obs2:1") >= strings.Index(got, "obs1:2") || strings.Contains(got, "after") {
+		t.Fatal(got, err)
+	}
+	if got, err = read(t.Context(), []byte(strings.Replace(args, "obs2", "obs3", 1))); err == nil || got != "" {
+		t.Fatal(got, err)
+	}
+}
