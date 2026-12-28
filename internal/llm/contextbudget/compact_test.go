@@ -409,6 +409,7 @@ func TestDroppedUserMessagesLeaveTheirWordsAcrossCompactions(t *testing.T) {
 func TestRecentEditsRetireOnlySupersededReads(t *testing.T) {
 	useSpill(t)
 	history := readHistory(4)
+	history[3].Content = strings.Repeat(history[3].Content, 5)
 	history[7].Failed = true
 	history[9].Content += "<working-context run=\"demo\">keep this</working-context>"
 	calls := []llm.ToolCall{{ID: "edit", Name: "edit_file", Arguments: `{"edits":[{"path":"./f0.go"},{"path":"f2.go"},{"path":"f3.go"}]}`}, {ID: "failed", Name: "write", Arguments: `{"path":"f1.go"}`}}
@@ -423,6 +424,31 @@ func TestRecentEditsRetireOnlySupersededReads(t *testing.T) {
 		}
 	}
 	assertPaired(t, out)
+}
+
+func TestAnEditKeepsAnEarlyReadWhoseRemovalWouldResendMoreThanItSaves(t *testing.T) {
+	useSpill(t)
+	history := readHistory(6)
+	edited := func(path string) []llm.Message {
+		calls := []llm.ToolCall{{ID: "edit", Name: "edit_file", Arguments: `{"path":"` + path + `"}`}}
+		return (contextbudget.Policy{}).AfterEdits(history, calls, []llm.Message{{Role: "tool", ToolCallID: "edit", Content: "ok"}})
+	}
+	if out := edited("f0.go"); out[3].Content != history[3].Content {
+		t.Fatal("rewrote the start of a cached prompt to drop one small read")
+	}
+	if out := edited("f5.go"); !strings.HasPrefix(out[13].Content, contextbudget.CompactedOutput) || out[3].Content != history[3].Content {
+		t.Fatal("kept the latest read after its file changed")
+	}
+}
+
+func TestAPreviewedEditRetiresNothing(t *testing.T) {
+	useSpill(t)
+	history := readHistory(1)
+	calls := []llm.ToolCall{{ID: "edit", Name: "edit_file", Arguments: `{"path":"f0.go","preview":true}`}}
+	out := (contextbudget.Policy{}).AfterEdits(history, calls, []llm.Message{{Role: "tool", ToolCallID: "edit", Content: "ok"}})
+	if out[3].Content != history[3].Content {
+		t.Fatal("retired a read though no file changed")
+	}
 }
 
 func TestCompactionPrefersFilesNamedInTheTask(t *testing.T) {

@@ -11,8 +11,9 @@ import (
 )
 
 type fileInput struct {
-	Path  string
-	Edits []struct{ Path string }
+	Path    string
+	Preview bool
+	Edits   []struct{ Path string }
 }
 
 func fileCall(call llm.ToolCall) (string, fileInput) {
@@ -34,7 +35,7 @@ func (p Policy) AfterEdits(history []llm.Message, calls []llm.ToolCall, results 
 			continue
 		}
 		action, in := fileCall(call)
-		if action == "" || action == "read_file" {
+		if action == "" || action == "read_file" || in.Preview {
 			continue
 		}
 		if changed == nil {
@@ -53,7 +54,7 @@ func (p Policy) AfterEdits(history []llm.Message, calls []llm.ToolCall, results 
 		return history
 	}
 	c := compaction{policy: p, calls: map[string]llm.ToolCall{}}
-	out := history
+	var stale []int
 	for i, m := range history {
 		for _, call := range m.ToolCalls {
 			if action, in := fileCall(call); action == "read_file" && in.Path != "" && changed[filepath.Clean(in.Path)] {
@@ -63,9 +64,13 @@ func (p Policy) AfterEdits(history []llm.Message, calls []llm.ToolCall, results 
 		if m.Role != roleTool || m.Failed || len(m.Images) > 0 || len(m.Content) <= minCompactBytes || strings.HasPrefix(m.Content, CompactedOutput) || strings.Contains(m.Content, "<working-context") {
 			continue
 		}
-		if _, ok := c.calls[m.ToolCallID]; !ok {
-			continue
+		if _, ok := c.calls[m.ToolCallID]; ok {
+			stale = append(stale, i)
 		}
+	}
+	out := history
+	for _, i := range worthRewriting(history, stale) {
+		m := history[i]
 		replacement := c.digest(m, routineOutput) + "\nFile edited since this read. Read again for current contents."
 		if len(replacement) >= len(m.Content) {
 			continue
@@ -76,6 +81,23 @@ func (p Policy) AfterEdits(history []llm.Message, calls []llm.ToolCall, results 
 		out[i].Content = replacement
 	}
 	return out
+}
+
+// worthRewriting drops the stale reads whose removal costs more than it saves:
+// a rewritten message ends the cached prompt prefix, so everything after it is
+// billed as new input once.
+func worthRewriting(history []llm.Message, stale []int) []int {
+	from := len(stale)
+	removed, resent, next := 0, 0, len(history)
+	for k := len(stale) - 1; k >= 0; k-- {
+		resent += MessageBytes(history[stale[k]+1 : next])
+		removed += len(history[stale[k]].Content)
+		next = stale[k]
+		if removed >= resent {
+			from = k
+		}
+	}
+	return stale[from:]
 }
 
 func (c *compaction) prioritize() {
