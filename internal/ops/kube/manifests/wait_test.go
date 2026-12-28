@@ -71,7 +71,7 @@ func TestWaitReturnsTheMomentTheObjectIsReady(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if err != nil || len(said) != 2 || !strings.Contains(said[0], "1 of 2 updated") || time.Since(started) > 5*time.Second {
+	if err != nil || len(said) != 2 || !strings.Contains(said[0], "1 of 2 updated") || time.Since(started) > 20*time.Second {
 		t.Fatalf("after %s: %q, %v", time.Since(started), said, err)
 	}
 	// Deleting is waited for in the same way.

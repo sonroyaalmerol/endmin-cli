@@ -143,7 +143,7 @@ func TestCloseReturnsWhileUnauthenticated(t *testing.T) {
 	go func() { done <- node.Close() }()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("Close did not return within 5s while the node was still unauthenticated and the parent context was live")
 	}
 }

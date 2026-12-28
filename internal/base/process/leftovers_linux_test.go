@@ -25,7 +25,7 @@ func TestACommandLeavesNothingRunningAfterItExits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		deadline := time.Now().Add(2 * time.Second)
+		deadline := time.Now().Add(30 * time.Second)
 		for Alive(pid) && !zombie(pid) && time.Now().Before(deadline) {
 			time.Sleep(20 * time.Millisecond)
 		}

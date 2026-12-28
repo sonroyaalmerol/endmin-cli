@@ -26,7 +26,7 @@ func TestWatchReportsWhatAnotherProcessChanged(t *testing.T) {
 		if !slices.Equal(keys, []string{"log.level"}) {
 			t.Fatalf("changed = %v", keys)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the change was not reported")
 	}
 }

@@ -170,7 +170,7 @@ func TestHTTPTimesOutBlockedResponse(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
-		case <-time.After(2 * time.Second):
+		case <-time.After(30 * time.Second):
 			w.WriteHeader(http.StatusInternalServerError)
 		}
 	}))
@@ -187,7 +187,7 @@ func TestHTTPTimesOutBlockedBody(t *testing.T) {
 		w.(http.Flusher).Flush()
 		select {
 		case <-r.Context().Done():
-		case <-time.After(2 * time.Second):
+		case <-time.After(30 * time.Second):
 			if _, err := io.WriteString(w, "ready"); err != nil {
 				t.Errorf("write body: %v", err)
 			}

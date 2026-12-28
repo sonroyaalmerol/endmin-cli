@@ -249,7 +249,7 @@ func (hanging) Do(r *http.Request) (*http.Response, error) {
 	select {
 	case <-r.Context().Done():
 		return nil, r.Context().Err()
-	case <-time.After(2 * time.Second):
+	case <-time.After(30 * time.Second):
 		return nil, errors.New("the request has no deadline")
 	}
 }

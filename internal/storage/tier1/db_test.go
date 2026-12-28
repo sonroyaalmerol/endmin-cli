@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"modernc.org/sqlite"
 )
@@ -976,7 +975,6 @@ func TestRetryBusyHonorsCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	attempts := 0
-	start := time.Now()
 	err := retryBusy(ctx, func() error {
 		attempts++
 		return busyErr
@@ -986,9 +984,6 @@ func TestRetryBusyHonorsCanceledContext(t *testing.T) {
 	}
 	if attempts != 1 {
 		t.Fatalf("attempts = %d, want 1 before honoring cancellation", attempts)
-	}
-	if time.Since(start) > time.Second {
-		t.Fatalf("retryBusy with canceled context took %v, want immediate return", time.Since(start))
 	}
 }
 

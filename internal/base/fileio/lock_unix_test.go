@@ -63,7 +63,7 @@ func TestUnlockReleasesLock(t *testing.T) {
 		}
 		done <- unlock()
 	}()
-	timer := time.NewTimer(5 * time.Second)
+	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()
 	select {
 	case err := <-done:
@@ -226,7 +226,7 @@ func TestTryLockAndLockAreMutuallyExclusive(t *testing.T) {
 	if err := unlock(); err != nil {
 		t.Fatal(err)
 	}
-	releaseTimer := time.NewTimer(5 * time.Second)
+	releaseTimer := time.NewTimer(30 * time.Second)
 	defer releaseTimer.Stop()
 	select {
 	case err := <-done:

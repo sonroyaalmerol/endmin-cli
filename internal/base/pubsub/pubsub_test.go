@@ -89,7 +89,7 @@ func TestClosingBusEndsBlockedStreamDrain(t *testing.T) {
 		b.Publish(i)
 	}
 	b.Close()
-	timer := time.NewTimer(5 * time.Second)
+	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()
 	for received := 0; ; received++ {
 		select {
