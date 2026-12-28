@@ -91,41 +91,19 @@ func runProgramHelperMain() {
 	}
 	var err error
 	switch os.Args[2] {
-	case "args":
-		for _, arg := range os.Args[3:] {
-			if _, err = fmt.Print(arg, "|"); err != nil {
-				break
-			}
-		}
-	case "pwd":
+	case "inputs":
 		var wd string
 		wd, err = os.Getwd()
 		if err == nil {
-			_, err = fmt.Println(wd)
+			_, err = fmt.Printf("cwd=%s\nenv=%s\nargv=%s\nstdin=", wd, os.Getenv("GREETING"), strings.Join(os.Args[3:], "|"))
 		}
-	case "env":
-		_, err = fmt.Println("got " + os.Getenv(os.Args[3]))
-	case "count":
-		var n int64
-		n, err = io.Copy(io.Discard, os.Stdin)
 		if err == nil {
-			_, err = fmt.Println(n)
+			_, err = io.Copy(os.Stdout, os.Stdin)
 		}
-	case "cat":
-		for _, name := range os.Args[3:] {
-			var f *os.File
-			f, err = os.Open(name)
-			if err != nil {
-				break
-			}
-			_, err = io.Copy(os.Stdout, f)
-			closeErr := f.Close()
-			if err == nil {
-				err = closeErr
-			}
-			if err != nil {
-				break
-			}
+	case "large":
+		block := strings.Repeat("x", 1<<20)
+		for i := 0; i < 17 && err == nil; i++ {
+			_, err = io.WriteString(os.Stdout, block)
 		}
 	case "secret":
 		arg := ""
@@ -144,7 +122,6 @@ func runProgramHelperMain() {
 		}
 	case "fail":
 		os.Exit(1)
-	case "ok":
 	case "sleep":
 		time.Sleep(time.Minute)
 	case "spawn-sleep":
@@ -205,17 +182,31 @@ func helperArgv(t *testing.T, verb string, args ...string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir := filepath.Dir(exe)
+	if path := os.Getenv("PATH"); !slices.Contains(filepath.SplitList(path), dir) {
+		t.Setenv("PATH", path+string(os.PathListSeparator)+dir)
+	}
 	return append([]string{exe, runProgramHelperMode, verb}, args...)
 }
 
 func TestRunProgramPassesArgumentsUninterpretedWithCwdEnvAndStdin(t *testing.T) {
 	tool := workspaceTool(t, rootWithSub(t), toolloop.RunProgramToolName)
-	wantOutput(t, tool, programCall{Argv: helperArgv(t, "args", "$HOME", "a b", "*")}, "$HOME|a b|*|", "exit code: 0")
-	wantOutput(t, tool, programCall{Argv: helperArgv(t, "pwd"), Cwd: "sub"}, string(filepath.Separator)+"sub\n")
-	wantOutput(t, tool, programCall{Argv: helperArgv(t, "env", "GREETING"), Env: map[string]string{"GREETING": "hi there"}}, "got hi there")
-	wantOutput(t, tool, programCall{Argv: helperArgv(t, "count"), Stdin: "12345"}, "5\n")
-	wantOutput(t, tool, programCall{Argv: helperArgv(t, "ok"), Measure: true}, "wall time")
-	wantOutput(t, tool, programCall{Argv: helperArgv(t, "sleep"), TimeoutMS: 50}, "command killed: timeout")
+	wantOutput(t, tool, programCall{
+		Argv: helperArgv(t, "inputs", "$HOME", "a b", "*"),
+		Cwd:  "sub", Env: map[string]string{"GREETING": "hi there"}, Stdin: "12345",
+	}, "argv=$HOME|a b|*", string(filepath.Separator)+"sub\n", "env=hi there", "stdin=12345", "exit code: 0")
+}
+
+func TestMeasurePreservesCommandOutputAndStatus(t *testing.T) {
+	tool := workspaceTool(t, t.TempDir(), toolloop.RunProgramToolName, toolloop.WithShellGuard("strict"))
+	out, err := runTyped(t, tool, programCall{Argv: helperArgv(t, "exit", "0", "sample"), Measure: true})
+	if err != nil || !strings.HasPrefix(out, "wall time (including startup): ") || !strings.Contains(out, "sample") || !strings.Contains(out, "exit code: 0") {
+		t.Fatalf("measured command lost timing, output or status: %q, %v", out, err)
+	}
+	wantOutput(t, tool, programCall{Argv: helperArgv(t, "fail"), Measure: true}, "exit code: 1")
+	if _, err := runTyped(t, tool, programCall{Argv: []string{"cat", "file"}, Measure: true}); err == nil || !strings.Contains(err.Error(), "shell-guard") {
+		t.Fatalf("timing bypassed the shell guard: %v", err)
+	}
 }
 
 func runScript(t *testing.T, root, code string) string {
@@ -265,21 +256,18 @@ func TestScriptRunProgramThatTimesOutSetsErr(t *testing.T) {
 	}
 }
 
-func TestScriptRunPastTheCaptureLimitSetsErr(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "big.txt"), make([]byte, 17<<20), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	argv := helperArgv(t, "cat", "big.txt")
+func scriptArgsList(argv []string) string {
 	quoted := make([]string, len(argv))
 	for i, arg := range argv {
-		raw, err := json.Marshal(arg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		quoted[i] = string(raw)
+		quoted[i] = strconv.Quote(arg)
 	}
-	got := runScript(t, root, fmt.Sprintf("_, _, err := run(%s)\nfmt.Println(err)", strings.Join(quoted, ", ")))
+	return strings.Join(quoted, ", ")
+}
+
+func TestScriptRunPastTheCaptureLimitSetsErr(t *testing.T) {
+	root := t.TempDir()
+	argv := helperArgv(t, "large")
+	got := runScript(t, root, fmt.Sprintf("_, _, err := run(%s)\nfmt.Println(err)", scriptArgsList(argv)))
 	if !strings.Contains(got, toolloop.CaptureDroppedNote) {
 		t.Fatalf("run_script = %q, want err to say output was not kept", got)
 	}
@@ -337,8 +325,10 @@ func TestABackgroundJobTakesArgvCwdAndEnv(t *testing.T) {
 		}
 	})
 	tool := workspaceTool(t, rootWithSub(t), toolloop.BackgroundToolName, toolloop.WithBackground(jobs))
-	wantOutput(t, tool, programCall{Action: "start", Argv: helperArgv(t, "env", "GREETING"), Env: map[string]string{"GREETING": "$x"}, Until: "never printed"}, "got $x")
-	wantOutput(t, tool, programCall{Action: "start", Argv: helperArgv(t, "pwd"), Cwd: "sub", Until: "never printed"}, string(filepath.Separator)+"sub")
+	wantOutput(t, tool, programCall{
+		Action: "start", Argv: helperArgv(t, "inputs", "a b", "*"), Cwd: "sub",
+		Env: map[string]string{"GREETING": "$x"}, Until: "never printed",
+	}, "argv=a b|*", "env=$x", string(filepath.Separator)+"sub")
 	if _, err := runTyped(t, tool, programCall{Action: "start", Argv: []string{"sh", "-c", "true"}}); !errors.Is(err, program.ErrInlineShell) {
 		t.Errorf("an inline shell in the background gave %v, want ErrInlineShell", err)
 	}
@@ -401,16 +391,8 @@ func TestRunInAScriptStartsProgramsThroughTheGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	quoted := make([]string, len(argv))
-	for i, arg := range argv {
-		raw, err := json.Marshal(arg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		quoted[i] = string(raw)
-	}
 	scriptArgs, err := json.Marshal(map[string]string{
-		"code": fmt.Sprintf("out, code, err := run(%s)\nfmt.Println(\"got\", code, err == nil, len(out))", strings.Join(quoted, ", ")),
+		"code": fmt.Sprintf("out, code, err := run(%s)\nfmt.Println(\"got\", code, err == nil, len(out))", scriptArgsList(argv)),
 	})
 	if err != nil {
 		t.Fatal(err)
