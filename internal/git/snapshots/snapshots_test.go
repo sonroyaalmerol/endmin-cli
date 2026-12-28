@@ -392,18 +392,21 @@ func TestUndoCoversWhatMattersOfTheIgnoredFiles(t *testing.T) {
 
 func TestUndoSaysWhichFilesWereTooLarge(t *testing.T) {
 	f := newFixture(t)
-	huge := strings.Repeat("x", 51<<20)
+	huge := strings.Repeat("x", (50<<20)+1)
 	f.write("same.bin", huge)
 	f.turn("1", func() { f.write("huge.bin", huge); f.write("a.txt", "model\n") })
 	plan := f.undo()
-	if !slices.Equal(plan.Uncovered, []string{"huge.bin"}) || f.files()["a.txt"] != "one\n" {
+	if data, err := os.ReadFile(filepath.Join(f.root, "a.txt")); err != nil || string(data) != "one\n" {
+		t.Fatalf("a.txt after undo = %q, %v", data, err)
+	}
+	if !slices.Equal(plan.Uncovered, []string{"huge.bin"}) {
 		t.Fatalf("uncovered = %v", plan.Uncovered)
 	}
 	// A tool that names the file has it recorded all the same.
 	f.edit("2", "huge.bin", func() { f.write("huge.bin", "small") })
 	f.undo()
-	if f.files()["huge.bin"] != huge {
-		t.Fatal("the large file was not put back")
+	if data, err := os.ReadFile(filepath.Join(f.root, "huge.bin")); err != nil || string(data) != huge {
+		t.Fatalf("restored huge.bin = %d bytes, %v", len(data), err)
 	}
 }
 
