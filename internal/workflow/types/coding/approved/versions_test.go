@@ -21,6 +21,11 @@ type project struct {
 func newProject(t *testing.T) project {
 	t.Helper()
 	p := project{t: t, root: t.TempDir(), store: workflow.New(t.TempDir(), nil)}
+	t.Cleanup(func() {
+		if err := p.store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	run, _, err := p.store.CreateRun(workflow.CreateRunOpts{Cwd: p.root})
 	if err != nil {
 		t.Fatal(err)

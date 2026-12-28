@@ -177,7 +177,7 @@ func TestImplementPlanBriefsAWorkerOnItsStepAlone(t *testing.T) {
 		t.Fatalf("%d briefs, want one per step", len(plans))
 	}
 	second := plans[1]
-	for _, part := range []string{"beta-step", "## Verification", "## Risks", "03_plan/output/plan.md"} {
+	for _, part := range []string{"beta-step", "## Verification", "## Risks", filepath.Join("03_plan", "output", "plan.md")} {
 		if !strings.Contains(second, part) {
 			t.Errorf("brief = %s, want %q in it", second, part)
 		}

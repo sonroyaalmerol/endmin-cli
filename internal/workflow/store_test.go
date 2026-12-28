@@ -26,7 +26,7 @@ var NamesUnder = (*VFS).namesUnder
 
 func TestGuardrails_Kickoff(t *testing.T) {
 	agentDir := t.TempDir()
-	store := New(agentDir, testContracts(t))
+	store := newStore(t, agentDir)
 	id := "run-kick01"
 	kickRun := store.RunDir(id)
 	if _, err := store.WriteNote(id, "state.json", "{}\n"); err != nil {
@@ -121,7 +121,7 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 	agentDir := t.TempDir()
 	project := t.TempDir()
 	outside := t.TempDir()
-	store := New(agentDir, testContracts(t))
+	store := newStore(t, agentDir)
 	id := "run-kick01"
 	kickRun := store.RunDir(id)
 
@@ -250,7 +250,7 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 func TestGuardrails_VirtualPaths(t *testing.T) {
 	agentDir := t.TempDir()
 	project := t.TempDir()
-	store := New(agentDir, testContracts(t))
+	store := newStore(t, agentDir)
 	id := "run-virt01"
 	other := "run-virt02"
 	root := store.RunDir(id)
@@ -341,7 +341,7 @@ func TestGuardrails_StageListProblem(t *testing.T) {
 	project := t.TempDir()
 	outside := t.TempDir()
 	root := filepath.Dir(project)
-	store := New(agentDir, testContracts(t))
+	store := newStore(t, agentDir)
 	id := "run-list01"
 	for _, dir := range []string{
 		filepath.Join(project, "internal"),
@@ -421,7 +421,7 @@ func TestResolveInputExpandsHome(t *testing.T) {
 
 func TestGuardrails_ReceiptsAndResearchInputs(t *testing.T) {
 	agentDir := t.TempDir()
-	store := New(agentDir, testContracts(t))
+	store := newStore(t, agentDir)
 	fake := testkit.NewFakePorts(agentDir, t.TempDir())
 	id := "run-abc123"
 
@@ -473,7 +473,7 @@ func TestGuardrails_ReceiptsAndResearchInputs(t *testing.T) {
 func TestCreateRunAndNotes(t *testing.T) {
 	agentDir := t.TempDir()
 	project := t.TempDir()
-	store := New(agentDir, testContracts(t))
+	store := newStore(t, agentDir)
 
 	priorFile := filepath.Join(t.TempDir(), "execution.md")
 	if err := os.WriteFile(priorFile, []byte("prior findings\n"), 0o600); err != nil {
@@ -550,7 +550,7 @@ func TestCreateRunAndNotes(t *testing.T) {
 }
 
 func TestUpdateStateSerializesConcurrentPatches(t *testing.T) {
-	store := New(t.TempDir(), testContracts(t))
+	store := newStore(t, t.TempDir())
 	id, root, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
 	if err != nil {
 		t.Fatal(err)
@@ -591,7 +591,7 @@ func TestUpdateStateSerializesConcurrentPatches(t *testing.T) {
 }
 
 func TestAdvanceLock(t *testing.T) {
-	store := New(t.TempDir(), testContracts(t))
+	store := newStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
 	if err != nil {
 		t.Fatal(err)
@@ -630,7 +630,7 @@ func TestAdvanceLock(t *testing.T) {
 }
 
 func TestAdvanceLockIgnoresStaleFile(t *testing.T) {
-	store := New(t.TempDir(), testContracts(t))
+	store := newStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
 	if err != nil {
 		t.Fatal(err)
@@ -652,7 +652,7 @@ func TestAdvanceLockIgnoresStaleFile(t *testing.T) {
 }
 
 func TestSaveAndReadHandoff(t *testing.T) {
-	store := New(t.TempDir(), testContracts(t))
+	store := newStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
 	if err != nil {
 		t.Fatal(err)
@@ -695,7 +695,7 @@ func TestSaveAndReadHandoff(t *testing.T) {
 }
 
 func TestAppendAndReadMetricsRoundTrip(t *testing.T) {
-	store := New(t.TempDir(), testContracts(t))
+	store := newStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
 	if err != nil {
 		t.Fatal(err)
@@ -736,7 +736,7 @@ func TestAppendAndReadMetricsRoundTrip(t *testing.T) {
 }
 
 func TestAppendAndReadMetricsRejectInvalidRunID(t *testing.T) {
-	store := New(t.TempDir(), testContracts(t))
+	store := newStore(t, t.TempDir())
 	for _, id := range []string{"", "../bad"} {
 		if err := store.AppendMetric(id, metrics.Envelope{Kind: "call"}); err == nil && id != "" {
 			t.Fatalf("AppendMetric(%q) succeeded, want an invalid run id error", id)
@@ -748,7 +748,7 @@ func TestAppendAndReadMetricsRejectInvalidRunID(t *testing.T) {
 }
 
 func TestReadMetricsWithoutAFileReturnsNothing(t *testing.T) {
-	store := New(t.TempDir(), testContracts(t))
+	store := newStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
 	if err != nil {
 		t.Fatal(err)
@@ -760,7 +760,7 @@ func TestReadMetricsWithoutAFileReturnsNothing(t *testing.T) {
 }
 
 func TestAppendMetricSerializesConcurrentWriters(t *testing.T) {
-	store := New(t.TempDir(), testContracts(t))
+	store := newStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
 	if err != nil {
 		t.Fatal(err)
@@ -810,7 +810,7 @@ func TestAppendMetricSerializesConcurrentWriters(t *testing.T) {
 }
 
 func TestListRunsReturnsStoredRunIDsSorted(t *testing.T) {
-	store := New(t.TempDir(), testContracts(t))
+	store := newStore(t, t.TempDir())
 	empty, err := store.ListRuns()
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("ListRuns on a fresh store = (%v, %v), want empty", empty, err)
@@ -859,7 +859,7 @@ func TestStoreSurfacesOpenError(t *testing.T) {
 }
 
 func TestRemovingARunRemovesItsMetrics(t *testing.T) {
-	store := New(t.TempDir(), testContracts(t))
+	store := newStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
 	if err != nil {
 		t.Fatal(err)
@@ -876,7 +876,7 @@ func TestRemovingARunRemovesItsMetrics(t *testing.T) {
 }
 
 func BenchmarkAppendMetricToALongRun(b *testing.B) {
-	store := New(b.TempDir(), testContracts(b))
+	store := newStore(b, b.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: b.TempDir(), Task: "task"})
 	if err != nil {
 		b.Fatal(err)
@@ -897,7 +897,7 @@ func BenchmarkAppendMetricToALongRun(b *testing.B) {
 }
 
 func TestMetricHistoryOutlivesRunsAndIsPrunedByAge(t *testing.T) {
-	store := New(t.TempDir(), testContracts(t))
+	store := newStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
 	if err != nil {
 		t.Fatal(err)
@@ -973,7 +973,7 @@ func planNote(t *testing.T, store Store, id string) string {
 
 func TestWorkingContextSurvivesARestart(t *testing.T) {
 	agentDir := t.TempDir()
-	store := New(agentDir, testContracts(t))
+	store := newStore(t, agentDir)
 	saveStanding(t, store, standingRun, State{Stage: StageExecute, PlanApprovals: map[int]bool{1: true}, Stalled: "the tree did not change"}, map[string]string{
 		TaskNote:                              "Speed up the parser\n",
 		OverridesNote:                         "- (Plan) keep the public API\n",
@@ -986,7 +986,7 @@ func TestWorkingContextSurvivesARestart(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened := New(agentDir, testContracts(t))
+	reopened := newStore(t, agentDir)
 	t.Cleanup(func() { _ = reopened.Close() })
 	after := workingContext(t, reopened, standingRun)
 	if after != before {
@@ -1005,7 +1005,7 @@ func TestWorkingContextSurvivesARestart(t *testing.T) {
 }
 
 func TestARunSavedWithAnApprovedStepCountKeepsThoseStepsSettled(t *testing.T) {
-	store := New(t.TempDir(), testContracts(t))
+	store := newStore(t, t.TempDir())
 	t.Cleanup(func() { _ = store.Close() })
 	saveStanding(t, store, standingRun, State{}, map[string]string{
 		"state.json":                    `{"stage":3,"planApproved":2}`,
@@ -1018,7 +1018,7 @@ func TestARunSavedWithAnApprovedStepCountKeepsThoseStepsSettled(t *testing.T) {
 }
 
 func TestWorkingContextNamesWhatBlockedTheRunBeforeARecovery(t *testing.T) {
-	store := New(t.TempDir(), testContracts(t))
+	store := newStore(t, t.TempDir())
 	t.Cleanup(func() { _ = store.Close() })
 	saveStanding(t, store, standingRun, State{Stage: StageResearch, Recoveries: 2}, map[string]string{
 		recoveryNote(1): "## Remaining risks\n- the first obstacle\n",
@@ -1030,7 +1030,7 @@ func TestWorkingContextNamesWhatBlockedTheRunBeforeARecovery(t *testing.T) {
 }
 
 func TestWorkingContextKeepsRunsApart(t *testing.T) {
-	store := New(t.TempDir(), testContracts(t))
+	store := newStore(t, t.TempDir())
 	t.Cleanup(func() { _ = store.Close() })
 	other := "run-stand2"
 	saveStanding(t, store, standingRun, State{Stage: StagePlan}, map[string]string{TaskNote: "Speed up the parser\n"})
@@ -1045,7 +1045,7 @@ func TestWorkingContextKeepsRunsApart(t *testing.T) {
 
 func TestWorkingContextStaysWithinOnePartHoweverMuchTheRunRecorded(t *testing.T) {
 	spill.Use(spill.Dir(t.TempDir()))
-	store := New(t.TempDir(), testContracts(t))
+	store := newStore(t, t.TempDir())
 	t.Cleanup(func() { _ = store.Close() })
 	var record base.TextBuffer
 	for i := range 2000 {
@@ -1077,7 +1077,7 @@ func writeDesign(t *testing.T, store Store, researched, designed time.Time) {
 }
 
 func TestWorkingContextShowsTheDecisionsOfACurrentDesign(t *testing.T) {
-	store := New(t.TempDir(), testContracts(t))
+	store := newStore(t, t.TempDir())
 	t.Cleanup(func() { _ = store.Close() })
 	researched := time.Unix(1000, 0)
 	writeDesign(t, store, researched, researched.Add(time.Minute))
@@ -1087,7 +1087,7 @@ func TestWorkingContextShowsTheDecisionsOfACurrentDesign(t *testing.T) {
 }
 
 func TestWorkingContextLeavesOutADesignOlderThanItsResearch(t *testing.T) {
-	store := New(t.TempDir(), testContracts(t))
+	store := newStore(t, t.TempDir())
 	t.Cleanup(func() { _ = store.Close() })
 	designed := time.Unix(1000, 0)
 	writeDesign(t, store, designed.Add(time.Minute), designed)
@@ -1097,7 +1097,7 @@ func TestWorkingContextLeavesOutADesignOlderThanItsResearch(t *testing.T) {
 }
 
 func TestKickoffCarriesWhatItsFilesDoNotSay(t *testing.T) {
-	store := New(t.TempDir(), testContracts(t))
+	store := newStore(t, t.TempDir())
 	t.Cleanup(func() { _ = store.Close() })
 	saveStanding(t, store, standingRun, State{Stage: StageExecute, PlanApprovals: map[int]bool{1: true, 2: true}}, map[string]string{
 		TaskNote: "Speed up the parser\n", planNote(t, store, standingRun): standingPlan,

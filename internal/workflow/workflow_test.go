@@ -1017,8 +1017,8 @@ func TestSortedToolsListsOneNamePerAlias(t *testing.T) {
 // here and through another handle, is seen at once, as is a run that had none.
 func TestReadStateSeesEveryWrite(t *testing.T) {
 	dir := t.TempDir()
-	a := New(dir, nil)
-	b := New(dir, nil)
+	a := closedAfter(t, New(dir, nil))
+	b := closedAfter(t, New(dir, nil))
 	id := "run-cache-0001"
 	if _, err := a.ReadState(id); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("before = %v", err)
@@ -1041,4 +1041,21 @@ func TestReadStateSeesEveryWrite(t *testing.T) {
 	if again, err := a.ReadState(id); err != nil || *again.Jump != 3 {
 		t.Fatalf("a caller changed the cached state: %+v, %v", again, err)
 	}
+}
+
+func newStore(tb testing.TB, agentDir string) Store {
+	tb.Helper()
+	return closedAfter(tb, New(agentDir, testContracts(tb)))
+}
+
+// closedAfter closes the store before the test's directories are removed,
+// which Windows refuses while one of their files is open.
+func closedAfter(tb testing.TB, store Store) Store {
+	tb.Helper()
+	tb.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			tb.Error(err)
+		}
+	})
+	return store
 }
