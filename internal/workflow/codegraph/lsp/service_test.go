@@ -1,6 +1,7 @@
 package lsp_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -211,6 +213,73 @@ func TestACancelledQuestionReportsTheCancellationAndKeepsTheServer(t *testing.T)
 	}
 	if _, err := asked.References(t.Context(), command, at); err != nil || *started != 1 {
 		t.Fatalf("after cancelling, References = %v and servers started = %d, want the same server", err, *started)
+	}
+}
+
+type tappedTransport struct {
+	io.ReadWriteCloser
+	closed  chan struct{}
+	close   sync.Once
+	onWrite func(frame []byte, write func() (int, error), closed <-chan struct{}) (int, error)
+}
+
+func (w *tappedTransport) Write(frame []byte) (int, error) {
+	return w.onWrite(frame, func() (int, error) { return w.ReadWriteCloser.Write(frame) }, w.closed)
+}
+
+func (w *tappedTransport) Close() error {
+	w.close.Do(func() { close(w.closed) })
+	return w.ReadWriteCloser.Close()
+}
+
+func TestCancellingWhileTheQuestionIsWritten(t *testing.T) {
+	const asked = "textDocument/implementation"
+	for name, tc := range map[string]struct {
+		stuck   bool
+		servers int
+	}{
+		"a write that ends keeps the server":     {servers: 1},
+		"a write that is stuck costs the server": {stuck: true, servers: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			command, at := workspace(t)
+			served := script(t, nil)
+			served.Silent = []string{asked}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			started := 0
+			launch := served.Launcher(lsp.Process)
+			questions := lsp.NewService(lsp.Config{Launch: func(ctx context.Context, command lsp.Command) (io.ReadWriteCloser, error) {
+				started++
+				transport, err := launch(ctx, command)
+				if err != nil {
+					return nil, err
+				}
+				return &tappedTransport{ReadWriteCloser: transport, closed: make(chan struct{}), onWrite: func(frame []byte, write func() (int, error), closed <-chan struct{}) (int, error) {
+					if !bytes.Contains(frame, []byte(asked)) {
+						return write()
+					}
+					cancel()
+					if tc.stuck {
+						<-closed
+						return 0, io.ErrClosedPipe
+					}
+					time.Sleep(20 * time.Millisecond)
+					return write()
+				}}, nil
+			}})
+			t.Cleanup(func() {
+				if err := questions.Close(); err != nil {
+					t.Errorf("Close = %v", err)
+				}
+			})
+			if _, err := questions.Implementations(ctx, command, at); !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancelled Implementations = %v, want context.Canceled", err)
+			}
+			if _, err := questions.References(t.Context(), command, at); err != nil || started != tc.servers {
+				t.Fatalf("after cancelling, References = %v and servers started = %d, want %d", err, started, tc.servers)
+			}
+		})
 	}
 }
 

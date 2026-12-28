@@ -9,11 +9,15 @@ import (
 	"io"
 	"strconv"
 	"sync"
+	"time"
 )
 
 const (
 	protocolVersion     = "2.0"
 	configurationMethod = "workspace/configuration"
+	// writeGrace lets a write that is about to end do so when its question is
+	// cancelled: half a message would cost the server.
+	writeGrace = time.Second
 )
 
 type message struct {
@@ -135,8 +139,17 @@ func (c *conn) send(ctx context.Context, out message) (err error) {
 	if err != nil {
 		return err
 	}
-	interrupted := context.AfterFunc(ctx, func() { c.fail(errors.Join(ctx.Err(), c.transport.Close())) })
-	defer interrupted()
+	written := make(chan struct{})
+	defer close(written)
+	defer context.AfterFunc(ctx, func() {
+		stuck := time.NewTimer(writeGrace)
+		defer stuck.Stop()
+		select {
+		case <-written:
+		case <-stuck.C:
+			c.fail(errors.Join(ctx.Err(), c.transport.Close()))
+		}
+	})()
 	c.writing.Lock()
 	defer c.writing.Unlock()
 	return writeFrame(c.transport, body)
