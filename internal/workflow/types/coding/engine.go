@@ -31,6 +31,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/access"
@@ -63,6 +64,7 @@ type Config struct {
 	Watch func(ctx context.Context, tool string, args json.RawMessage) (done func())
 	// Guide is the user's guidance, which every worker gets.
 	Guide     *guidance.Guide
+	Hindsight func() *hindsight.Engine
 	Events    func(kind string, data any)
 	Scope     ScopeJudge
 	ScopeTurn ScopeTurn
@@ -175,7 +177,7 @@ func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engi
 		Store:    workflow.New(agentDir, Contracts()),
 		Config:   WorkerConfig{Ask: asker(host), Models: cfg.Models, Secrets: cfg.Secrets, ToModel: cfg.ToModel, AgentLoop: cfg.AgentLoop, Watch: cfg.Watch, Browser: web, Look: look, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory, Metrics: cfg.Metrics, TracerProvider: cfg.TracerProvider},
 		Agy:      NewAgyCatalog(runner),
-		Monitor:  worker.NewMonitor(host, agentDir).Guided(cfg.Guide, Name),
+		Monitor:  worker.NewMonitor(host, agentDir).Guided(cfg.Guide, Name).Learning(cfg.Hindsight),
 		Registry: cfg.Registry,
 		Memory:   cfg.Memory,
 	}

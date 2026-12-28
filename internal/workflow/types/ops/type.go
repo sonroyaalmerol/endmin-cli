@@ -103,7 +103,7 @@ func promptScopes(tempDir string) ([]adapter.PromptScope, error) {
 // New builds the driver of one ops session.
 func New(deps adapter.Deps) (adapter.Driver, error) {
 	executor := NewExecutor(deps)
-	monitor := worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name)
+	monitor := worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name).Learning(deps.Hindsight)
 	done := &journal{auditDir: auditDir(deps.AgentDir)}
 	options := toolkit.Options{Blocked: blocked, Commands: []toolkit.Command{{
 		Spec: worker.LogsCommandSpec,

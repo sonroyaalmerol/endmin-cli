@@ -530,7 +530,7 @@ func lent(deps adapter.Deps) adapter.Tool {
 		skips := failover.NewLedger(nil)
 		workerDeps := Deps{
 			Host: deps.Host, Runner: runner, Doer: deps.Doer, Registry: deps.Registry, Memory: deps.Memory,
-			Monitor: worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name),
+			Monitor: worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name).Learning(deps.Hindsight),
 			Config: WorkerConfig{
 				Models: deps.Models, Secrets: deps.Secrets, ToModel: deps.ToModel, AgentLoop: deps.AgentLoop,
 				Watch: deps.Watch, Env: deps.Env, Registry: deps.Registry, Memory: deps.Memory, Ask: asker(deps.Host),

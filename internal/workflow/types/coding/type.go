@@ -417,6 +417,7 @@ func Type() adapter.Type {
 				AgentLoop:      deps.AgentLoop,
 				Watch:          deps.Watch,
 				Guide:          deps.Guide,
+				Hindsight:      deps.Hindsight,
 				Env:            deps.Env,
 				Registry:       deps.Registry,
 				Metrics:        deps.Metrics,

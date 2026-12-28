@@ -28,6 +28,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/suggest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -279,7 +280,22 @@ type Handler struct {
 	host     Host
 	deciding sync.Mutex
 	schemas  sync.Map
+
+	tracking sync.Mutex
+	tracked  string
+	calls    *suggest.Tracker
 }
+
+func (b *Handler) tracker(session string) *suggest.Tracker {
+	b.tracking.Lock()
+	defer b.tracking.Unlock()
+	if b.calls == nil || b.tracked != session {
+		b.tracked, b.calls = session, new(suggest.Tracker)
+	}
+	return b.calls
+}
+
+func (b *Handler) offers(name string) bool { return slices.Contains(b.host.DriverTools(), name) }
 
 func NewHandler(host Host) *Handler {
 	return &Handler{host: host}
@@ -410,8 +426,13 @@ func (b *Handler) Call(ctx context.Context, name string, args json.RawMessage, p
 	if len(result.Images) > 0 {
 		b.host.EmitToolImages(name, result.Images)
 	}
+	if !result.IsError {
+		if advice := b.tracker(session).After(policy.WorkspaceCanonical(name), args, b.offers); advice != "" {
+			notes = append(notes, advice)
+		}
+	}
 	if len(notes) > 0 {
-		result.Text += "\n\n<hindsight>\n" + strings.Join(notes, "\n") + "\n</hindsight>"
+		result.Text += "\n\n" + hindsight.Block(notes)
 	}
 	if memory := b.host.MemoryReminder(name, args); memory != "" {
 		result.Text += "\n\n" + memory

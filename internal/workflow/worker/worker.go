@@ -197,6 +197,7 @@ func RunLoop(ctx context.Context, agents adapter.AgentLoop, feed *Feed, loop *to
 	if note := feed.monitor.overNote(feed.role); note != "" {
 		loop.Prompt += "\n\n" + note
 	}
+	defer feed.monitor.advise(ctx, loop)()
 	output, err := run(ctx, agents, feed.model, loop)
 	if err == nil {
 		feed.monitor.measure(feed.role, output)

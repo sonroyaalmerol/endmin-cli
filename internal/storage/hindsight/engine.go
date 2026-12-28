@@ -156,6 +156,19 @@ func (e *Engine) Observe(session, tool string, args json.RawMessage, result stri
 	return notes
 }
 
+// Block is how the model reads notes, after the result they belong to.
+func Block(notes []string) string {
+	return "<hindsight>\n" + strings.Join(notes, "\n") + "\n</hindsight>"
+}
+
+// Forget drops what the engine remembers of a session that ended. The rules it
+// taught stay.
+func (e *Engine) Forget(session string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.sessions, session)
+}
+
 func (e *Engine) Rules() []Rule {
 	e.mu.Lock()
 	defer e.mu.Unlock()

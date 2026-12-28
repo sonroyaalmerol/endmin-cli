@@ -424,3 +424,16 @@ func TestFixSkipsUnrelatedSuccess(t *testing.T) {
 		t.Fatalf("unrelated reads produced rules %v", rules)
 	}
 }
+
+func TestForgettingASessionKeepsTheRulesItTaught(t *testing.T) {
+	e := openTestEngine(t, t.TempDir(), "repo")
+	call := observed{tool: "run_program", args: `{"command":"deploy web"}`, result: "error: missing target", failed: true}
+	for range repeatK {
+		observe(e, "worker", call)
+	}
+	learned := len(e.Rules())
+	e.Forget("worker")
+	if len(e.sessions) != 0 || learned == 0 || len(e.Rules()) != learned {
+		t.Fatalf("%d sessions and %d of %d rules left, want no session and every rule", len(e.sessions), len(e.Rules()), learned)
+	}
+}
