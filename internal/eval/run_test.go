@@ -264,6 +264,17 @@ func TestAPassRejectedTwiceIsFixedFromTheLatestFindings(t *testing.T) {
 	}
 }
 
+func TestTheDeltaTellsWorkerFilesFromOthers(t *testing.T) {
+	r := startRun(t, threeStepPlan, nil)
+	r.staff(workers{review: approve, implement: func(pass int, _ chatRequest) string { return r.newFile(pass) }})
+	r.execute(t.Context(), "implement_worker", `{"prompt":"Add the first file."}`)
+	writeFiles(t, r.project, map[string]string{"limit/theirs.go": "package limit\n"})
+	got := r.execute(t.Context(), "workflow_delta", `{"since":"review"}`).Text
+	if !strings.Contains(got, "another agent: limit/theirs.go\n") || !strings.Contains(got, "1 files changed since the last review") {
+		t.Errorf("delta = %q, want the approved file left out and the other one named", got)
+	}
+}
+
 func TestADiscoveryWorkerCannotChangeTheWorkspace(t *testing.T) {
 	r := startRun(t, threeStepPlan, nil)
 	r.model.script(inTurn(t,

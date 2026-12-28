@@ -24,7 +24,7 @@ const (
 	deltaNoneFmt     = "Nothing changed since the last %s."
 	deltaFilesFmt    = "%d files changed since the last %s:\n"
 	deltaNoMark      = "(no recorded %s covers these, so they are compared with the last commit: %s)\n"
-	deltaOutsideFmt  = "changed outside this run's own passes: %s\n"
+	deltaOutsideFmt  = "changed by no worker pass of this run, so by you, the user or another agent: %s\n"
 	deltaNoCheck     = "verification: no check recorded yet"
 	deltaSinceErr    = "since is check, review or commit"
 	checkedFailedFmt = "Could not keep what the check saw, so changes since it will be compared with an earlier state: %v"
