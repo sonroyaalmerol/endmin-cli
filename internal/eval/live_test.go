@@ -75,6 +75,8 @@ func TestLiveEvaluations(t *testing.T) {
 				in := implementation{model: *liveModel, dir: repository(t, scenario.task.files), models: models, keys: llm.KeyResolver{AgentDir: *liveAgentDir}}
 				used, err := evaluate(t, in, scenario.task, caps{turns: *liveTurnCap, dollars: *liveCostCap, pricing: modelsdev.Live{}})
 				ran = append(ran, scenario.task.name)
+				totals := used.tally
+				t.Logf("sample %d elapsed %v, uncached input %d, output %d, tools %d, errors %d, duplicates %d, reads after compaction %d, compactions %d", sample+1, used.elapsed, totals.PromptTokens-totals.CacheReadTokens, totals.CompletionTokens, totals.ToolCalls, totals.ToolErrors, totals.DuplicateCalls, totals.RecoveryReads, used.compactions)
 				if err != nil {
 					t.Fatalf("FAIL sample %d: %d turns, $%.4f, %v", sample+1, used.turns, used.cost, err)
 				}

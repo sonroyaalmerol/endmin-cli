@@ -39,7 +39,8 @@ type meter struct {
 	compactions int
 }
 
-func (m *meter) RecordCall(_ context.Context, record metrics.CallRecord) {
+func (m *meter) RecordCall(ctx context.Context, record metrics.CallRecord) {
+	m.prices.RecordCall(ctx, record)
 	price, _ := m.prices.EstimateCallCost(record)
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -53,13 +54,16 @@ func (m *meter) RecordCall(_ context.Context, record metrics.CallRecord) {
 	}
 }
 
-func (m *meter) RecordCompaction(context.Context, metrics.CompactionRecord) {
+func (m *meter) RecordCompaction(ctx context.Context, r metrics.CompactionRecord) {
+	m.prices.RecordCompaction(ctx, r)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.compactions++
 }
 
 type spent struct {
+	tally       metrics.Tally
+	elapsed     time.Duration
 	turns       int
 	cost        float64
 	compactions int
@@ -73,10 +77,13 @@ func evaluate(t *testing.T, in implementation, scored task, limit caps) (spent, 
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	m := &meter{Recorder: metrics.Nop(), prices: metrics.NewCollector(metrics.WithPricing(limit.pricing)), caps: limit, stop: stop}
+	m.Recorder = m.prices
+	ctx = metrics.WithScope(ctx, metrics.CallScope{RunID: "evaluation"})
 	in.metrics, in.prompt = m, scored.prompt
+	started := time.Now()
 	result, err := implementTask(ctx, in)
 	m.mu.Lock()
-	used := spent{turns: m.turns, cost: m.cost, compactions: m.compactions}
+	used := spent{elapsed: time.Since(started), tally: metrics.BuildInsights(m.prices.Events(metrics.CallScope{})).Total, turns: m.turns, cost: m.cost, compactions: m.compactions}
 	m.mu.Unlock()
 	switch {
 	case err != nil:
@@ -107,7 +114,7 @@ var roomyCaps = caps{turns: 10, dollars: 100, pricing: dollarPerToken{}}
 
 func TestAnEvaluationPassesWorkThatSatisfiesTheHiddenTests(t *testing.T) {
 	used, err := evaluateScripted(t, roomyCaps, inTurn(t, say(editCall(t, limitFile, clampBody, "\treturn max(lo, min(v, hi))\n")), say(checkCall("")), say(submitDone())))
-	if err != nil || used.turns != 3 {
+	if err != nil || used.turns != 3 || used.tally.ToolCalls < 3 || used.tally.Calls != 3 {
 		t.Errorf("evaluation = %+v, %v; want a pass in three turns", used, err)
 	}
 }
