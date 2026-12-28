@@ -143,15 +143,10 @@ func TestFullRunStageOrder(t *testing.T) {
 	}
 	testkit.WaitFor(t, 20*time.Second, func() bool {
 		mu.Lock()
-		reached := false
-		for _, stage := range stages {
-			if stage == workflow.StageExecute {
-				reached = true
-			}
-		}
+		reached := slices.Contains(stages, workflow.StageExecute)
 		mu.Unlock()
-		return reached && len(f.fake.NewSessions()) >= 5 && host.IsIdle()
-	}, "all four stage sessions")
+		return reached && host.homeInFront() && !host.queue.Busy()
+	}, "the run to end and home to take over")
 	if err := f.errs.First(); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +164,8 @@ func TestFullRunStageOrder(t *testing.T) {
 		t.Fatalf("stage order = %v, want %v", order, want)
 	}
 	modes := modeIDs(f.fake.ModeCalls())
-	wantModes := []string{ModeDefault, ModeDefault, ModeDefault, ModeDefault, ModeDefault}
+	// The opening session, one for each stage, and home's after the run.
+	wantModes := slices.Repeat([]string{ModeDefault}, 1+len(want)+1)
 	if fmt.Sprint(modes) != fmt.Sprint(wantModes) {
 		t.Fatalf("modes = %v, want %v", modes, wantModes)
 	}
