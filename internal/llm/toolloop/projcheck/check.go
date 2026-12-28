@@ -36,6 +36,7 @@ type SlotKey struct{}
 type Slot struct{ Result *projectcheck.Result }
 
 type Workspace struct {
+	Focus           *verify.Focus
 	Root            string
 	Env             []string
 	Selector        projectcheck.Selector
@@ -209,6 +210,9 @@ func (w Workspace) runProjectCheck(ctx context.Context, args projectcheck.Reques
 	checked.Scope, checked.Focused, checked.Fallback = args.Scope, selection.Narrows() || (args.Dir != "" && dir != w.Root), selection.Fallback
 	for i := range checked.FailedTests {
 		checked.FailedTests[i].Dir = args.Dir
+	}
+	if args.Kind == projectcheck.KindTest && checked.Complete && checked.Status == projectcheck.StatusPassed {
+		w.Focus.Remember(dir, args.Run, argv[0])
 	}
 	note := scopeNote(checked)
 	if slot, ok := ctx.Value(SlotKey{}).(*Slot); ok {

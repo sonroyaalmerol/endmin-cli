@@ -258,3 +258,25 @@ func TestNestedVerificationNeedsTheWholeWorkspace(t *testing.T) {
 		t.Fatalf("failure hidden by a later empty suite: %+v %v", slot.Result, err)
 	}
 }
+
+func TestBreakCheckRemembersOnlyTheMatchingFocusedRunner(t *testing.T) {
+	dir, original := breakModule(t)
+	if err := os.WriteFile(filepath.Join(dir, "Taskfile.yml"), []byte("tasks:\n  test:\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tools := map[string]Tool{}
+	for _, tool := range builtinTools(workspace{root: dir}) {
+		tools[tool.Name] = tool
+	}
+	if out, err := tools[ProjectCheckToolName].Run(t.Context(), json.RawMessage(`{"kind":"test","run":"TestAdd","runner":"go"}`)); err != nil || !strings.Contains(out, ": pass") {
+		t.Fatal(out, err)
+	}
+	if _, err := tools[BreakCheckToolName].Run(t.Context(), json.RawMessage(`{"path":"calc.go","old":"a + b","new":"a - b","run":"TestUnknown"}`)); err == nil || !strings.Contains(err.Error(), "multiple") {
+		t.Fatalf("unrelated runner %v", err)
+	}
+	out, err := tools[BreakCheckToolName].Run(t.Context(), json.RawMessage(`{"path":"calc.go","old":"a + b","new":"a - b","run":"TestAdd"}`))
+	if err != nil || !strings.HasPrefix(out, "caught") {
+		t.Fatal(out, err)
+	}
+	assertRestored(t, dir, original)
+}

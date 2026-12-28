@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/verify"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 )
 
@@ -30,6 +31,7 @@ func WithMount(prefix string, fsys fs.FS) *Mount {
 }
 
 type workspace struct {
+	focus           *verify.Focus
 	root            string
 	addDirs         []string
 	agentDir        string

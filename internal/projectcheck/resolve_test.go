@@ -110,3 +110,29 @@ func TestLintUsesGolangciWhenTheProjectConfiguresIt(t *testing.T) {
 		t.Fatalf("workflow checks miss golangci-lint: %+v", Detect(root))
 	}
 }
+
+func TestMixedProjectGoOptionsSelectOnlyAvailableGo(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "Taskfile.yml"), []byte("tasks:\n  test:\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	focused := Request{Kind: KindTest, Packages: []string{"./calc"}, Run: "TestAdd"}
+	if _, err := focused.Argv(root); err == nil {
+		t.Fatal("inferred Go without a Go project")
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/calc\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := focused.Argv(root)
+	if err != nil || !slices.Equal(got, []string{"go", "test", "-count=1", "-run", "TestAdd", "./calc"}) {
+		t.Fatalf("focused %q %v", got, err)
+	}
+	got, err = Request{Kind: KindTest, Race: true}.Argv(root)
+	if err != nil || !slices.Equal(got, []string{"go", "test", "-count=1", "-race", "./..."}) {
+		t.Fatalf("race %q %v", got, err)
+	}
+	focused.Runner = "task"
+	if _, err := focused.Argv(root); err == nil {
+		t.Fatal("ignored explicit runner")
+	}
+}

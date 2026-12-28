@@ -128,6 +128,7 @@ func missingPrograms(ctx context.Context, result process.RunResult) string {
 
 func builtinTools(w workspace) []Tool {
 	writeTools := w
+	writeTools.focus = new(verify.Focus)
 	writeTools.write = true
 	localTools := w
 	localTools.outside = nil
@@ -594,7 +595,7 @@ func GitInspectTool(root string, env []string, allow func(string) bool) Tool {
 }
 
 func projectCheckTool(w workspace) Tool {
-	return projcheck.Tool(projcheck.Workspace{Root: w.root, Env: w.env, Selector: w.checkSelector, TouchedProjects: w.touchedProjects})
+	return projcheck.Tool(projcheck.Workspace{Focus: w.focus, Root: w.root, Env: w.env, Selector: w.checkSelector, TouchedProjects: w.touchedProjects})
 }
 
 var (
@@ -710,8 +711,9 @@ const (
 
 func breakCheckTool(w workspace) Tool {
 	return verify.BreakCheckTool(verify.Workspace{
-		Root: w.root,
-		Env:  w.env,
+		Focus: w.focus,
+		Root:  w.root,
+		Env:   w.env,
 		Mounted: func(path string) bool {
 			_, _, mounted := w.mountKey(path)
 			return mounted

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -165,13 +166,14 @@ func (args Request) Argv(root string) ([]string, error) {
 	if run != "" && kind != "test" {
 		return nil, fmt.Errorf("run only applies to tests")
 	}
-	if runner == "" && (kind == "vet" || kind == "fmt") {
+	goOptions := args.Race || len(args.Packages) > 0
+	if runner == "" && (kind == "vet" || kind == "fmt" || goOptions && exists(filepath.Join(root, "go.mod"))) {
 		runner = "go"
 	}
 	if runner == "go" {
 		return args.goArgv(root)
 	}
-	if runner != "" && (args.Race || len(args.Packages) > 0) {
+	if goOptions {
 		return nil, errNeedsGoRunner
 	}
 	if (runner == "python" || runner == "python3") && kind == KindTest {
@@ -216,9 +218,6 @@ func (args Request) Argv(root string) ([]string, error) {
 	if selected[0] == "go" {
 		return args.goArgv(root)
 	}
-	if args.Race || len(args.Packages) > 0 {
-		return nil, errNeedsGoRunner
-	}
 	if run == "" {
 		return selected, nil
 	}
@@ -240,6 +239,11 @@ func (args Request) goArgv(root string) ([]string, error) {
 	if len(packages) == 0 {
 		packages = []string{"./..."}
 	}
+	for _, pkg := range packages {
+		if strings.HasPrefix(strings.TrimSpace(pkg), "-") {
+			return nil, errors.New("packages must be import paths or patterns, not flags")
+		}
+	}
 	if args.Kind == "lint" && Golangci(root) {
 		if args.Race {
 			return nil, errors.New("race applies to build and test; golangci-lint has no race detector")
@@ -248,11 +252,6 @@ func (args Request) goArgv(root string) ([]string, error) {
 	}
 	if args.Kind == "lint" {
 		args.Kind = "vet"
-	}
-	for _, pkg := range packages {
-		if strings.HasPrefix(strings.TrimSpace(pkg), "-") {
-			return nil, errors.New("packages must be import paths or patterns, not flags")
-		}
 	}
 	var argv []string
 	switch args.Kind {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
@@ -22,7 +23,38 @@ const BreakCheckToolName = "break_check"
 
 var breakCheckDescription = prompt.New("toolloop/break_check", `Prove a test guards a line. Run a clean baseline, replace old once with new in path, rerun the same test and restore the file byte for byte. Select dir and runner as in {{tool "project_check"}}. Use run for a focused test or omit it for the full suite. Reports caught only for recognizable test failures. Timeouts and build failures are inconclusive.`)
 
+type Focus struct {
+	mu                  sync.Mutex
+	dir, filter, runner string
+}
+
+func (f *Focus) Remember(dir, filter, runner string) {
+	if f == nil || filter == "" {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dir, f.filter, f.runner = dir, filter, runner
+}
+
+func (f *Focus) runnerFor(dir, filter string) string {
+	if f == nil || filter == "" {
+		return ""
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.dir == dir && f.filter == filter {
+		for _, cmd := range projectcheck.Detect(dir) {
+			if cmd.Kind == projectcheck.KindTest && cmd.Argv[0] == f.runner {
+				return f.runner
+			}
+		}
+	}
+	return ""
+}
+
 type Workspace struct {
+	Focus      *Focus
 	Root       string
 	Env        []string
 	Mounted    func(path string) bool
@@ -94,6 +126,9 @@ func BreakCheckTool(w Workspace) tooldef.Tool {
 			dir, err := projectcheck.Directory(w.Root, args.Dir)
 			if err != nil {
 				return "", err
+			}
+			if args.Runner == "" && len(args.Packages) == 0 && !args.Race {
+				args.Runner = w.Focus.runnerFor(dir, args.Run)
 			}
 			argv, err := (projectcheck.Request{Runner: args.Runner, Kind: "test", Packages: args.Packages, Run: args.Run, Race: args.Race}).Argv(dir)
 			if err != nil {
