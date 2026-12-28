@@ -169,7 +169,7 @@ func runCheck(ctx context.Context, root string, check Check, opts Options) Resul
 	}
 	started := time.Now()
 	raw, err := process.RunCommand(ctx, dir, argv, withEnv(env, coverEnv), timeout, capBytes)
-	if err == nil && result.Coverage != "" && projectcheck.CoverageRefused(argv, raw.Code) {
+	if err == nil && result.Coverage != "" && projectcheck.CoverageRefused(argv, raw.Code, raw.Stdout+"\n"+raw.Stderr) {
 		argv = plain
 		result.Argv, result.Coverage = argv, ""
 		raw, err = process.RunCommand(ctx, dir, argv, env, timeout, capBytes)

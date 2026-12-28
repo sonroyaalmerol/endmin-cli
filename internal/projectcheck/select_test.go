@@ -53,11 +53,35 @@ func TestAScopedCheckRunsEverythingWhenTheSelectionCannotNarrowIt(t *testing.T) 
 	}
 }
 
-func TestAScopedCheckOfAnotherToolchainRunsItsWholeSuite(t *testing.T) {
-	request := Request{Runner: "node", Kind: KindTest, Scope: ScopeImpacted}
-	argv, selection, err := request.Select(t.Context(), t.TempDir(), selecting(Selection{Packages: []string{"./a"}}, nil))
-	if err != nil || !slices.Equal(argv, []string{"node", "--test"}) || !strings.Contains(selection.Fallback, "Go checks only") {
-		t.Errorf("argv = %q, selection = %+v, err = %v, want the whole node suite and the reason", argv, selection, err)
+func TestAScopedCheckOfAnotherToolchainNamesItsTests(t *testing.T) {
+	root := goRoot(t)
+	for _, name := range []string{"Cargo.toml", "Makefile"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("test:\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for runner, want := range map[string][]string{
+		"node":   {"node", "--test", "a", "b"},
+		"pytest": {"pytest", "a", "b"},
+		"cargo":  {"cargo", "test", "--", "a", "b"},
+		"make":   {"make", "test"},
+	} {
+		var asked string
+		selector := func(_ context.Context, req Request) (Selection, error) {
+			asked = req.Runner
+			return Selection{Tests: []string{"a", "b"}}, nil
+		}
+		argv, selection, err := Request{Runner: runner, Kind: KindTest, Scope: ScopeImpacted}.Select(t.Context(), root, selector)
+		if err != nil || !slices.Equal(argv, want) {
+			t.Errorf("%s: argv = %q, err = %v, want %q", runner, argv, err, want)
+		}
+		if runner == "make" {
+			if asked != "" || selection.Narrows() || !strings.Contains(selection.Fallback, "takes no selection") {
+				t.Errorf("make: selection = %+v, want the whole suite and the reason", selection)
+			}
+		} else if asked != runner || !selection.Narrows() {
+			t.Errorf("%s: selector asked about %q, selection = %+v", runner, asked, selection)
+		}
 	}
 }
 

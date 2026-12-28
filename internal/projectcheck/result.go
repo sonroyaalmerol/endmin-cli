@@ -24,6 +24,9 @@ const (
 )
 
 type TestID struct {
+	// Dir and Runner are empty for a Go test of the workspace's own module.
+	Dir     string
+	Runner  string
 	Package string
 	Name    string
 }

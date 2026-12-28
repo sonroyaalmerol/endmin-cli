@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/programs"
 )
 
 func TestCommand(argv []string) []string {
@@ -40,14 +42,26 @@ func CoverageCommand(argv []string, profile string) (command, env []string) {
 		return append(slices.Clone(argv), "--cov", "--cov-report=lcov:"+profile), []string{"COVERAGE_FILE=" + profile + ".data"}
 	case argv[0] == "node" && len(argv) > 2 && argv[2] == nodeReporter:
 		return slices.Insert(slices.Clone(argv), 3, "--experimental-test-coverage", "--test-reporter-destination=stdout", "--test-reporter=lcov", "--test-reporter-destination="+profile), nil
+	case argv[0] == RunnerCargo && len(argv) > 1 && argv[1] == KindTest && programs.Locate(cargoLLVMCov):
+		return slices.Concat([]string{RunnerCargo, "llvm-cov", KindTest, "--lcov", "--output-path=" + profile}, argv[2:]), []string{"CARGO_LLVM_COV_SETUP=no"}
 	}
 	return nil, nil
 }
 
+const cargoLLVMCov = "cargo-llvm-cov"
+
 // CoverageRefused says the runner rejected the coverage flags, before any test
-// ran: an old Node, or pytest without pytest-cov.
-func CoverageRefused(argv []string, code int) bool {
-	return argv[0] == "pytest" && code == pytestUsageError || argv[0] == "node" && code == nodeUsageError
+// ran: an old Node, pytest without pytest-cov, or cargo without LLVM's tools.
+func CoverageRefused(argv []string, code int, text string) bool {
+	switch argv[0] {
+	case RunnerPytest:
+		return code == pytestUsageError
+	case RunnerNode:
+		return code == nodeUsageError
+	case RunnerCargo:
+		return code != 0 && len(NativeTests(RunnerCargo, text)) == 0
+	}
+	return false
 }
 
 const nodeReporter = "--test-reporter=tap"
@@ -112,6 +126,9 @@ func NativeTests(runner, text string) []TestResult {
 func (r *Result) ReadNativeTests(runner, text string) {
 	for _, test := range NativeTests(runner, text) {
 		r.count(testEvent{Test: test.Name, Action: test.Action})
+	}
+	for i := range r.FailedTests {
+		r.FailedTests[i].Runner = runner
 	}
 }
 

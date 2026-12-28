@@ -45,6 +45,13 @@ func IsWrongRunner(message string) bool {
 	})
 }
 
+const (
+	RunnerGo     = "go"
+	RunnerCargo  = "cargo"
+	RunnerNode   = "node"
+	RunnerPytest = "pytest"
+)
+
 type Scope string
 
 const (
@@ -58,11 +65,32 @@ var scopes = []Scope{ScopeImpacted, ScopePreviouslyFailed, ScopeChangedPackages}
 type Selection struct {
 	Packages []string
 	Run      string
+	// Tests are the files or names a runner other than Go takes.
+	Tests    []string
 	Fallback string
 }
 
 func (s Selection) Narrows() bool {
-	return len(s.Packages) > 0 || s.Run != ""
+	return len(s.Packages) > 0 || s.Run != "" || len(s.Tests) > 0
+}
+
+// takesTests says the command accepts the tests to run after its own arguments.
+func takesTests(argv []string) bool {
+	switch argv[0] {
+	case RunnerPytest:
+		return len(argv) == 1
+	case RunnerNode, RunnerCargo:
+		return len(argv) == 2 && strings.TrimPrefix(argv[1], "--") == KindTest
+	}
+	return false
+}
+
+func withTests(argv, tests []string) []string {
+	argv = slices.Clone(argv)
+	if len(tests) > 0 && argv[0] == RunnerCargo {
+		argv = append(argv, "--")
+	}
+	return append(argv, tests...)
 }
 
 type Selector func(ctx context.Context, req Request) (Selection, error)
@@ -95,12 +123,18 @@ func (args Request) Select(ctx context.Context, root string, selector Selector) 
 	}
 	var selection Selection
 	switch {
-	case !takesGoPackages(argv):
-		selection.Fallback = "scope narrows Go checks only"
+	case !takesGoPackages(argv) && !takesTests(argv):
+		selection.Fallback = argv[0] + " takes no selection of tests"
 	case selector == nil:
 		selection.Fallback = "this session has no impact analysis"
 	default:
-		if selection, err = selector(ctx, args); err != nil {
+		request := args
+		if takesTests(argv) {
+			request.Runner = argv[0]
+		} else {
+			request.Runner = RunnerGo
+		}
+		if selection, err = selector(ctx, request); err != nil {
 			if ctx.Err() != nil {
 				return nil, Selection{}, ctx.Err()
 			}
@@ -109,6 +143,9 @@ func (args Request) Select(ctx context.Context, root string, selector Selector) 
 	}
 	if !selection.Narrows() && selection.Fallback == "" {
 		selection.Fallback = "the selection named no target"
+	}
+	if takesTests(argv) {
+		return withTests(argv, selection.Tests), selection, nil
 	}
 	args.Packages, args.Run = selection.Packages, selection.Run
 	argv, err = args.Argv(root)
