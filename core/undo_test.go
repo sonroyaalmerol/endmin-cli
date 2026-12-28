@@ -128,6 +128,13 @@ func (f *undoFixture) idle() {
 	testkit.WaitFor(f.t, 10*time.Second, func() bool { return !f.host.queue.Busy() }, "the turn to end")
 }
 
+// closed waits until the last question is gone: a command that comes while it
+// is open is dropped, and an answered one is still open for a moment.
+func (f *undoFixture) closed() {
+	f.t.Helper()
+	testkit.WaitFor(f.t, 10*time.Second, f.host.changes.Idle, "the question to close")
+}
+
 func (f *undoFixture) command(name string) {
 	f.t.Helper()
 	if err := f.host.Input(f.t.Context(), "/"+name, DeliverAsFollowUp); err != nil {
@@ -165,14 +172,13 @@ func TestUndoPutsBackWhatTheModelChangedAndTellsIt(t *testing.T) {
 	if diff := f.desk.last(t, &f.desk.shown, "Changes for"); !strings.Contains(diff, "change the greeting") || !strings.Contains(diff, "-mine\n+model") {
 		t.Fatalf("changes = %s", diff)
 	}
+	f.closed()
 
 	f.desk.yes = false
 	f.command(CmdUndo)
 	f.desk.last(t, &f.desk.shown, "Undo what was changed for “change the greeting”")
 	f.desk.yes = true
-	testkit.WaitFor(t, 10*time.Second, func() bool {
-		return f.host.changes.Idle()
-	}, "the question to close")
+	f.closed()
 	if f.read("a.txt") != "model\n" {
 		t.Fatal("it undid although the user said no")
 	}
