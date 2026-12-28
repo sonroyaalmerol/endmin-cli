@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,11 +43,11 @@ const (
 
 	GetSymbolsSchema     = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`
 	CodeSymbolsSchema    = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":200},"limit":{"type":"integer","minimum":1,"maximum":100}}}`
-	CodeDefinitionSchema = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"body":{"type":"boolean"}}}`
+	CodeDefinitionSchema = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"body":{"type":"boolean"},"slice":{"type":"boolean"}}}`
 	CodeGraphSchema      = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"depth":{"type":"integer","minimum":1,"maximum":5}}}`
 	CodeCalleesSchema    = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"depth":{"type":"integer","minimum":1,"maximum":5},"to":{"type":"string","minLength":1,"maxLength":300}}}`
 	CodeImpactSchema     = `{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"symbols":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"diff":{"type":"boolean"}}}`
-	CodeDependencySchema = `{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string","minLength":1,"maxLength":300}}}`
+	CodeDependencySchema = `{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string","minLength":1,"maxLength":300},"graph":{"type":"boolean"}}}`
 
 	ErrCodeNoStage      = "The code graph tools need an active workflow run for their working directory."
 	ErrCodeQuery        = "A code graph search needs a nonempty query."
@@ -86,11 +87,11 @@ func init() {
 var definitions = []definition{
 	{name: GetSymbolsTool, label: GetSymbolsLabel, description: prompt.New(sourcePrefix+GetSymbolsTool, "List the declarations a workspace file or directory defines, grouped by file with line spans, kinds and names. Prefer this over a text search when you need an outline. Filter with kinds (func, method, type) or a case-insensitive name query."), schema: GetSymbolsSchema, run: GetSymbols},
 	{name: CodeSymbolsTool, label: CodeSymbolsLabel, description: prompt.New(sourcePrefix+CodeSymbolsTool, "Search the static code graph for declarations whose name or id starts with, or contains, the query. Returns file, line span, kind and symbol id."), schema: CodeSymbolsSchema, run: CodeSymbols},
-	{name: CodeDefinitionTool, label: CodeDefinitionLabel, description: prompt.New(sourcePrefix+CodeDefinitionTool, "Resolve a symbol to its declaration with file and line span from the static code graph. Accepts a bare name, pkg.Func, pkg.Type.Method, file.go:Type.Method or a full declaration id. With body true it also returns the declaration's source lines: read one function this way instead of its whole file."), schema: CodeDefinitionSchema, run: CodeDefinition},
+	{name: CodeDefinitionTool, label: CodeDefinitionLabel, description: prompt.New(sourcePrefix+CodeDefinitionTool, "Resolve a symbol to its declaration with file and line span from the static code graph. Accepts a bare name, pkg.Func, pkg.Type.Method, file.go:Type.Method or a full declaration id. With body true it also returns the declaration's source lines: read one function this way instead of its whole file. Set slice to include its body, direct callers, callees and file imports."), schema: CodeDefinitionSchema, run: CodeDefinition},
 	{name: CodeCallersTool, label: CodeCallersLabel, description: prompt.New(sourcePrefix+CodeCallersTool, "List the transitive callers of a symbol from the static code graph, up to depth {{.MaxGraphDepth}}. Every edge is labelled exact or heuristic."), schema: CodeGraphSchema, run: CodeCallers},
 	{name: CodeCalleesTool, label: CodeCalleesLabel, description: prompt.New(sourcePrefix+CodeCalleesTool, "List the transitive callees of a symbol from the static code graph, up to depth {{.MaxGraphDepth}}. Give to, another symbol, for a shortest chain of calls that reaches it at any depth instead. Every edge is labelled exact or heuristic."), schema: CodeCalleesSchema, run: CodeCallees},
 	{name: CodeImpactTool, label: CodeImpactLabel, description: prompt.New(sourcePrefix+CodeImpactTool, "Estimate the declarations, packages and tests affected by files, symbols or the pending diff (git diff HEAD). Uses reverse call edges and labels the graph precision."), schema: CodeImpactSchema, run: CodeImpact},
-	{name: CodeDependencyTool, label: CodeDependencyLabel, description: prompt.New(sourcePrefix+CodeDependencyTool, "Inspect a dependency of the project by its package name: the versions its manifests declare, the versions its lock files resolve and what requires them, and the source files that import it. Reads Go, npm, Cargo and Python projects, nested ones included, without running a package manager. Lock files it cannot read are named."), schema: CodeDependencySchema, run: CodeDependency},
+	{name: CodeDependencyTool, label: CodeDependencyLabel, description: prompt.New(sourcePrefix+CodeDependencyTool, "Inspect a dependency of the project by its package name: the versions its manifests declare, the versions its lock files resolve and what requires them, and the source files that import it. Reads Go, npm, Cargo and Python projects, nested ones included, without running a package manager. Lock files it cannot read are named. With graph true, show direct imports and importers of the named package in the static graph."), schema: CodeDependencySchema, run: CodeDependency},
 }
 
 func (d definition) spec() adapter.ToolSpec {
@@ -173,6 +174,7 @@ type codeSymbolsParams struct {
 type codeSymbolParams struct {
 	Symbol string `json:"symbol"`
 	Body   bool   `json:"body,omitempty"`
+	Slice  bool   `json:"slice,omitempty"`
 }
 
 type codeGraphParams struct {
@@ -244,12 +246,25 @@ func CodeDefinition(ctx context.Context, cwd string, opts graph.Options, raw jso
 		return "", err
 	}
 	text := graph.FormatDecl(decl)
-	if params.Body {
+	if params.Body || params.Slice {
 		source, err := graph.DeclSource(g.Root, decl)
 		if err != nil {
 			return "", err
 		}
 		text += "\n" + strings.TrimSuffix(source, "\n")
+	}
+	if params.Slice {
+		for _, direction := range []walk{callersWalk, calleesWalk} {
+			decls, err := direction.decls(g, symbol, 1)
+			if err != nil {
+				return "", err
+			}
+			text += fmt.Sprintf("\nDirect %s (%d of %d)\n%s", direction.label, min(defaultHits, len(decls)), len(decls), graph.FormatDecls(decls[:min(defaultHits, len(decls))]))
+		}
+		imports := slices.Sorted(maps.Values(g.Imports[decl.File]))
+		if len(imports) > 0 {
+			text += "\nFile imports: " + strings.Join(imports, ", ")
+		}
 	}
 	return withSummary(text, g), nil
 }
@@ -348,9 +363,10 @@ func CodeImpact(ctx context.Context, cwd string, opts graph.Options, raw json.Ra
 	return withSummary(graph.FormatImpact(result), g), nil
 }
 
-func CodeDependency(ctx context.Context, cwd string, _ graph.Options, raw json.RawMessage) (string, error) {
+func CodeDependency(ctx context.Context, cwd string, opts graph.Options, raw json.RawMessage) (string, error) {
 	var params struct {
-		Name string `json:"name"`
+		Name  string `json:"name"`
+		Graph bool   `json:"graph"`
 	}
 	if err := json.Unmarshal(raw, &params); err != nil {
 		return "", err
@@ -358,6 +374,30 @@ func CodeDependency(ctx context.Context, cwd string, _ graph.Options, raw json.R
 	name := strings.TrimSpace(params.Name)
 	if name == "" {
 		return "", errors.New(ErrCodeDependency)
+	}
+	if params.Graph {
+		g, err := graph.Build(ctx, cwd, opts)
+		if err != nil {
+			return "", err
+		}
+		edges := map[string]bool{}
+		for file, imports := range g.Imports {
+			decls := g.FileDecls(file)
+			if len(decls) == 0 {
+				continue
+			}
+			from := decls[0].Pkg
+			for _, to := range imports {
+				if from == name || to == name {
+					edges[from+" -> "+to] = true
+				}
+			}
+		}
+		if len(edges) == 0 {
+			return withSummary("No indexed imports or importers for "+name, g), nil
+		}
+		ordered := slices.Sorted(maps.Keys(edges))
+		return withSummary(fmt.Sprintf("Package imports (%d of %d)\n%s", min(maxLocations, len(ordered)), len(ordered), strings.Join(ordered[:min(maxLocations, len(ordered))], "\n")), g), nil
 	}
 	report, err := dependencies.Inspect(ctx, cwd, name)
 	if errors.Is(err, dependencies.ErrNotUsed) {

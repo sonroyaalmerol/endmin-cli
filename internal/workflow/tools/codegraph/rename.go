@@ -23,11 +23,11 @@ const (
 	RenamePreview = "preview"
 	RenameApply   = "apply"
 
-	RenameSchema = `{"type":"object","additionalProperties":false,"required":["symbol","newName","mode"],"properties":{` + symbolSchema + `,"newName":{"type":"string","minLength":1,"maxLength":200},"mode":{"type":"string","enum":["` + RenamePreview + `","` + RenameApply + `"]}}}`
+	RenameSchema = `{"type":"object","additionalProperties":false,"required":["symbol","mode"],"properties":{` + symbolSchema + `,"destination":{"type":"string","minLength":1},"newName":{"type":"string","minLength":1,"maxLength":200},"mode":{"type":"string","enum":["` + RenamePreview + `","` + RenameApply + `"]}}}`
 
 	renameByHandFmt  = "%v. Nothing was written. Edit the declaration and its callers by hand:\n%s"
 	RenamePreviewFmt = "%s[%d file(s) would change; call code_rename with mode apply to write them]"
-	RenameAppliedFmt = "renamed to %s in %d file(s):\n%s"
+	RenameAppliedFmt = "%s in %d file(s):\n%s"
 
 	maxPreviews    = 8
 	maxRenameFiles = 200
@@ -50,8 +50,9 @@ func (e *ByHandError) Unwrap() error { return e.cause }
 
 type renameArgs struct {
 	symbolTarget
-	NewName string `json:"newName"`
-	Mode    string `json:"mode"`
+	NewName     string `json:"newName"`
+	Destination string `json:"destination"`
+	Mode        string `json:"mode"`
 }
 
 func AppliesRename(raw string) bool {
@@ -101,10 +102,10 @@ func (s Semantic) rename(ctx context.Context, cwd string, opts graph.Options, ra
 	if err := toolloop.DecodeArgs(raw, &args); err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(args.NewName) == "" || strings.ContainsAny(args.NewName, "\r\n\x00") {
-		return "", fmt.Errorf("invalid name %q", args.NewName)
+	if (args.NewName == "") == (args.Destination == "") || strings.ContainsAny(args.NewName+args.Destination, "\r\n\x00") || args.NewName != "" && strings.TrimSpace(args.NewName) == "" {
+		return "", errors.New("supply either newName to rename or destination to move")
 	}
-	key := strings.Join([]string{cwd, args.Symbol, args.Path, fmt.Sprint(args.Line), args.NewName}, "\x00")
+	key := strings.Join([]string{cwd, args.Symbol, args.Path, fmt.Sprint(args.Line), args.NewName, args.Destination}, "\x00")
 	switch args.Mode {
 	case RenamePreview:
 		return s.previewRename(ctx, cwd, opts, args, key)
@@ -112,7 +113,11 @@ func (s Semantic) rename(ctx context.Context, cwd string, opts graph.Options, ra
 		if !s.Writes {
 			return "", ErrRenameReadOnly
 		}
-		return s.applyRename(ctx, cwd, args.NewName, key, raw)
+		summary := "renamed to " + args.NewName
+		if args.Destination != "" {
+			summary = "moved to " + args.Destination
+		}
+		return s.applyRename(ctx, cwd, summary, key, raw)
 	}
 	return "", fmt.Errorf("unknown mode %q; use %s or %s", args.Mode, RenamePreview, RenameApply)
 }
@@ -121,6 +126,9 @@ func (s Semantic) previewRename(ctx context.Context, cwd string, opts graph.Opti
 	found, err := s.locate(ctx, cwd, opts, args.symbolTarget)
 	if err != nil {
 		return "", err
+	}
+	if args.Destination != "" {
+		return s.previewMove(ctx, found, args, key)
 	}
 	if strings.HasSuffix(found.at.Path, ".go") && !token.IsIdentifier(args.NewName) {
 		return "", fmt.Errorf("%q is not a Go identifier", args.NewName)

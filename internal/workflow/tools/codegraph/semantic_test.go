@@ -321,3 +321,54 @@ func TestClangdReferencesRenameAndDiagnostics(t *testing.T) {
 		t.Fatalf("stale diagnostic: %s", got)
 	}
 }
+
+func TestDeclarationMoveCarriesImportsAndPreservesPreview(t *testing.T) {
+	source := "package retry\n\nimport (\n\"fmt\"\nstr \"strings\"\n)\n\nfunc Call() string { return Trim() }\n\n// Trim formats the string.\nfunc Trim() string { return str.TrimSpace(fmt.Sprint(1)) }\n"
+	root := newCodeRepo(t, "source.go", source)
+	target := filepath.Join(root, "target.go")
+	if err := os.WriteFile(target, []byte("package retry\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tools := semantic(t, missingServer)
+	tools.Writes = true
+	request := `{"mode":"preview","symbol":"Trim","destination":"target.go"}`
+	preview, err := semanticRun(t, t.Context(), tools, root, codegraph.CodeRenameTool, request)
+	if err != nil || !strings.Contains(preview, "+func Trim") || contents(t, target) != "package retry\n" {
+		t.Fatal(preview, err)
+	}
+	if _, err := semanticRun(t, t.Context(), tools, root, codegraph.CodeRenameTool, strings.Replace(request, "preview", "apply", 1)); err != nil {
+		t.Fatal(err)
+	}
+	moved := contents(t, target)
+	for _, want := range []string{"func Trim()", "// Trim formats", `str "strings"`, `"fmt"`} {
+		if !strings.Contains(moved, want) {
+			t.Fatalf("missing %q in %s", want, moved)
+		}
+	}
+	if got := contents(t, filepath.Join(root, "source.go")); got != "package retry\n\nfunc Call() string { return Trim() }\n" {
+		t.Fatal(got)
+	}
+}
+
+func TestMoveRefusesPlatformConstraintsAndChangedDestinations(t *testing.T) {
+	repo := newRenameRepo(t)
+	tools := semantic(t, missingServer)
+	tools.Writes = true
+	request := `{"mode":"preview","symbol":"backoff","destination":"use.go"}`
+	if err := os.WriteFile(filepath.Join(repo.root, "use_linux.go"), []byte("package retry\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := semanticRun(t, t.Context(), tools, repo.root, codegraph.CodeRenameTool, strings.Replace(request, "use.go", "use_linux.go", 1)); err == nil {
+		t.Fatal("moved into a platform file")
+	}
+	if _, err := semanticRun(t, t.Context(), tools, repo.root, codegraph.CodeRenameTool, request); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(repo.use, []byte("package retry\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := semanticRun(t, t.Context(), tools, repo.root, codegraph.CodeRenameTool, strings.Replace(request, "preview", "apply", 1))
+	if !errors.Is(err, codegraph.ErrRenameStale) || contents(t, repo.decl) != retrySource {
+		t.Fatal(err)
+	}
+}

@@ -199,3 +199,23 @@ func TestCodeImpactRefusesWhenNoTargetIsGiven(t *testing.T) {
 		t.Fatal("LoopTools code_impact without a target succeeded, want an error")
 	}
 }
+
+func TestSymbolSliceAndPackageDependencies(t *testing.T) {
+	root := newCodeRepo(t, "retry.go", "package retry\nimport \"strings\"\nfunc Start(){ Retry() }\nfunc Retry(){ work(strings.TrimSpace(\" x \")) }\nfunc work(string){}\n")
+	tools := codegraph.LoopTools(root, nil)
+	got, err := loopTool(t, tools, codegraph.CodeDefinitionTool).Run(t.Context(), json.RawMessage(`{"symbol":"Retry","slice":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{".Start", ".work", "func Retry()", "File imports: strings"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in %q", want, got)
+		}
+	}
+	for _, name := range []string{"retrymod", "strings"} {
+		got, err = loopTool(t, tools, codegraph.CodeDependencyTool).Run(t.Context(), json.RawMessage(`{"name":"`+name+`","graph":true}`))
+		if err != nil || !strings.Contains(got, "retrymod -> strings") {
+			t.Fatal(got, err)
+		}
+	}
+}
