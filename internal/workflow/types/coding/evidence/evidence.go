@@ -396,7 +396,7 @@ func baselineKey(cwd, head, commandKey string) string {
 func baselineCommandKey(list []checks.Check) string {
 	commands := commandsOf(list)
 	slices.Sort(commands)
-	sum := sha256.Sum256([]byte("v2\n" + strings.Join(commands, "\n")))
+	sum := sha256.Sum256([]byte("v3\n" + strings.Join(commands, "\n")))
 	return hex.EncodeToString(sum[:])[:16]
 }
 
@@ -523,7 +523,11 @@ func (r *Recorder) diffCoverage(ctx context.Context, cwd, profile string) *check
 func commandsOf(list []checks.Check) []string {
 	out := make([]string, 0, len(list))
 	for _, check := range list {
-		out = append(out, strings.Join(check.Argv, " "))
+		command := strings.Join(check.Argv, " ")
+		if check.Dir != "" {
+			command = fmt.Sprintf("in %q: %s", check.Dir, command)
+		}
+		out = append(out, command)
 	}
 	return out
 }

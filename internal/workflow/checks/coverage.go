@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	slashpath "path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
@@ -64,9 +66,68 @@ func ConsumeCoverage(report *Report) string {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		parts = append(parts, strings.TrimRight(string(data), "\n"))
+		if err := os.Remove(path + ".data"); err != nil && !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		profile := string(data)
+		if result := &report.Results[i]; result.Dir != "" || !isGoTest(result.Argv) {
+			profile = workspaceProfile(report.Cwd, result.Dir, profile)
+		}
+		parts = append(parts, strings.TrimRight(profile, "\n"))
 	}
 	return strings.Join(parts, "\n")
+}
+
+// workspaceProfile rewrites a nested Go profile or an LCOV report as Go profile
+// lines whose files start with "./" and are relative to the workspace.
+func workspaceProfile(root, dir, profile string) string {
+	project := filepath.Join(root, filepath.FromSlash(dir))
+	blocks, module := parseLCOV(profile), ""
+	if len(blocks) == 0 {
+		blocks, module = parseCoverage(profile), checksModulePath(project)
+	}
+	var out base.TextBuffer
+	for _, block := range blocks {
+		file := block.file
+		if module != "" || filepath.IsAbs(file) {
+			file = coverageFile(project, module, file)
+		}
+		if file == "" || !filepath.IsLocal(filepath.FromSlash(file)) {
+			continue
+		}
+		out.Addf("./%s:%d.1,%d.1 1 %d\n", slashpath.Join(dir, filepath.ToSlash(file)), block.start, block.end, block.count)
+	}
+	return out.String()
+}
+
+func parseLCOV(report string) []coverageBlock {
+	var out []coverageBlock
+	file := ""
+	for line := range strings.Lines(report) {
+		line = strings.TrimSpace(line)
+		if name, ok := strings.CutPrefix(line, "SF:"); ok {
+			file = name
+			continue
+		}
+		data, ok := strings.CutPrefix(line, "DA:")
+		if !ok || file == "" {
+			continue
+		}
+		fields := strings.Split(data, ",")
+		if len(fields) < 2 {
+			continue
+		}
+		number, err := strconv.Atoi(fields[0])
+		if err != nil {
+			continue
+		}
+		count, err := strconv.Atoi(fields[1])
+		if err != nil {
+			continue
+		}
+		out = append(out, coverageBlock{file: file, start: number, end: number, count: count})
+	}
+	return out
 }
 
 func DiffCoverage(profile, diff string, graph *codegraph.Graph) DiffCoverageResult {
@@ -159,6 +220,9 @@ func checksModulePath(root string) string {
 
 func coverageFile(root, module, file string) string {
 	clean := filepath.ToSlash(strings.TrimSpace(file))
+	if relative, ok := strings.CutPrefix(clean, "./"); ok {
+		return relative
+	}
 	if module != "" && strings.HasPrefix(clean, module+"/") {
 		clean = strings.TrimPrefix(clean, module+"/")
 	} else if filepath.IsAbs(clean) {
@@ -364,7 +428,7 @@ func ConfirmFlaky(ctx context.Context, root string, env []string, delta Delta, c
 	confirmed := 0
 	for _, failure := range delta.New {
 		result, ok := checksBy[failure.Check]
-		if !ok || failure.Name == "" || result.Kind != CheckTest || !isGoTest(result.Argv) || confirmed >= rerunCap {
+		if !ok || failure.Name == "" || result.Kind != CheckTest || result.Dir != "" || !isGoTest(result.Argv) || confirmed >= rerunCap {
 			remaining = append(remaining, failure)
 			continue
 		}

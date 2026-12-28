@@ -42,6 +42,7 @@ const (
 var ErrCheckOverride = errors.New("checks: invalid project check override")
 
 type Check struct {
+	Dir       string   `json:"dir,omitempty"`
 	Name      string   `json:"name"`
 	Argv      []string `json:"argv"`
 	Kind      Kind     `json:"kind"`
@@ -63,7 +64,15 @@ func Detect(root string) ([]Check, error) {
 		return list, err
 	}
 	var list []Check
-	for _, cmd := range projectcheck.Detect(root) {
+	commands := projectcheck.Detect(root)
+	if len(commands) == 0 {
+		nested, err := projectcheck.Projects(root)
+		if err != nil {
+			return nil, err
+		}
+		commands = nested
+	}
+	for _, cmd := range commands {
 		timeout := defaultTimeoutMS
 		switch cmd.Name {
 		case "go-build", "go-vet", "go-lint":
@@ -71,7 +80,10 @@ func Detect(root string) ([]Check, error) {
 		case "go-test":
 			cmd.Argv = slices.Insert(cmd.Argv, 2, "-json")
 		}
-		list = append(list, Check{Name: cmd.Name, Kind: Kind(cmd.Kind), Argv: cmd.Argv, Source: CheckSourceAuto, TimeoutMS: timeout})
+		if cmd.Dir != "" {
+			cmd.Name = cmd.Dir + "/" + cmd.Name
+		}
+		list = append(list, Check{Dir: cmd.Dir, Name: cmd.Name, Kind: Kind(cmd.Kind), Argv: cmd.Argv, Source: CheckSourceAuto, TimeoutMS: timeout})
 		if len(list) == MaxChecks {
 			break
 		}

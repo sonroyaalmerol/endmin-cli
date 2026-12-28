@@ -22,7 +22,7 @@ func Impacted(graph *codegraph.Graph, diff string, list []Check) []Check {
 	out := make([]Check, 0, len(list))
 	narrowed := false
 	for _, check := range list {
-		if !narrowed && check.Kind == CheckTest && isGoTest(check.Argv) {
+		if !narrowed && check.Dir == "" && check.Kind == CheckTest && isGoTest(check.Argv) {
 			argv := []string{"go", "test", "-json", "-count=1", "-run", pattern}
 			argv = append(argv, packages...)
 			check.Argv = argv

@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
@@ -28,6 +30,7 @@ type Options struct {
 }
 
 type Result struct {
+	Dir       string       `json:"dir,omitempty"`
 	Name      string       `json:"name"`
 	Kind      Kind         `json:"kind"`
 	Source    Source       `json:"source,omitempty"`
@@ -114,7 +117,7 @@ func Run(ctx context.Context, root string, list []Check, opts Options) Report {
 			report.Results = append(report.Results, Result{Name: check.Name, Kind: check.Kind, Code: -1, Error: ctx.Err().Error()})
 			break
 		}
-		if missingModule && check.Source == CheckSourceAuto && len(check.Argv) > 0 && check.Argv[0] == "go" {
+		if missingModule && check.Dir == "" && check.Source == CheckSourceAuto && len(check.Argv) > 0 && check.Argv[0] == "go" {
 			report.Results = append(report.Results, Result{Name: check.Name, Kind: check.Kind, Source: check.Source, Argv: check.Argv, Code: -1, Error: "no go.mod in HEAD. Go checks require the working tree's module file"})
 			continue
 		}
@@ -125,7 +128,17 @@ func Run(ctx context.Context, root string, list []Check, opts Options) Report {
 
 func runCheck(ctx context.Context, root string, check Check, opts Options) Result {
 	argv := append([]string(nil), check.Argv...)
-	result := Result{Name: check.Name, Kind: check.Kind, Source: check.Source, Argv: argv}
+	result := Result{Dir: check.Dir, Name: check.Name, Kind: check.Kind, Source: check.Source, Argv: argv}
+	dir, err := projectcheck.Directory(root, check.Dir)
+	if err != nil {
+		result.Code = -1
+		result.Error = err.Error()
+		return result
+	}
+	if check.Kind == CheckTest && check.Source != CheckSourceProject {
+		argv = projectcheck.TestCommand(argv)
+		result.Argv = argv
+	}
 	timeout := time.Duration(check.TimeoutMS) * time.Millisecond
 	if timeout <= 0 {
 		timeout = DefaultCheckTimeout
@@ -136,11 +149,15 @@ func runCheck(ctx context.Context, root string, check Check, opts Options) Resul
 			timeout = limit
 		}
 	}
-	if opts.Coverage && check.Kind == CheckTest && isGoTest(argv) {
+	plain := argv
+	var coverEnv []string
+	if opts.Coverage && check.Kind == CheckTest && (isGoTest(argv) || check.Source != CheckSourceProject) {
 		profile := filepath.Join(os.TempDir(), fmt.Sprintf("endmin-cover-%d.out", time.Now().UnixNano()))
-		argv = append(argv, "-covermode=atomic", "-coverprofile="+profile)
-		result.Argv = argv
-		result.Coverage = profile
+		if covered, env := projectcheck.CoverageCommand(argv, profile); covered != nil {
+			argv, coverEnv = covered, env
+			result.Argv = argv
+			result.Coverage = profile
+		}
 	}
 	capBytes := opts.CapBytes
 	if capBytes <= 0 {
@@ -148,15 +165,15 @@ func runCheck(ctx context.Context, root string, check Check, opts Options) Resul
 	}
 	env := opts.Env
 	if check.Kind == CheckTrace {
-		if env == nil {
-			env = append([]string{}, os.Environ()...)
-		} else {
-			env = append([]string{}, env...)
-		}
-		env = append(env, "GOTRACEBACK=all")
+		env = withEnv(env, []string{"GOTRACEBACK=all"})
 	}
 	started := time.Now()
-	raw, err := process.RunCommand(ctx, root, argv, env, timeout, capBytes)
+	raw, err := process.RunCommand(ctx, dir, argv, withEnv(env, coverEnv), timeout, capBytes)
+	if err == nil && result.Coverage != "" && projectcheck.CoverageRefused(argv, raw.Code) {
+		argv = plain
+		result.Argv, result.Coverage = argv, ""
+		raw, err = process.RunCommand(ctx, dir, argv, env, timeout, capBytes)
+	}
 	result.ElapsedMS = time.Since(started).Milliseconds()
 	if err != nil {
 		result.Error = err.Error()
@@ -174,18 +191,50 @@ func runCheck(ctx context.Context, root string, check Check, opts Options) Resul
 	result.Stderr = raw.Stderr
 	result.Passed = raw.Code == 0 && !raw.TimedOut && raw.ContextErr == nil
 	if check.Kind == CheckTrace {
-		result.Frames = projectcheck.ParseTraceFrames(raw.Stderr+"\n"+raw.Stdout, root)
+		result.Frames = projectcheck.ParseTraceFrames(raw.Stderr+"\n"+raw.Stdout, dir)
 	} else if isGoTest(argv) {
 		result.Tests = projectcheck.ParseTests(raw.Stdout)
-		result.Frames = projectcheck.ParseFrames(raw.Stdout, root)
+		result.Frames = projectcheck.ParseFrames(raw.Stdout, dir)
+	} else if check.Kind == CheckTest && len(argv) > 0 {
+		text := raw.Stdout + "\n" + raw.Stderr
+		result.Tests = projectcheck.NativeTests(argv[0], text)
+		if projectcheck.EmptySuite(argv[0], raw.Code, text) {
+			result.Error = "no tests ran"
+			result.Passed = false
+		}
 	}
 	diagSource := raw.Stdout
 	if check.Kind != CheckTest {
 		diagSource += "\n" + raw.Stderr
 	}
-	result.Diags = projectcheck.ParseDiags(diagSource, root)
+	result.Diags = projectcheck.ParseDiags(diagSource, dir)
+	if check.Dir != "" {
+		for i := range result.Diags {
+			result.Diags[i].File = inProject(check.Dir, result.Diags[i].File)
+		}
+		for i := range result.Frames {
+			result.Frames[i].File = inProject(check.Dir, result.Frames[i].File)
+		}
+	}
 	clipResult(&result)
 	return result
+}
+
+func withEnv(env, extra []string) []string {
+	if len(extra) == 0 {
+		return env
+	}
+	if env == nil {
+		env = os.Environ()
+	}
+	return slices.Concat(env, extra)
+}
+
+func inProject(dir, file string) string {
+	if filepath.IsAbs(file) {
+		return file
+	}
+	return path.Join(dir, filepath.ToSlash(file))
 }
 
 func clipResult(result *Result) {
