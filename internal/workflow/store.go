@@ -703,7 +703,7 @@ var (
 	evidenceDetailRe = regexp.MustCompile(`^- (?:checks|counts|scope|new|unknown|fail|error|flaky)\b`)
 )
 
-func (s Store) WorkingContext(id string, steered []working.Correction) (string, error) {
+func (s Store) WorkingContext(id string, input working.Input) (string, error) {
 	st, err := s.ReadState(id)
 	if err != nil {
 		return "", err
@@ -711,10 +711,11 @@ func (s Store) WorkingContext(id string, steered []working.Correction) (string, 
 	if !ValidStage(st.Stage) {
 		return "", fmt.Errorf("invalid stage %d", st.Stage)
 	}
-	sections, err := s.workingSections(id, st.Stage, st, steered)
+	sections, err := s.workingSections(id, st.Stage, st, input.Steered)
 	if err != nil {
 		return "", err
 	}
+	allocateContext(sections, st.Stage, input.RemainingTokens)
 	return working.Render(id, Stages[st.Stage].Label, sections), nil
 }
 
@@ -728,7 +729,26 @@ func (s Store) kickoffContext(id string, stage int) (string, error) {
 		return "", err
 	}
 	sections = slices.DeleteFunc(sections, func(section working.Section) bool { return section.InKickoff })
+	allocateContext(sections, stage, 0)
 	return working.Render(id, Stages[stage].Label, sections), nil
+}
+
+func allocateContext(sections []working.Section, stage int, remaining int64) {
+	priorities := []string{WorkingCorrections, WorkingObjective}
+	switch stage {
+	case StageExecute:
+		priorities = append(priorities, WorkingUnresolved, WorkingVerification, WorkingPending)
+	case StagePlan:
+		priorities = append(priorities, WorkingDecisions, WorkingRedo)
+	default:
+		priorities = append(priorities, WorkingBlocked, WorkingRedo)
+	}
+	const payloadBytesPerFreeToken = 1
+	budget := ReadMorePartBytes * 2 / 3
+	if remaining > 0 && remaining < int64(budget)/payloadBytesPerFreeToken {
+		budget = max(budget/2, int(remaining)*payloadBytesPerFreeToken)
+	}
+	working.Allocate(sections, budget, priorities...)
 }
 
 func (s Store) workingSections(id string, stage int, st State, steered []working.Correction) ([]working.Section, error) {

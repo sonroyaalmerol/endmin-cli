@@ -460,3 +460,22 @@ func TestImplementPlanDoesNotApproveOrRetryExplicitBlock(t *testing.T) {
 		t.Fatalf("result=%s", res.Text)
 	}
 }
+
+func TestWorkingContextShrinksWhenTheWindowFillsAndKeepsTheLastCorrection(t *testing.T) {
+	e := newEnv(t)
+	e.startResearch(startPrompt)
+	input := []working.Correction{{Text: strings.Repeat("detail ", 1000)}, {Text: "keep the API"}}
+	render := func(used int64) string {
+		e.engine.OnUsage(t.Context(), adapter.UsageEvent{ContextWindow: 16000, PromptTokens: used})
+		got, err := e.engine.WorkingContext(input)
+		must(t, err)
+		if !strings.Contains(got, "- keep the API\n") || !strings.Contains(got, "all of them:") {
+			t.Fatalf("missing correction or recovery path: %q", got)
+		}
+		return got
+	}
+	room, full := render(1000), render(15000)
+	if len(room) <= len(full) || len(room) > workflow.ReadMorePartBytes || room != render(1000) {
+		t.Errorf("expected the reminder to shrink then recover, got %d and %d bytes", len(room), len(full))
+	}
+}

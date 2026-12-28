@@ -39,6 +39,11 @@ type Section struct {
 	InKickoff   bool
 }
 
+type Input struct {
+	Steered         []Correction
+	RemainingTokens int64
+}
+
 type Correction struct {
 	At      time.Time
 	Label   string
@@ -64,6 +69,48 @@ func (c Correction) item() string {
 	return "(" + strings.Join(tags, ", ") + ") " + c.Text
 }
 
+func Allocate(sections []Section, budget int, priorities ...string) {
+	var total, reserved int
+	needs := make([]int, len(sections))
+	for i := range sections {
+		s := &sections[i]
+		for _, item := range s.Items {
+			needs[i] += len("- ") + len(base.OneLine(item)) + 1
+			if needs[i] >= budget {
+				break
+			}
+		}
+		s.Limit = min(s.Limit, needs[i])
+		total += s.Limit
+		if len(priorities) > 0 && s.Title == priorities[0] {
+			reserved = s.Limit
+		}
+	}
+	free := max(budget, reserved)
+	for i := range sections {
+		s := &sections[i]
+		if total > budget && total > reserved && (len(priorities) == 0 || s.Title != priorities[0]) {
+			s.Limit = s.Limit * max(0, budget-reserved) / (total - reserved)
+		}
+		free -= s.Limit
+	}
+	grow := func(i int) {
+		extra := min(free, needs[i]-sections[i].Limit)
+		sections[i].Limit += extra
+		free -= extra
+	}
+	for _, title := range priorities {
+		for i := range sections {
+			if sections[i].Title == title {
+				grow(i)
+			}
+		}
+	}
+	for i := range sections {
+		grow(i)
+	}
+}
+
 func Render(run, stage string, sections []Section) string {
 	var body base.TextBuffer
 	for _, section := range sections {
@@ -87,14 +134,14 @@ func (s Section) render() string {
 	whole, room := 0, s.Limit
 	for _, item := range items {
 		line := "- " + base.OneLine(item)
-		if len(line) > room {
+		if len(line)+1 > room {
 			if room >= shortestItem {
-				lines = append(lines, base.ClipBytes(line, room)+"\n")
+				lines = append(lines, base.ClipBytes(line, room-1)+"\n")
 			}
 			break
 		}
 		lines = append(lines, line+"\n")
-		room -= len(line)
+		room -= len(line) + 1
 		whole++
 	}
 	if whole < len(items) {

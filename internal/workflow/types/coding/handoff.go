@@ -475,7 +475,7 @@ func (e *Engine) WorkingContext(steered []working.Correction) (string, error) {
 	if !live {
 		return "", nil
 	}
-	return e.store.WorkingContext(marker.ID, steered)
+	return e.store.WorkingContext(marker.ID, working.Input{Steered: steered, RemainingTokens: e.remainingTokens.Load()})
 }
 
 func (e *Engine) StageAttempt() int {

@@ -97,3 +97,29 @@ func TestEntriesJoinsContinuationLinesAndDropsNone(t *testing.T) {
 		t.Fatalf("entries = %q, want %q", got, want)
 	}
 }
+
+func TestContextAllocatesUnusedRoomByPriorityAndProtectsCorrections(t *testing.T) {
+	long := strings.Repeat("x", 4096)
+	for _, test := range []struct {
+		remaining     int
+		first, second int
+	}{
+		{3200, 2400, 800},
+		{1200, 800, 400},
+		{2400, 1600, 800},
+		{1600, 800, 800},
+	} {
+		sections := []working.Section{
+			{Title: "noise", Limit: 1600},
+			{Title: "checks", Limit: 800, Items: []string{long}},
+			{Title: title, Limit: 800, Items: []string{long}},
+		}
+		working.Allocate(sections, test.remaining, title, "checks")
+		if got := sections[2].Limit; got != test.first {
+			t.Errorf("remaining %d: corrections got %d, want %d", test.remaining, got, test.first)
+		}
+		if got := sections[1].Limit; got != test.second {
+			t.Errorf("remaining %d: checks got %d, want %d", test.remaining, got, test.second)
+		}
+	}
+}

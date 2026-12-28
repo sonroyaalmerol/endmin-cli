@@ -163,9 +163,10 @@ type Engine struct {
 	scopeTurns   map[string]*scopeTurnState
 	// scopeChecks is the check that runs beside the work, if one does, and
 	// stopScope ends it.
-	scopeChecks sync.WaitGroup
-	scopeBusy   atomic.Bool
-	stopScope   atomic.Pointer[context.CancelFunc]
+	scopeChecks     sync.WaitGroup
+	scopeBusy       atomic.Bool
+	remainingTokens atomic.Int64
+	stopScope       atomic.Pointer[context.CancelFunc]
 }
 
 func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engine {
@@ -1245,6 +1246,11 @@ func (e *Engine) OnUsage(ctx context.Context, ev adapter.UsageEvent) {
 	if !live {
 		return
 	}
+	var remaining int64
+	if ev.ContextWindow > 0 {
+		remaining = max(1, ev.ContextWindow-ev.PromptTokens-ev.CompletionTokens)
+	}
+	e.remainingTokens.Store(remaining)
 	e.scopeTurnUsage(marker)
 	e.fast.OnUsage(ctx, marker, ev)
 }

@@ -955,7 +955,7 @@ func saveStanding(t *testing.T, store Store, id string, st State, notes map[stri
 
 func workingContext(t *testing.T, store Store, id string, steered ...working.Correction) string {
 	t.Helper()
-	text, err := store.WorkingContext(id, steered)
+	text, err := store.WorkingContext(id, working.Input{Steered: steered})
 	if err != nil {
 		t.Fatal(err)
 	}
