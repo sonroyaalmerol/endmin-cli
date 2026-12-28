@@ -8,6 +8,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings/agy"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/overlay"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/pages"
 )
@@ -222,7 +223,7 @@ func (a *App) openAccountProviders(back func() Cmd) {
 		})
 	}
 	if len(items) == 0 {
-		a.notice("info", "no provider has an account yet")
+		a.notice(levelInfo, "no provider has an account yet")
 		return
 	}
 	a.chooseDialog(dialogAccounts, "Accounts", items, true, false, func(item overlay.DialogItem) Cmd {
@@ -338,7 +339,7 @@ func (a *App) accountAction(provider, action string, back func() Cmd) Cmd {
 	}
 	item, ok := sel.Selected()
 	if !ok {
-		a.notice("info", "no accounts to change")
+		a.notice(levelInfo, "no accounts to change")
 		return nil
 	}
 	slug := item.ID
@@ -704,4 +705,176 @@ func (a *App) chooseAccount(login settings.SignIn, choices []settings.AccountCho
 		}
 	})
 	return nil
+}
+
+type accountArgs struct {
+	provider string
+	add      bool
+	name     string
+}
+
+func parseAccountArgs(arg string) accountArgs {
+	fields := strings.Fields(arg)
+	if len(fields) == 0 {
+		return accountArgs{}
+	}
+	args := accountArgs{provider: fields[0]}
+	for i := 1; i < len(fields); i++ {
+		if fields[i] != "--add" {
+			continue
+		}
+		args.add = true
+		if i+1 < len(fields) {
+			args.name = fields[i+1]
+		}
+		break
+	}
+	return args
+}
+
+func (a *App) loginCommand(arg string) Cmd {
+	svc := a.opts.Config
+	if svc == nil {
+		return a.configUnavailable()
+	}
+	args := parseAccountArgs(arg)
+	if args.add {
+		return a.addAccount(args.provider, args.name)
+	}
+	if args.provider != "" {
+		return a.loginProvider(args.provider)
+	}
+	statuses, err := svc.Providers()
+	if err != nil {
+		a.notice(levelError, providersPrefix+err.Error())
+		return nil
+	}
+	if logins := svc.SignIns(); len(logins) > 0 {
+		items := append(signInItems(logins), overlay.DialogItem{ID: loginAPIKey, Label: "Use an API key"})
+		a.choose("Login", items, false, func(item overlay.DialogItem) Cmd {
+			if item.ID != loginAPIKey {
+				return a.loginProvider(item.ID)
+			}
+			a.openLoginProviders(statuses)
+			return nil
+		})
+		return nil
+	}
+	a.openLoginProviders(statuses)
+	return nil
+}
+
+func (a *App) openLoginProviders(statuses []settings.ProviderStatus) {
+	items := make([]overlay.DialogItem, 0, len(statuses)+1)
+	for _, status := range statuses {
+		if status.Name == agyProvider {
+			continue
+		}
+		items = append(items, overlay.DialogItem{
+			ID:     status.Name,
+			Label:  pages.ProviderLabel(status),
+			Tag:    "[" + status.Name + "]",
+			Value:  providerStatusValue(status),
+			Doc:    status.Name + " · " + status.EnvVar,
+			Search: status.Name + " " + status.Label + " " + status.EnvVar,
+		})
+	}
+	items = append(items, overlay.DialogItem{
+		ID:    agyProvider,
+		Label: agyProvider,
+		Tag:   "[" + agyProvider + "]",
+		Value: "paste a token",
+		Doc:   "sign in with the antigravity token",
+	})
+	a.choose("Login", items, true, func(item overlay.DialogItem) Cmd {
+		return a.loginProvider(item.ID)
+	})
+	sel := a.topSelector()
+	if sel == nil {
+		return
+	}
+	sel.SetEmpty("no providers to log in to")
+}
+
+func (a *App) loginProvider(name string) Cmd {
+	return a.signInAccount(name, a.accountReplaceSlug(settings.SignInProvider(name)))
+}
+
+func (a *App) accountReplaceSlug(provider string) string {
+	if choice := a.accountFor(provider); choice != "" {
+		return choice
+	}
+	return a.defaultAccountSlug(provider)
+}
+
+func (a *App) agyToken(account string) Cmd {
+	svc := a.opts.Config
+	a.ask("paste the "+agyProvider+" token", true, "", func(raw string) Cmd {
+		return func() Msg {
+			if err := svc.AgySaveToken(raw, account); err != nil {
+				return configResultMsg{level: levelError, text: agy.ErrorMessage(err)}
+			}
+			return configResultMsg{level: levelSuccess, text: "saved the " + agyProvider + " token", next: a.loadModels}
+		}
+	})
+	return nil
+}
+
+func (a *App) logoutCommand(arg string) Cmd {
+	svc := a.opts.Config
+	if svc == nil {
+		return a.configUnavailable()
+	}
+	if name := strings.TrimSpace(arg); name != "" {
+		return a.logoutProvider(name)
+	}
+	stored, err := svc.StoredProviders()
+	if err != nil {
+		a.notice(levelError, providersPrefix+err.Error())
+		return nil
+	}
+	items := make([]overlay.DialogItem, 0, len(stored)+1)
+	for _, name := range stored {
+		items = append(items, overlay.DialogItem{ID: name, Label: name})
+	}
+	agyListed := svc.AgyIdentity("") != "" || svc.AgyConnected("")
+	if !agyListed {
+		if accounts, err := svc.Accounts(agyProvider); err == nil && len(accounts) > 0 {
+			agyListed = true
+		}
+	}
+	if agyListed {
+		items = append(items, overlay.DialogItem{ID: agyProvider, Label: agyProvider})
+	}
+	if len(items) == 0 {
+		a.notice(levelInfo, "nothing to log out")
+		return nil
+	}
+	a.choose("Logout", items, false, func(item overlay.DialogItem) Cmd {
+		return a.logoutProvider(item.ID)
+	})
+	return nil
+}
+
+func (a *App) logoutProvider(name string) Cmd {
+	svc := a.opts.Config
+	if svc == nil {
+		return a.configUnavailable()
+	}
+	return func() Msg {
+		if err := svc.Logout(name); err != nil {
+			return configResultMsg{level: levelError, text: "logout: " + err.Error()}
+		}
+		text := "logged out " + name
+		if name != agyProvider {
+			if statuses, err := svc.Providers(); err == nil {
+				for _, status := range statuses {
+					if status.Name == name && status.Configured {
+						text += "; still configured via " + status.Source
+					}
+				}
+			}
+		}
+		return configResultMsg{level: levelSuccess, text: text, next: a.loadModels}
+	}
 }

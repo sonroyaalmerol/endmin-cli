@@ -10,6 +10,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/modelrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/overlay"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/toolview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/setup"
@@ -416,7 +417,7 @@ func (a *App) openModelSelector() {
 func (a *App) effortChoices() []string {
 	status := a.modelStatus()
 	choices := append([]string(nil), effortLevels...)
-	base, _ := listedEffort(a.efforts, spec.NormalizeModelKey(status.Current))
+	base, _ := modelrow.ListedEffort(a.efforts, spec.NormalizeModelKey(status.Current))
 	if listed := a.efforts[base]; len(listed) > 0 {
 		choices = slices.Clone(listed)
 	}

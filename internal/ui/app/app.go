@@ -12,6 +12,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/chatlog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/clock"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/dashboard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/modelrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/overlay"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/pages"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/setup"
@@ -96,7 +97,7 @@ type modelState struct {
 	logModel      string
 	logModels     map[string]string
 	models        []core.Model
-	rows          []modelRow
+	rows          []modelrow.Row
 	modelsGen     int
 	modelsLoading bool
 	modelsErr     error

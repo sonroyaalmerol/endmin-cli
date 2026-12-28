@@ -7,9 +7,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/modelrow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/scoped"
 )
 
-func modelIDsOf(rows []modelRow) []string {
+func modelIDsOf(rows []modelrow.Row) []string {
 	ids := make([]string, 0, len(rows))
 	for _, row := range rows {
 		ids = append(ids, row.ID)
@@ -51,7 +53,7 @@ func TestAgyEffortVariantCountsAsItsListedModel(t *testing.T) {
 	if len(rows) != 1 || rows[0].Unavailable {
 		t.Fatalf("rows = %+v, want the pinned variant to match the listed model", rows)
 	}
-	items := scopedAddItems(rows, spec.Home, []string{"antigravity/gemini-4-neon-medium", "antigravity/gemini-4-neon-high"}, modelEfforts(backend))
+	items := scoped.AddItems(rows, spec.Home, []string{"antigravity/gemini-4-neon-medium", "antigravity/gemini-4-neon-high"}, modelEfforts(backend))
 	if !items[0].Current || items[0].Value != "added · medium, high" {
 		t.Fatalf("item = %+v, want it in the pool at medium and high", items[0])
 	}

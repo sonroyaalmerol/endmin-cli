@@ -15,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/dashboard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/modelrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/overlay"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/pages"
 )
@@ -101,9 +102,9 @@ func (a *App) settingsItems(entries []settings.Entry) []overlay.DialogItem {
 func (a *App) settingsLinks() []overlay.DialogItem {
 	model := "auto"
 	if pinned := a.modelStatus().Pinned; pinned != "" {
-		model = modelLabel(modelRow{ID: pinned})
+		model = modelrow.Label(modelrow.Row{ID: pinned})
 	} else if primary := a.homeModel(); primary != "" {
-		model = "auto · " + modelLabel(modelRow{ID: primary})
+		model = "auto · " + modelrow.Label(modelrow.Row{ID: primary})
 	}
 	pools := 0
 	for _, slot := range a.scopedSlots() {

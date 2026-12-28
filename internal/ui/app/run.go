@@ -21,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings/agy"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/modelrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/overlay"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/pages"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/toolview"
@@ -389,7 +390,7 @@ func (a *App) cycleModels() []string {
 	all := make([]string, 0, len(a.models))
 	known := make(map[string]bool, len(a.models))
 	for _, model := range a.models {
-		if !writes(model.ID) {
+		if !modelrow.Writes(model.ID) {
 			continue
 		}
 		all = append(all, model.ID)
@@ -399,7 +400,7 @@ func (a *App) cycleModels() []string {
 	seen := make(map[string]bool, len(pool))
 	cycle := make([]string, 0, len(pool))
 	for _, id := range pool {
-		if base, _ := listedEffort(a.efforts, id); known[base] && !seen[id] {
+		if base, _ := modelrow.ListedEffort(a.efforts, id); known[base] && !seen[id] {
 			cycle = append(cycle, id)
 			seen[id] = true
 		}
