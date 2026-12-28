@@ -143,16 +143,16 @@ func (q *RunQueue) Next() (Item, bool) {
 		q.items = slices.Delete(q.items, index, index+1)
 	}
 	if q.grouped(item) && len(q.items) > 0 {
-		var text strings.Builder
-		text.WriteString(item.Text)
-		for len(q.items) > 0 && q.grouped(q.items[0]) && text.Len()+2+len(q.items[0].Text) <= q.groupLimit {
-			text.WriteString("\n\n")
-			text.WriteString(q.items[0].Text)
+		texts := []string{item.Text}
+		size := len(item.Text)
+		for len(q.items) > 0 && q.grouped(q.items[0]) && size+2+len(q.items[0].Text) <= q.groupLimit {
+			texts = append(texts, q.items[0].Text)
+			size += 2 + len(q.items[0].Text)
 			item.Images = append(item.Images, q.items[0].Images...)
 			q.items[0] = Item{}
 			q.items = q.items[1:]
 		}
-		item.Text = text.String()
+		item.Text = strings.Join(texts, "\n\n")
 	}
 	if item.User && !item.Governance && !q.isCommand(item.Text) {
 		steer, follow := q.modesLocked()
