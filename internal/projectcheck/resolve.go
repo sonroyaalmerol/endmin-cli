@@ -189,7 +189,7 @@ func (args Request) Argv(root string) ([]string, error) {
 		return nil, errNeedsGoRunner
 	}
 	if (runner == "python" || runner == "python3") && kind == KindTest {
-		argv := []string{runner, "-m", "unittest", "discover", "-v"}
+		argv := unittestArgv(runner)
 		if run != "" {
 			argv = append(argv, "-k", run)
 		}
@@ -223,8 +223,8 @@ func (args Request) Argv(root string) ([]string, error) {
 	if selected == nil {
 		return nil, fmt.Errorf("no matching %s "+checkForRunner+" %q. %s", kind, runner, List(root))
 	}
-	if selected[0] == "node" {
-		args.Runner = "node"
+	if selected[0] == "node" || selected[0] == "python3" || selected[0] == "python" {
+		args.Runner = selected[0]
 		return args.Argv(root)
 	}
 	if selected[0] == "go" {

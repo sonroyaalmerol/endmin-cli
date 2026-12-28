@@ -3,6 +3,7 @@
 package projectcheck
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -62,8 +63,14 @@ func Detect(root string) []Command {
 	for _, check := range scripts {
 		add(check)
 	}
-	if exists(filepath.Join(root, "pytest.ini")) || exists(filepath.Join(root, "conftest.py")) || exists(filepath.Join(root, "tests", "conftest.py")) || hasPytestConfig(root) || hasTests(root, "test_*.py", "*_test.py") {
+	if exists(filepath.Join(root, "pytest.ini")) || exists(filepath.Join(root, "conftest.py")) || exists(filepath.Join(root, "tests", "conftest.py")) || hasPytestConfig(root) {
 		add(Command{Name: pytestTest, Argv: []string{"pytest"}, Kind: "test"})
+	} else if hasTests(root, "test_*.py", "*_test.py") {
+		if python := unittestRunner(root); python != "" {
+			add(Command{Name: python + "-test", Argv: unittestArgv(python), Kind: KindTest})
+		} else {
+			add(Command{Name: pytestTest, Argv: []string{"pytest"}, Kind: KindTest})
+		}
 	}
 	if exists(filepath.Join(root, "Cargo.toml")) {
 		add(Command{Name: "cargo-build", Argv: []string{"cargo", "build"}, Kind: "build"})
@@ -76,6 +83,34 @@ func Detect(root string) []Command {
 		add(check)
 	}
 	return list
+}
+
+func unittestArgv(python string) []string {
+	return []string{python, "-m", "unittest", "discover", "-v"}
+}
+
+// unittestRunner is the Python that can run the tests in root when pytest is
+// missing: all of them have to be unittest files that its discovery finds.
+func unittestRunner(root string) string {
+	if programs.Locate("pytest") || hasTestsIn(root, []string{"test", "tests"}, "test_*.py", "*_test.py") || hasTestsIn(root, []string{""}, "*_test.py") {
+		return ""
+	}
+	files, err := filepath.Glob(filepath.Join(root, "test_*.py"))
+	if err != nil {
+		return ""
+	}
+	for _, file := range files {
+		source, err := os.ReadFile(file)
+		if err != nil || !bytes.Contains(source, []byte("unittest")) || bytes.Contains(source, []byte("pytest")) {
+			return ""
+		}
+	}
+	for _, python := range []string{"python3", "python"} {
+		if programs.Locate(python) {
+			return python
+		}
+	}
+	return ""
 }
 
 // Programs are what the project's checks run, installed or not.

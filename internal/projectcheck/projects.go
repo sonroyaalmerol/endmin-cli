@@ -183,7 +183,11 @@ func Projects(root string) ([]Command, error) {
 }
 
 func hasTests(root string, patterns ...string) bool {
-	for _, dir := range []string{"", "test", "tests"} {
+	return hasTestsIn(root, []string{"", "test", "tests"}, patterns...)
+}
+
+func hasTestsIn(root string, dirs []string, patterns ...string) bool {
+	for _, dir := range dirs {
 		entries, err := os.ReadDir(filepath.Join(root, dir))
 		if err != nil {
 			continue
