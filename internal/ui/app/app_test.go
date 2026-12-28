@@ -607,21 +607,24 @@ func TestToolsShowWhatTheyDid(t *testing.T) {
 func TestWorkersKeepToTheirOwnBlock(t *testing.T) {
 	h := newHands(t, nil)
 	h.write("go")
+	var events []core.Event
 	step := func(worker string, data workerActivityData) {
 		data.Worker, data.Label = worker, "Scout "+worker
-		h.happen(eventWorkerActivity, data)
+		h.run.observe(data)
+		events = append(events, core.Event{Type: eventWorkerActivity, Data: data, Time: time.Now()})
 	}
 	step("a", workerActivityData{Kind: "thinking", Text: "hm", Model: "cheap/mini"})
 	step("b", workerActivityData{Kind: "text", Text: "found it"})
 	step("a", workerActivityData{Kind: "tool", ID: "1", Name: "grep", Text: `{"pattern":"x"}`})
 	step("a", workerActivityData{Kind: "result", ID: "1", Text: "x.go:1"})
-	for i := range 100 {
+	for i := range chatlog.MaxSteps + 1 {
 		step("a", workerActivityData{Kind: "text", Text: fmt.Sprint("step ", i)})
 	}
 	step("b", workerActivityData{Done: true, Summary: "all good"})
+	h.settle(h.step(eventsMsg{evs: events}))
 	log := h.scr.Slots[view.Log]
 	a, b := log[len(log)-2], log[len(log)-1]
-	if a.State != view.Running || a.Detail != "1 tool use" || len(a.Children) != chatlog.MaxSteps || a.Children[chatlog.MaxSteps-1].Text != "step 99" {
+	if a.State != view.Running || a.Detail != "1 tool use" || len(a.Children) != chatlog.MaxSteps || a.Children[chatlog.MaxSteps-1].Text != fmt.Sprint("step ", chatlog.MaxSteps) {
 		t.Errorf("a = %q %q with %d steps", a.State, a.Detail, len(a.Children))
 	}
 	if b.State != view.Done || b.Text != "all good" || len(b.Children) != 1 {
