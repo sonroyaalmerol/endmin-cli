@@ -48,7 +48,13 @@ func planEnv(t *testing.T, plan string, review func(prompt string) (string, stri
 				}
 				return testkit.LLMSubmit("## Changes\nDone.\n\n## Checks\nRan focused tests.", "done")
 			}
+			if call := inspectPatch(request); call != "" {
+				return call
+			}
 			verdict, findings := review(e.reviewSaw(id, request))
+			if verdict == "approve" {
+				findings += fmt.Sprintf("\nChecked package in pass%s.go", strings.Repeat("i", passes))
+			}
 			return testkit.LLMSubmit("## Verdict\n"+verdict+"\n\n## Findings\n"+findings, verdict)
 		}
 	})
@@ -399,11 +405,14 @@ func TestImplementPlanResumesExhaustedStepBeforeReview(t *testing.T) {
 	e.set(func() {
 		e.llmScript = func(_ int, req map[string]any) string {
 			if testkit.LLMStage(req) == "review" {
+				if call := inspectPatch(req); call != "" {
+					return call
+				}
 				reviews++
 				if reviews == 1 {
 					reviewed = strings.Contains(e.reviewSaw(id, req), "const Partial = 1")
 				}
-				return testkit.LLMSubmit("## Verdict\napprove\n\n## Findings\nnone", "approve")
+				return testkit.LLMSubmit("## Verdict\napprove\n\n## Findings\nChecked the constant in partial.go.", "approve")
 			}
 			if req["tool_choice"] != "auto" {
 				finals++

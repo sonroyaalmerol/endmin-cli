@@ -138,3 +138,18 @@ func TestOversizedApprovalInvalidatesAnEarlierSnapshot(t *testing.T) {
 		t.Fatal("used the superseded snapshot")
 	}
 }
+
+func TestCurrentApprovalsExpireOnChange(t *testing.T) {
+	p := newProject(t)
+	p.write("x.go", "version one")
+	p.approve("x.go")
+	current, err := p.read("x.go").Current(p.store, p.run)
+	if err != nil || !current["x.go"] {
+		t.Fatal(current, err)
+	}
+	p.write("x.go", "version two")
+	current, err = p.read("x.go").Current(p.store, p.run)
+	if err != nil || current["x.go"] {
+		t.Fatal(current, err)
+	}
+}

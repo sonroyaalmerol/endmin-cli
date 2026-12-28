@@ -427,6 +427,7 @@ func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 	store := openTestStore(e.t, e.agentDir)
 	ctx := context.Background()
 	e.set(func() {
+		e.llmScript = func(_ int, req map[string]any) string { return inspectPatch(req) }
 		e.llmMarkdown = "## Verdict\napprove\n\n## Findings\nSee retry.go:4 and retry.go:40.\n"
 		e.llmOutcome = "approve"
 		e.failedReview = true
@@ -472,7 +473,7 @@ func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 	if fallback.Details["exitCode"] != 0 {
 		t.Fatalf("fallback details = %+v", fallback.Details)
 	}
-	if models := e.llmModels(); !slices.Equal(models, []string{"glm-5.4"}) {
+	if models := e.llmModels(); !slices.Equal(models, []string{"glm-5.4", "glm-5.4"}) {
 		t.Fatalf("reviewer models = %q", models)
 	}
 	for _, name := range e.runner.Names() {

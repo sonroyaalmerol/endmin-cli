@@ -981,3 +981,17 @@ func reviewRepo(t *testing.T, dir string) {
 	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "first")
 	must(t, os.WriteFile(filepath.Join(dir, "retry.go"), []byte("package retry\n\n// retry\nnew\n"), 0o600))
 }
+
+func inspectPatch(request map[string]any) string {
+	if testkit.LLMStage(request) != "review" || !strings.Contains(fmt.Sprint(request["tools"]), "review_diff") {
+		return ""
+	}
+	messages, _ := request["messages"].([]any)
+	for _, item := range messages {
+		message, _ := item.(map[string]any)
+		if message["role"] == "tool" {
+			return ""
+		}
+	}
+	return testkit.LLMToolCall("inspect", "review_diff", `{"offset":1}`)
+}

@@ -217,6 +217,7 @@ type ScoutInputs struct {
 	Files   map[string]string
 	Changed map[string]bool
 	Seen    *Cache
+	review  *review
 }
 
 func (in ScoutInputs) allows(path string) bool {
@@ -324,6 +325,7 @@ type ScoutParams struct {
 	Mount       *toolloop.Mount
 	MaxTurn     int
 	ReviewFiles map[string]string
+	Approved    map[string]bool
 	Discovery   *Cache
 }
 
@@ -347,13 +349,14 @@ func RunScout(ctx context.Context, runner adapter.Runner, cfg implement.Config, 
 		return adapter.Result{}, nil, fmt.Errorf("%w: %s", toolloop.ErrUnknownStage, stage)
 	}
 	evidence := map[string]bool{}
-	if params.Diff != "" {
-		maps.Copy(evidence, DiffCitations(params.Diff))
-	}
+
 	// A scout reads curated repository memory but never writes it.
 	inputs := ScoutInputs{Seen: params.Discovery}
 	if params.Review {
 		inputs.Files = params.ReviewFiles
+		if strings.Contains(params.Diff, "diff --git ") {
+			inputs.review = newReview(params, make(map[string]bool))
+		}
 		inputs.Changed = map[string]bool{}
 		for _, file := range DiffFiles(params.Diff) {
 			inputs.Changed[file] = true
@@ -378,7 +381,16 @@ func RunScout(ctx context.Context, runner adapter.Runner, cfg implement.Config, 
 		Deadline:     scoutTimeout,
 		Metrics:      cfg.Metrics,
 	}
+	if inputs.review != nil {
+		loop.Review = inputs.review.check
+		loop.OnDelivered = inputs.review.delivered
+		loop.Prompt += "\n\n" + reviewInstructions.Text().String()
+	}
 	output, err := worker.RunLoop(ctx, cfg.AgentLoop, params.Feed, loop)
+	if err == nil && inputs.review != nil {
+		err = inputs.review.check(output)
+		maps.Copy(evidence, inputs.review.evidence)
+	}
 	if err != nil {
 		spanErr = err
 		result := adapter.Result{Code: 1, Stderr: err.Error()}
@@ -480,7 +492,19 @@ func ScoutTools(cwd string, evidence map[string]bool, env []string, inputs Scout
 		}
 		tools = append(tools, tool)
 	}
-	reader := toolloop.InputReader(inputs.Files, func(path string, line, limit int) (string, error) {
+	files := inputs.Files
+	if inputs.review == nil && len(files) > 0 {
+		inputs.review = newReview(ScoutParams{ReviewFiles: files}, nil)
+	}
+	if inputs.review != nil {
+		tools = append(tools, inputs.review.tools(cwd, env, files)...)
+		files = maps.Clone(files)
+		delete(files, inputs.review.patch)
+	}
+	reader := toolloop.InputReader(files, func(path string, line, limit int) (string, error) {
+		if inputs.review != nil && path != "" && path == inputs.review.patch {
+			return inputs.review.read(reviewArgs{Offset: line, Limit: limit})
+		}
 		text, err := scoutRead(cwd, path, line, limit, inputs)
 		cite(text)
 		return text, err

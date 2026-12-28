@@ -812,6 +812,7 @@ func TestReviewFindingsValueRendersCitedFindingsInResultAndArtifact(t *testing.T
 	store := openTestStore(e.t, e.agentDir)
 	e.set(func() {
 		e.failedReview = true
+		e.llmScript = func(_ int, req map[string]any) string { return inspectPatch(req) }
 		e.llmMarkdown = "## Verdict\nchanges\n\n## Findings\nfix the retry.\n"
 		e.llmOutcome = "changes"
 		e.llmValue = `{"findings":[{"path":"retry.go","line":4,"problem":"drops the error"},{"path":"retry.go","line":40,"problem":"has no test"}]}`
@@ -854,7 +855,11 @@ func TestDiscoverWorkerFailsOverOnQuotaText(t *testing.T) {
 	cfg := testkit.TestPrefs()
 	cfg.Roles[spec.Reviewer] = []string{"antigravity/gemini-4-hydrogen-low", "zai/glm-5.4"}
 	e.discover = coding.NewDiscoverWorker(e.deps(cfg))
-	e.set(func() { e.failedReview = true })
+	e.set(func() {
+		e.failedReview = true
+		e.llmScript = func(_ int, req map[string]any) string { return inspectPatch(req) }
+		e.llmMarkdown = "## Verdict\napprove\n\n## Findings\nVerified the retry in retry.go."
+	})
 
 	review, err := e.discover.Execute(context.Background(), reviewParams("retry.go"), nil)
 	workerMust(t, err)

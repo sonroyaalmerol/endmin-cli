@@ -224,3 +224,17 @@ func writeFile(t *testing.T, dir, name, text string) {
 		t.Fatal(err)
 	}
 }
+
+func TestFinalReviewRejectsEditDuringInspection(t *testing.T) {
+	e, marker, _ := verifying(t)
+	e.verify = func(context.Context, string, string, VerifyInput, adapter.Update) (spec.Outcome, string, error) {
+		writeFile(t, e.host.Cwd(), "README", "edited during review\n")
+		return spec.OutcomeApprove, "Checked README.", nil
+	}
+	if result := handOff(t, e, doneHandoff); !result.IsError || !strings.Contains(result.Text, "during review") {
+		t.Fatal(result)
+	}
+	if saved := savedHandoff(t, e, marker); saved != "" {
+		t.Fatal(saved)
+	}
+}

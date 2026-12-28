@@ -3,6 +3,7 @@
 package approved
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -116,4 +117,24 @@ func known(version []byte) bool {
 
 func (m Mark) note(file string) string {
 	return filepath.Join(string(m), progress.Key(file))
+}
+
+func (v Versions) Current(store workflow.Store, run string) (map[string]bool, error) {
+	current := make(map[string]bool)
+	for file, version := range v {
+		if !known(version) {
+			continue
+		}
+		seen, err := store.ReadFile(filepath.Join(store.RunDir(run), Reviewed.note(file)))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if bytes.Equal(version, seen) {
+			current[file] = true
+		}
+	}
+	return current, nil
 }

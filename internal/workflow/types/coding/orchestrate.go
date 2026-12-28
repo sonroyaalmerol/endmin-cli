@@ -97,9 +97,10 @@ type DiscoverParams struct {
 
 // VerifyInput holds a pass report or final handoff and the run diff, including new files.
 type VerifyInput struct {
-	Pass    bool
-	Handoff string
-	Diff    string
+	Pass     bool
+	Approved map[string]bool
+	Handoff  string
+	Diff     string
 }
 
 type DiscoverWorker struct {
@@ -348,6 +349,19 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 						}
 					}
 					reviewFiles[note] = changeNote
+					for _, path := range store.ReviewInputs(host, runID) {
+						if !strings.Contains(changeNote, path) {
+							continue
+						}
+						content, err := store.ReadFile(path)
+						if errors.Is(err, os.ErrNotExist) {
+							continue
+						}
+						if err != nil {
+							return adapter.ToolResult{}, err
+						}
+						reviewFiles[path] = string(content)
+					}
 					base += fmt.Sprintf(HandoffFileFmt, note)
 				}
 			}
@@ -367,7 +381,9 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		result        adapter.Result
 		handoff       *spec.StageOutput
 	)
+	var approvedFiles map[string]bool
 	if params.Verify != nil {
+		approvedFiles = params.Verify.Approved
 		diff = params.Verify.Diff
 	}
 	buildTask := func() (string, error) {
@@ -451,6 +467,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 				Feed:        feed,
 				Mount:       w.deps.mount(runID),
 				ReviewFiles: reviewFiles,
+				Approved:    approvedFiles,
 				Discovery:   w.deps.discovery,
 			})
 			handoff = scoutOutput

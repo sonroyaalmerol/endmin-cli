@@ -48,6 +48,16 @@ func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed
 		task := fmt.Sprintf(PassReviewTaskFmt, assignment, paths, earlier) + e.passContext(ctx, run, diff, unreviewed)
 		verdict, report, err = e.verify(ctx, run, task, VerifyInput{Pass: true, Handoff: e.passHandoff(*res), Diff: diff}, update)
 	}
+	if err == nil && verdict == spec.OutcomeApprove {
+		_, latest, readErr := e.passDiff(ctx, run, unreviewed)
+		if latest == "" {
+			latest = PassReviewNoDiff
+		}
+		if readErr != nil || latest != diff {
+			err = errors.Join(errors.New("pass changed during review"), readErr)
+			verdict = ""
+		}
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

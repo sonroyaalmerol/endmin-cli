@@ -997,6 +997,9 @@ func passTestEnv(t *testing.T, script func(e *env, pass int, stage string) strin
 	pass := 0
 	e.set(func() {
 		e.llmScript = func(_ int, request map[string]any) string {
+			if call := inspectPatch(request); call != "" {
+				return call
+			}
 			stage := testkit.LLMStage(request)
 			if stage == "implement" {
 				pass++
@@ -1026,7 +1029,7 @@ func allowedToolCall(t *testing.T, e *env, tool string, input map[string]any, id
 func TestGuardrails_RefineStallsWhenItChangesNothing(t *testing.T) {
 	e, id := passTestEnv(t, func(e *env, pass int, stage string) string {
 		if stage == "review" {
-			return reviewSubmit("approve", "none")
+			return reviewSubmit("approve", "Checked the contents of cache.txt.")
 		}
 		if pass == 1 {
 			if err := os.WriteFile(filepath.Join(e.project, "cache.txt"), []byte(longText(80)), 0o600); err != nil {
@@ -1062,7 +1065,7 @@ func TestGuardrails_RefineStallsWhenItChangesNothing(t *testing.T) {
 func TestGuardrails_FailedRefinePassDoesNotStall(t *testing.T) {
 	e, id := passTestEnv(t, func(e *env, pass int, stage string) string {
 		if stage == "review" {
-			return reviewSubmit("approve", "none")
+			return reviewSubmit("approve", "Checked the contents of cache.txt.")
 		}
 		if err := os.WriteFile(filepath.Join(e.project, "cache.txt"), []byte(longText(80)), 0o600); err != nil {
 			t.Error(err)
@@ -1090,7 +1093,7 @@ func TestGuardrails_FailedRefinePassDoesNotStall(t *testing.T) {
 func TestGuardrails_TwoFailedRefinePassesOnOneTreeStall(t *testing.T) {
 	e, id := passTestEnv(t, func(e *env, pass int, stage string) string {
 		if stage == "review" {
-			return reviewSubmit("approve", "none")
+			return reviewSubmit("approve", "Checked the contents of cache.txt.")
 		}
 		if err := os.WriteFile(filepath.Join(e.project, "cache.txt"), []byte(longText(80)), 0o600); err != nil {
 			t.Error(err)
@@ -1129,7 +1132,7 @@ func TestGuardrails_RefineStallsWhenItsTreeRepeats(t *testing.T) {
 	bodies := []string{longText(80), longText(81), longText(80)}
 	e, id := passTestEnv(t, func(e *env, pass int, stage string) string {
 		if stage == "review" {
-			return reviewSubmit("approve", "none")
+			return reviewSubmit("approve", "Checked the contents of cache.txt.")
 		}
 		body := longText(79)
 		if pass > 1 {
@@ -1172,7 +1175,7 @@ func TestGuardrails_VerificationReturnsChangesAfterANoOpRefine(t *testing.T) {
 		if stage == "review" {
 			reviews++
 			if reviews <= 2 {
-				return reviewSubmit("approve", "none")
+				return reviewSubmit("approve", "Checked the contents of cache.go.")
 			}
 			return reviewSubmit("changes", "cache.go:1 needs a key")
 		}
@@ -1210,7 +1213,7 @@ func TestGuardrails_ImplementPassesKeepRunningWhileTheTreeChanges(t *testing.T) 
 	e, id := passTestEnv(t, func(e *env, pass int, stage string) string {
 		if stage == "review" {
 			reviews++
-			return reviewSubmit("approve", "none")
+			return reviewSubmit("approve", fmt.Sprintf("Checked package in pass%d.go", reviews))
 		}
 		if err := os.WriteFile(filepath.Join(e.project, fmt.Sprintf("pass%d.go", reviews+1)), []byte("package retry\n"), 0o600); err != nil {
 			t.Error(err)
@@ -1545,8 +1548,11 @@ func TestEachExecutePassWaitsForADistinctReviewer(t *testing.T) {
 	e.set(func() {
 		e.llmScript = func(_ int, request map[string]any) string {
 			if testkit.LLMStage(request) == "review" {
+				if call := inspectPatch(request); call != "" {
+					return call
+				}
 				seen = append(seen, e.reviewSaw(id, request))
-				return testkit.LLMSubmit("## Verdict\napprove\n\n## Findings\nnone", "approve")
+				return testkit.LLMSubmit("## Verdict\napprove\n\n## Findings\nChecked the contents of cache.go.", "approve")
 			}
 			return testkit.LLMSubmit("## Changes\nFixed it.\n\n## Checks\nRan focused tests.", "done")
 		}
@@ -1640,13 +1646,14 @@ func TestOpenReviewFindingsStillBlockDoneWhilePassesRemain(t *testing.T) {
 func TestAnsweredDeviationsApproveClearsTheOpenReview(t *testing.T) {
 	e, id := pendingReviewEnv(t)
 	e.set(func() {
-		e.llmMarkdown = "## Verdict\napprove\n\n## Findings\nnone"
+		e.llmScript = func(_ int, req map[string]any) string { return inspectPatch(req) }
+		e.llmMarkdown = "## Verdict\napprove\n\n## Findings\nChecked the declaration in cache.go."
 		e.llmOutcome = "approve"
 	})
 	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
 	must(t, err)
-	if res.IsError || len(e.llmRequests) != 1 {
-		t.Fatalf("done handoff = %+v after %d reviews, want acceptance after one review of the answers", res, len(e.llmRequests))
+	if res.IsError || len(e.llmRequests) != 2 {
+		t.Fatalf("done handoff = %+v after %d calls, want inspection then acceptance", res, len(e.llmRequests))
 	}
 	if !strings.Contains(fmt.Sprint(e.llmRequests), "old-finding") {
 		t.Fatalf("reviewer requests = %v, want the open finding", e.llmRequests)
@@ -1963,8 +1970,11 @@ func TestAReviewWithoutAVerdictIsDoneAgainByTheHarness(t *testing.T) {
 				}
 				return testkit.LLMSubmit("## Changes\nAdded "+step+".go.\n\n## Checks\nRan focused tests.", "done")
 			}
+			if call := inspectPatch(request); call != "" {
+				return call
+			}
 			seen = append(seen, e.reviewSaw(id, request))
-			return testkit.LLMSubmit("## Verdict\n"+verdict+"\n\n## Findings\nfinding-"+step, verdict)
+			return testkit.LLMSubmit("## Verdict\n"+verdict+"\n\n## Findings\nfinding-"+step+".go", verdict)
 		}
 	})
 	_, err := e.execute("implement_worker", `{"prompt":"Implement step one"}`)
@@ -2033,8 +2043,11 @@ func TestAPassReviewSeesOnlyFilesNoReviewApproved(t *testing.T) {
 				}
 				return testkit.LLMSubmit("## Changes\nAdded "+name+".\n\n## Checks\nRan focused tests.", "done")
 			}
+			if call := inspectPatch(request); call != "" {
+				return call
+			}
 			seen = append(seen, e.reviewSaw(id, request))
-			return testkit.LLMSubmit("## Verdict\n"+verdict+"\n\n## Findings\nnone", verdict)
+			return testkit.LLMSubmit("## Verdict\n"+verdict+"\n\n## Findings\nChecked package in "+step+".go", verdict)
 		}
 	})
 	for _, step = range []string{"one", "two", "three"} {
@@ -2079,8 +2092,11 @@ func TestAPassResultNamesItsFilesAndCarriesOnlyTheLastRequestedChanges(t *testin
 				}
 				return testkit.LLMSubmit("## Changes\nAdded "+name+" with report-"+step+".\n\n## Checks\nRan focused tests.", "done")
 			}
+			if call := inspectPatch(request); call != "" {
+				return call
+			}
 			seen = append(seen, e.reviewSaw(id, request))
-			return testkit.LLMSubmit("## Verdict\n"+verdict+"\n\n## Findings\n"+findings, verdict)
+			return testkit.LLMSubmit("## Verdict\n"+verdict+"\n\n## Findings\n"+findings+" in "+step+".go", verdict)
 		}
 	})
 	var results []string

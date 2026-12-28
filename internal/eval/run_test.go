@@ -150,7 +150,14 @@ func (r *run) staff(w workers) {
 			passes++
 			return w.implement(passes, request)
 		}
+		if request.offers("review_diff") && request.lastToolText() == "" {
+			return testkit.LLMToolCall("inspect", "review_diff", `{"offset":1}`)
+		}
 		verdict, findings := w.review(request)
+		if verdict == "approve" && request.offers("review_diff") {
+			path, _, _ := strings.Cut(strings.TrimSpace(request.lastToolText()), "\n")
+			findings += "\nChecked the declaration in " + path
+		}
 		return testkit.LLMSubmit("## Verdict\n"+verdict+"\n\n## Findings\n"+findings, verdict)
 	})
 }

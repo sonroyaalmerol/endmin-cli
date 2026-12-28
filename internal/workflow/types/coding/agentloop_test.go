@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -41,6 +42,21 @@ func agentLoop(runner adapter.Runner) adapter.AgentLoop {
 		}
 		markdown, outcome, _ := strings.Cut(event.Result.Response, "OUTCOME:")
 		output := spec.StageOutput{Stage: loop.Stage, Markdown: strings.TrimSpace(markdown), Outcome: spec.Outcome(strings.TrimSpace(outcome))}
+		if loop.Stage == spec.StageReview && output.Outcome == spec.OutcomeApprove {
+			for _, tool := range loop.Tools {
+				if tool.Name == "review_diff" {
+					page, err := tool.Run(ctx, json.RawMessage(`{"offset":1}`))
+					if err != nil {
+						return spec.StageOutput{}, err
+					}
+					if loop.OnDelivered != nil {
+						loop.OnDelivered(llm.ToolCall{Name: tool.Name}, page)
+					}
+					path, _, _ := strings.Cut(strings.TrimSpace(page), "\n")
+					output.Markdown += "\nChecked changes in " + path
+				}
+			}
+		}
 		if violations := schema.Validate(output); len(violations) > 0 {
 			return spec.StageOutput{}, spec.ErrInvalidOutput
 		}

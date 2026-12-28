@@ -71,7 +71,15 @@ func (e *Engine) verifyHandoff(ctx context.Context, marker spec.Marker, outcome 
 	if strings.TrimSpace(prior) != "" {
 		prompt += fmt.Sprintf(verifyPriorFmt, strings.TrimSpace(prior))
 	}
-	verdict, report, err := e.verify(ctx, marker.ID, prompt, VerifyInput{Handoff: markdown, Diff: diff}, onUpdate)
+	versions, err := approved.Read(e.host.Cwd(), diffFiles(diff))
+	if err != nil {
+		return "", "", err
+	}
+	current, err := versions.Current(e.store, marker.ID)
+	if err != nil {
+		return "", "", err
+	}
+	verdict, report, err := e.verify(ctx, marker.ID, prompt, VerifyInput{Handoff: markdown, Diff: diff, Approved: current}, onUpdate)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", "", err
@@ -82,6 +90,13 @@ func (e *Engine) verifyHandoff(ctx context.Context, marker spec.Marker, outcome 
 	report = strings.TrimSpace(report)
 	switch verdict {
 	case spec.OutcomeApprove:
+		now, err := e.runDiff(ctx, marker.ID)
+		if err != nil {
+			return "", "", err
+		}
+		if now != diff {
+			return "The change moved during review. Check the latest edits and submit again.", "", nil
+		}
 		e.host.Notify(spec.LevelInfo, NotifyVerified)
 		return "", e.keepOpen(markdown, "", "", incomplete), nil
 	case spec.OutcomeChanges:
