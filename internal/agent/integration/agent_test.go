@@ -663,7 +663,6 @@ func TestPromptCompactionClearsTheStallTrail(t *testing.T) {
 			return llm.ChatResponse{
 				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: "read", Arguments: `{"path":"a.go"}`}},
 				FinishReason: "tool_calls",
-				Usage:        json.RawMessage(`{"prompt_tokens":1000,"completion_tokens":5}`),
 			}, nil
 		case 2:
 			return llm.ChatResponse{
@@ -1153,7 +1152,7 @@ func TestPromptRecordsWatermarkCompaction(t *testing.T) {
 		return mcp.Result{Text: strings.Repeat("x", 4000)}, nil
 	}}
 	rec := &recordingMetrics{}
-	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 400 }, Metrics: rec, RunID: "run-1"}, handler)
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 2400 }, Metrics: rec, RunID: "run-1"}, handler)
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
 	if err != nil {
 		t.Fatal(err)

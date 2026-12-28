@@ -10,6 +10,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 )
 
+const WorkingContextOpen = "<working-context"
+
 type fileInput struct {
 	Path    string
 	Preview bool
@@ -61,7 +63,7 @@ func (p Policy) AfterEdits(history []llm.Message, calls []llm.ToolCall, results 
 				c.calls[call.ID] = call
 			}
 		}
-		if m.Role != roleTool || m.Failed || len(m.Images) > 0 || len(m.Content) <= minCompactBytes || strings.HasPrefix(m.Content, CompactedOutput) || strings.Contains(m.Content, "<working-context") {
+		if m.Role != roleTool || m.Failed || len(m.Images) > 0 || len(m.Content) <= minCompactBytes || strings.HasPrefix(m.Content, CompactedOutput) || strings.Contains(m.Content, WorkingContextOpen) {
 			continue
 		}
 		if _, ok := c.calls[m.ToolCallID]; ok {
@@ -69,14 +71,16 @@ func (p Policy) AfterEdits(history []llm.Message, calls []llm.ToolCall, results 
 		}
 	}
 	out := history
+	copied := false
 	for _, i := range worthRewriting(history, stale) {
 		m := history[i]
 		replacement := c.digest(m, routineOutput) + "\nFile edited since this read. Read again for current contents."
 		if len(replacement) >= len(m.Content) {
 			continue
 		}
-		if &out[0] == &history[0] {
+		if !copied {
 			out = slices.Clone(history)
+			copied = true
 		}
 		out[i].Content = replacement
 	}
@@ -119,7 +123,7 @@ func (c *compaction) prioritize() {
 
 func (c *compaction) relevant(i int) bool {
 	m := c.messages[i]
-	if strings.Contains(m.Content, "<working-context") {
+	if strings.Contains(m.Content, WorkingContextOpen) {
 		return true
 	}
 	call := c.calls[m.ToolCallID]

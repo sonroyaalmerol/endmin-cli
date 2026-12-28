@@ -131,6 +131,7 @@ type compaction struct {
 	task     string
 	original []llm.Message
 	messages []llm.Message
+	copied   bool
 	calls    map[string]llm.ToolCall
 	unsolved map[int]bool
 	turns    []turn
@@ -266,8 +267,9 @@ func (c *compaction) maskOutput(from, to int, kind outputKind) {
 		if len(message.Content) >= before {
 			continue
 		}
-		if &c.messages[0] == &c.original[0] {
+		if !c.copied {
 			c.messages = slices.Clone(c.original)
+			c.copied = true
 		}
 		c.messages[i] = message
 		c.size -= before - len(message.Content)
@@ -446,8 +448,9 @@ const messageContent = -1
 
 func (p Policy) clipLargest(messages []llm.Message, target int) []llm.Message {
 	out := messages
+	size := MessageBytes(out)
 	for range clipSteps {
-		excess := MessageBytes(out) - target
+		excess := size - target
 		if excess <= 0 {
 			return out
 		}
@@ -458,11 +461,12 @@ func (p Policy) clipLargest(messages []llm.Message, target int) []llm.Message {
 		if largest.size <= excess {
 			excess = largest.size / 2
 		}
-		next := p.clipBlob(out, largest, largest.size-excess)
-		if MessageBytes(next) >= MessageBytes(out) {
+		next, saved := p.clipBlob(out, largest, largest.size-excess)
+		if saved <= 0 {
 			return out
 		}
 		out = next
+		size -= saved
 	}
 	return out
 }
@@ -494,15 +498,26 @@ func largestBlob(messages []llm.Message) blob {
 	return largest
 }
 
-func (p Policy) clipBlob(messages []llm.Message, b blob, limit int) []llm.Message {
-	out := slices.Clone(messages)
-	message := &out[b.message]
+func (p Policy) clipBlob(messages []llm.Message, b blob, limit int) ([]llm.Message, int) {
+	message := messages[b.message]
 	if b.call == messageContent {
-		message.Content = p.saveAndClip(conversationSource, message.Content, limit)
-		return out
+		clipped := p.saveAndClip(conversationSource, message.Content, limit)
+		saved := len(message.Content) - len(clipped)
+		if saved <= 0 {
+			return messages, 0
+		}
+		out := slices.Clone(messages)
+		out[b.message].Content = clipped
+		return out, saved
 	}
-	message.ToolCalls = slices.Clone(message.ToolCalls)
-	call := &message.ToolCalls[b.call]
-	call.Arguments = p.clipArguments(p.sourceOf(*call), call.Arguments, limit)
-	return out
+	call := message.ToolCalls[b.call]
+	clipped := p.clipArguments(p.sourceOf(call), call.Arguments, limit)
+	saved := len(call.Arguments) - len(clipped)
+	if saved <= 0 {
+		return messages, 0
+	}
+	out := slices.Clone(messages)
+	out[b.message].ToolCalls = slices.Clone(message.ToolCalls)
+	out[b.message].ToolCalls[b.call].Arguments = clipped
+	return out, saved
 }

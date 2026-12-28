@@ -23,8 +23,7 @@ const (
 )
 
 func compactedToTokens(history []llm.Message, tokens int) []llm.Message {
-	const bytesPerToken = 4
-	return contextbudget.Policy{}.Compact(history, tokens*bytesPerToken)
+	return contextbudget.Policy{}.Compact(history, tokens*contextbudget.BytesPerToken)
 }
 
 func writeCallHistory(arguments string) []llm.Message {

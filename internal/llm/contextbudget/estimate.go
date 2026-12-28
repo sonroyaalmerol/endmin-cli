@@ -3,12 +3,12 @@ package contextbudget
 import "github.com/sonroyaalmerol/endmin-cli/internal/llm"
 
 const (
-	bytesPerToken = 4
+	BytesPerToken = 4
 	framingBytes  = 32
 )
 
 func Tokens(bytes int) int64 {
-	return int64(bytes) / bytesPerToken
+	return int64(bytes) / BytesPerToken
 }
 
 func PromptTokens(messages []llm.Message, tools []llm.ToolSpec) int64 {

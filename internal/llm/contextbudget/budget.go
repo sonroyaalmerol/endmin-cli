@@ -51,7 +51,8 @@ func (b Budget) Exceeded(promptTokens int64) bool {
 }
 
 func (b Budget) Fits(messages []llm.Message) bool {
-	return PromptTokens(messages, nil)+b.SchemaTokens <= b.Window-b.Output
+	estimated := PromptTokens(messages, nil) + b.SchemaTokens
+	return min(b.Calibration.Grown(estimated), b.Calibration.Tokens(estimated)) <= b.Window-b.Output
 }
 
 func (b Budget) Target() int {
@@ -59,5 +60,5 @@ func (b Budget) Target() int {
 }
 
 func (b Budget) MessageRoom(promptTokens int64) int {
-	return int(max(b.Calibration.EstimateFor(promptTokens)-b.SchemaTokens, 1) * bytesPerToken)
+	return int(max(b.Calibration.EstimateFor(promptTokens)-b.SchemaTokens, 1) * BytesPerToken)
 }

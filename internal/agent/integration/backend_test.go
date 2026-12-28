@@ -1645,9 +1645,7 @@ func TestPromptCompactsProactivelyAtTheWatermark(t *testing.T) {
 			return llm.ChatResponse{
 				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: "read", Arguments: `{"path":"a.go"}`}},
 				FinishReason: "tool_calls",
-				// A prompt count past 80% of the 400-token window moves the
-				// watermark even though the request itself succeeded.
-				Usage: json.RawMessage(`{"prompt_tokens":1000,"completion_tokens":5}`),
+				Usage:        json.RawMessage(`{"prompt_tokens":1000,"completion_tokens":5}`),
 			}, nil
 		}
 		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
@@ -1655,7 +1653,7 @@ func TestPromptCompactsProactivelyAtTheWatermark(t *testing.T) {
 	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
 		return mcp.Result{Text: strings.Repeat("x", 4000)}, nil
 	}}
-	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 400 }}, handler)
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 2400 }}, handler)
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -1694,8 +1692,7 @@ func TestPromptCompactsProactivelyAtTheWatermark(t *testing.T) {
 // TestCompactionKeepsThePinnedPromptAndBumpsTheGeneration guards the two things
 // the host re-injects memory on: the system prompt stays pinned at history[0]
 // across a compaction, and the session reports the compaction generation so a
-// client can tell the prompt it injected may be gone. Turn 2 reports a prompt
-// count past the watermark, so turn 3 is the turn that actually compacts.
+// client can tell the prompt it injected may be gone.
 func TestCompactionKeepsThePinnedPromptAndBumpsTheGeneration(t *testing.T) {
 	pinned := "standing instructions: follow the rules"
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
@@ -1717,7 +1714,7 @@ func TestCompactionKeepsThePinnedPromptAndBumpsTheGeneration(t *testing.T) {
 	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
 		return mcp.Result{Text: strings.Repeat("x", 4000)}, nil
 	}}
-	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 400 }}, handler)
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 2400 }}, handler)
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{
 		Cwd:          t.TempDir(),
 		SystemPrompt: prompt.Content(pinned),

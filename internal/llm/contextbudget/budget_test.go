@@ -1,6 +1,7 @@
 package contextbudget_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -66,6 +67,42 @@ func TestTargetStaysBelowAReplyLimitedWatermark(t *testing.T) {
 	budget := contextbudget.Budget{Window: 1000, Output: 500}
 	if got := budget.Target(); got != 400*4 {
 		t.Fatalf("target = %d bytes, want 80 percent of the 500 tokens the reply leaves", got)
+	}
+}
+
+func userPrompt(bytes int) []llm.Message {
+	return []llm.Message{{Role: "user", Content: strings.Repeat("x", bytes)}}
+}
+
+func TestFitsRejectsAPromptThatOnlyTheRawEstimateWouldAccept(t *testing.T) {
+	budget := contextbudget.Budget{Window: 1000, Calibration: contextbudget.Calibration{Reported: 1000, Estimated: 500}}
+	prompt := userPrompt(2000)
+	if raw := contextbudget.PromptTokens(prompt, nil); raw > budget.Window {
+		t.Fatalf("precondition: raw estimate = %d tokens, want it within the window of %d", raw, budget.Window)
+	}
+	if budget.Fits(prompt) {
+		t.Fatal("the prompt fits, want it rejected because the provider counts 500 tokens more than the estimate of the prompt")
+	}
+}
+
+func TestFitsAddsTheReportedOverheadRatherThanScalingByIt(t *testing.T) {
+	budget := contextbudget.Budget{Window: 1000, Calibration: contextbudget.Calibration{Reported: 900, Estimated: 100}}
+	if !budget.Fits(userPrompt(600)) {
+		t.Fatal("the prompt does not fit, want it accepted because 800 tokens of overhead leave room for it")
+	}
+}
+
+func TestFitsScalesTheOverheadDownWithACompactedPrompt(t *testing.T) {
+	budget := contextbudget.Budget{Window: 1000, Calibration: contextbudget.Calibration{Reported: 3000, Estimated: 1000}}
+	if !budget.Fits(userPrompt(800)) {
+		t.Fatal("the prompt does not fit, want it accepted because three times its estimate is within the window")
+	}
+}
+
+func TestFitsCalibratesTheSchemasOfAnEmptyConversation(t *testing.T) {
+	budget := contextbudget.Budget{Window: 1000, SchemaTokens: 501, Calibration: contextbudget.Calibration{Reported: 1000, Estimated: 500}}
+	if budget.Fits(nil) {
+		t.Fatal("the schemas fit, want them rejected because the provider counts them as 1002 of 1000 tokens")
 	}
 }
 
