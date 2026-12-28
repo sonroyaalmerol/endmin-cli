@@ -297,6 +297,8 @@ func (b *Handler) within(ctx context.Context, name string, args json.RawMessage,
 	if b.Parallel(name) {
 		result, err := call(ctx)
 		if err == nil && observe != nil {
+			ctx, cancel := context.WithTimeout(ctx, host.CallBudget())
+			defer cancel()
 			result.Text = host.Gate().ToModel(ctx, modelio.Input{Source: toolloop.CallSource(name, args), Text: result.Text})
 			observe(result.Text, result.IsError)
 		}
