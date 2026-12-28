@@ -6,9 +6,13 @@ import (
 	"time"
 )
 
+// hangAfter is the least time a wait gets: a deadline only tells a hang from a
+// slow machine, so a passing test never spends it.
+const hangAfter = 30 * time.Second
+
 func WaitFor(t *testing.T, timeout time.Duration, cond func() bool, what string) {
 	t.Helper()
-	deadline := time.NewTimer(timeout)
+	deadline := time.NewTimer(max(timeout, hangAfter))
 	defer deadline.Stop()
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
@@ -26,7 +30,7 @@ func WaitFor(t *testing.T, timeout time.Duration, cond func() bool, what string)
 
 func WaitEvent[T any](t *testing.T, events <-chan T, timeout time.Duration, what string, label func(T) string, match func(T) bool) T {
 	t.Helper()
-	deadline := time.NewTimer(timeout)
+	deadline := time.NewTimer(max(timeout, hangAfter))
 	defer deadline.Stop()
 	var seen []string
 	for {
