@@ -77,7 +77,7 @@ func (h *History) visible(scope Scope) []record {
 var (
 	errUnavailable    = errors.New("observation unavailable in this run")
 	searchDescription = prompt.New("results/search", "Search recent tool output in this run before repeating an investigation. Filter by literal query, tool or failed status. Newest first. Pass an observation id to {{tool \"read_result\"}}. Earlier results may be stale.")
-	readDescription   = prompt.New("results/read", "Read historical output by id from {{tool \"history_search\"}}. Use a start line, numbered as that search reports it, or tail, a literal query with surrounding context lines, or a top-level JSON field. Set logs to group repeated lines with counts and first and last occurrences. Optionally compare against an earlier observation id. For a timeline, supply an array of additional observation ids in timeline and an RFC3339 window from through until. Only timestamped lines with a time zone are merged. This does not refresh evidence.")
+	readDescription   = prompt.New("results/read", "Read historical output by id from {{tool \"history_search\"}}. Use a start line, numbered as that search reports it, or tail, a literal query with surrounding context lines, or a top-level JSON field. Set logs to group repeated lines with counts and first and last occurrences. Optionally compare against an earlier observation id. For a timeline, supply an array of additional observation ids in timeline and an {{lit \"RFC3339\"}} window from through until. Only timestamped lines with a time zone are merged. This does not refresh evidence.")
 )
 
 func (h *History) Tools(scope func() Scope) []toolloop.Tool {
