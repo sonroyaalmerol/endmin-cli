@@ -38,7 +38,7 @@ func TestGuardrails_Kickoff(t *testing.T) {
 	if err := store.WriteFile(store.ArtifactPath(id, 1), []byte("## Approach\nStream the tokens.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	plain, err := store.Kickoff(id, 2, nil)
+	plain, err := store.Kickoff(id, 2, nil, working.Input{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestGuardrails_Kickoff(t *testing.T) {
 			t.Fatalf("no %q in the kickoff:\n%s", want, plain)
 		}
 	}
-	extra, err := store.Kickoff(id, 2, []string{" first ", "  ", "second"})
+	extra, err := store.Kickoff(id, 2, []string{" first ", "  ", "second"}, working.Input{})
 	if err != nil || !strings.Contains(extra, KickoffTail+" first second\n\n<stage-contract") {
 		t.Fatal(extra, err)
 	}
@@ -73,7 +73,7 @@ func TestGuardrails_Kickoff(t *testing.T) {
 	if _, err := store.WriteNote(id, "prior.md", "an old prior run\n"); err != nil {
 		t.Fatal(err)
 	}
-	recovering, err := store.Kickoff(id, 0, nil)
+	recovering, err := store.Kickoff(id, 0, nil, working.Input{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestGuardrails_Kickoff(t *testing.T) {
 	if strings.Contains(recovering, "<handoff-") || strings.Contains(recovering, "an old prior run") {
 		t.Fatalf("unexpected handoff or prior run in stage 0 kickoff: %q", recovering)
 	}
-	planning, err := store.Kickoff(id, StagePlan, nil)
+	planning, err := store.Kickoff(id, StagePlan, nil, working.Input{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,17 +99,17 @@ func TestGuardrails_Kickoff(t *testing.T) {
 	if _, err := store.AppendNote(id, RedoNote(StageDesign), "- keep it to one flag\n"); err != nil {
 		t.Fatal(err)
 	}
-	redoing, err := store.Kickoff(id, StageDesign, nil)
+	redoing, err := store.Kickoff(id, StageDesign, nil, working.Input{})
 	if err != nil || !strings.Contains(redoing, KickoffRedoFmt) || !strings.Contains(redoing, "keep it to one flag") {
 		t.Fatalf("the redone stage was not told why: %v\n%s", err, redoing)
 	}
-	if later, _ := store.Kickoff(id, StagePlan, nil); strings.Contains(later, "keep it to one flag") {
+	if later, _ := store.Kickoff(id, StagePlan, nil, working.Input{}); strings.Contains(later, "keep it to one flag") {
 		t.Fatalf("a later stage got the redo note:\n%s", later)
 	}
 	if err := store.ClearRedo(id, StageDesign); err != nil {
 		t.Fatal(err)
 	}
-	if again, _ := store.Kickoff(id, StageDesign, nil); strings.Contains(again, "keep it to one flag") {
+	if again, _ := store.Kickoff(id, StageDesign, nil, working.Input{}); strings.Contains(again, "keep it to one flag") {
 		t.Fatal("the redo note outlived the stage's handoff")
 	}
 	if err := store.ClearRedo(id, StageDesign); err != nil {
@@ -1102,7 +1102,7 @@ func TestKickoffCarriesWhatItsFilesDoNotSay(t *testing.T) {
 	saveStanding(t, store, standingRun, State{Stage: StageExecute, PlanApprovals: map[int]bool{1: true, 2: true}}, map[string]string{
 		TaskNote: "Speed up the parser\n", planNote(t, store, standingRun): standingPlan,
 	})
-	kickoff, err := store.Kickoff(standingRun, StageExecute, nil)
+	kickoff, err := store.Kickoff(standingRun, StageExecute, nil, working.Input{})
 	if err != nil {
 		t.Fatal(err)
 	}

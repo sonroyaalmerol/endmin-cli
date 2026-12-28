@@ -213,3 +213,32 @@ func TestNeverCacheIncompleteBaseline(t *testing.T) {
 		t.Fatal("lost a genuine failure")
 	}
 }
+
+func TestWorkingChecksPreserveFailuresWithoutAssumingFreshness(t *testing.T) {
+	recorder := New(Config{RunCwd: func(string) (string, error) { return t.TempDir(), nil }})
+	record := evidenceRecord{ID: "ev-2", Run: "run-a", Kind: evidenceKindCheck, Scope: scopeImpacted, Report: &checks.Report{Results: []checks.Result{
+		{Name: "build", Passed: true},
+		{Name: "unit", Tests: []checks.TestResult{{Pkg: "a", Name: "TestA", Action: projectcheck.ActionFail}}},
+		{Name: "lint", TimedOut: true},
+	}}}
+	show := func() string {
+		t.Helper()
+		data, err := json.Marshal(record)
+		testkit.Must(t, err)
+		return strings.Join(recorder.WorkingChecks(t.Context(), "run-a", data), "\n")
+	}
+	got := show()
+	for _, want := range []string{"UNKNOWN workspace", "PENDING full verification", "FAIL unit", "a TestA", "INCOMPLETE lint", "PASS build"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in %s", want, got)
+		}
+	}
+	record.Timed = true
+	if got := show(); !strings.Contains(got, "INCOMPLETE ev-2") || strings.Contains(got, "PASS") {
+		t.Fatalf("pruned record: %s", got)
+	}
+	record.Run = "run-b"
+	if got := show(); !strings.Contains(got, "UNKNOWN check record") {
+		t.Fatalf("foreign record: %s", got)
+	}
+}

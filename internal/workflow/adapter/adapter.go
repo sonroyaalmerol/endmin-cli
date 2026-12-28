@@ -256,7 +256,7 @@ type Handover interface {
 
 type WorkingContext interface {
 	StageAttempt() int
-	WorkingContext(steered []working.Correction) (string, error)
+	WorkingContext(ctx context.Context, steered []working.Correction) (string, error)
 }
 
 // Block stops a tool call, with the reason the model is told.

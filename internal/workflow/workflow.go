@@ -21,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/execute"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/plan"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/research"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/working"
 )
 
 const (
@@ -359,7 +360,7 @@ func briefHash(data []byte) string {
 // from, the contract, the task and the handoff before it, instead of naming
 // files to read: an agent may give the model only a link to a long result of
 // a tool, and a model may not open it.
-func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
+func (s Store) Kickoff(id string, stage int, extra []string, input working.Input) (string, error) {
 	if !ValidStage(stage) {
 		return "", fmt.Errorf("invalid stage %d", stage)
 	}
@@ -456,7 +457,7 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 		}
 		text += fmt.Sprintf(KickoffFileFmt, f.tag, f.path, strings.TrimSpace(string(data)), f.tag)
 	}
-	standing, err := s.kickoffContext(id, stage)
+	standing, err := s.kickoffContext(id, stage, input)
 	if err != nil {
 		return "", err
 	}

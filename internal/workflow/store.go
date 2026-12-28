@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -711,7 +712,7 @@ func (s Store) WorkingContext(id string, input working.Input) (string, error) {
 	if !ValidStage(st.Stage) {
 		return "", fmt.Errorf("invalid stage %d", st.Stage)
 	}
-	sections, err := s.workingSections(id, st.Stage, st, input.Steered)
+	sections, err := s.workingSections(id, st.Stage, st, input)
 	if err != nil {
 		return "", err
 	}
@@ -719,12 +720,12 @@ func (s Store) WorkingContext(id string, input working.Input) (string, error) {
 	return working.Render(id, Stages[st.Stage].Label, sections), nil
 }
 
-func (s Store) kickoffContext(id string, stage int) (string, error) {
+func (s Store) kickoffContext(id string, stage int, input working.Input) (string, error) {
 	st, err := s.ReadState(id)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	sections, err := s.workingSections(id, stage, st, nil)
+	sections, err := s.workingSections(id, stage, st, input)
 	if err != nil {
 		return "", err
 	}
@@ -751,7 +752,7 @@ func allocateContext(sections []working.Section, stage int, remaining int64) {
 	working.Allocate(sections, budget, priorities...)
 }
 
-func (s Store) workingSections(id string, stage int, st State, steered []working.Correction) ([]working.Section, error) {
+func (s Store) workingSections(id string, stage int, st State, input working.Input) ([]working.Section, error) {
 	run := s.RunDir(id)
 	taskPath, overridesPath := filepath.Join(run, TaskNote), filepath.Join(run, OverridesNote)
 	redoPath, recoveryPath := filepath.Join(run, RedoNote(stage)), filepath.Join(run, recoveryNote(st.Recoveries))
@@ -780,7 +781,7 @@ func (s Store) workingSections(id string, stage int, st State, steered []working
 		}
 		records[path] = string(data)
 	}
-	checks, err := s.latestChecks(id)
+	checks, checkPath, err := s.latestChecks(id, input.CheckSummary)
 	if err != nil {
 		return nil, err
 	}
@@ -798,13 +799,13 @@ func (s Store) workingSections(id string, stage int, st State, steered []working
 	pending := pendingSteps(steps, st)
 	return []working.Section{
 		{Title: WorkingObjective, Items: objective, Source: taskPath, Limit: workingObjectiveBytes, InKickoff: true},
-		{Title: WorkingCorrections, Items: working.Corrections(records[overridesPath], steered), Limit: workingCorrectionBytes, LatestFirst: true, InKickoff: true},
+		{Title: WorkingCorrections, Items: working.Corrections(records[overridesPath], input.Steered), Limit: workingCorrectionBytes, LatestFirst: true, InKickoff: true},
 		{Title: WorkingRedo, Items: working.Entries(records[redoPath]), Source: redoPath, Limit: workingBlockedBytes, LatestFirst: true, InKickoff: true},
 		{Title: WorkingBlocked, Items: blockers(records[recoveryPath]), Source: recoveryPath, Limit: workingBlockedBytes, InKickoff: true},
 		{Title: WorkingDecisions, Items: working.Entries(decisions), Source: designPath, Limit: workingDecisionBytes, InKickoff: stage == StagePlan},
 		{Title: WorkingPending, Items: pending, Source: planPath, Limit: workingPendingBytes, InKickoff: len(pending) == len(steps)},
 		{Title: WorkingChanged, Items: strings.FieldsFunc(records[touchedPath], func(r rune) bool { return r == '\n' }), Limit: workingChangedBytes},
-		{Title: WorkingVerification, Items: checks, Limit: workingVerificationBytes},
+		{Title: WorkingVerification, Items: checks, Source: checkPath, Limit: workingVerificationBytes},
 		{Title: WorkingUnresolved, Items: unresolved(st), Limit: workingUnresolvedBytes},
 		{Title: WorkingRecords, Items: paths, Limit: workingRecordBytes, InKickoff: true},
 	}, nil
@@ -839,28 +840,36 @@ func (s Store) designStands(id string, st State) (bool, error) {
 	return true, nil
 }
 
-func (s Store) latestChecks(id string) ([]string, error) {
+func (s Store) latestChecks(id string, summarize func([]byte) []string) ([]string, string, error) {
 	dir := filepath.Join(s.RunDir(id), EvidenceDir)
 	entries, err := s.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, "", nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	latest := ""
+	latest, seq := "", 0
 	for _, entry := range entries {
-		name := entry.Name()
-		if strings.HasSuffix(name, "-"+EvidenceCheck+".md") && (len(name) > len(latest) || len(name) == len(latest) && name > latest) {
-			latest = name
+		prefix, suffix, _ := strings.Cut(entry.Name(), "-")
+		structured := suffix == EvidenceCheck+".json" && summarize != nil
+		if !structured && suffix != EvidenceCheck+".md" {
+			continue
+		}
+		if n, err := strconv.Atoi(prefix); err == nil && (n > seq || n == seq && structured) {
+			latest, seq = entry.Name(), n
 		}
 	}
 	if latest == "" {
-		return nil, nil
+		return nil, "", nil
 	}
-	data, err := s.ReadFile(filepath.Join(dir, latest))
+	path := filepath.Join(dir, latest)
+	data, err := s.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	if filepath.Ext(latest) == ".json" {
+		return summarize(data), path, nil
 	}
 	title, details, _ := strings.Cut(string(data), "\n")
 	items := []string{strings.TrimPrefix(title, "# ")}
@@ -869,7 +878,7 @@ func (s Store) latestChecks(id string) ([]string, error) {
 			items = append(items, strings.TrimPrefix(line, "- "))
 		}
 	}
-	return items, nil
+	return items, path, nil
 }
 
 func (s Store) workingRecords(id string, stage int) ([]string, error) {

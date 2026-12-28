@@ -133,7 +133,7 @@ func (r *run) state() workflow.State {
 
 func (r *run) workingContext(steered ...working.Correction) string {
 	r.t.Helper()
-	text, err := r.engine.WorkingContext(steered)
+	text, err := r.engine.WorkingContext(r.t.Context(), steered)
 	testkit.Must(r.t, err)
 	return text
 }

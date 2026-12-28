@@ -215,7 +215,7 @@ func TestImplementPlanFromStepThreeLeavesStepTwoPending(t *testing.T) {
 	if got := approvedSteps(t, e, id); !slices.Equal(got, []bool{false, false, true}) {
 		t.Fatalf("approved steps = %v, want only the step that ran", got)
 	}
-	standing, err := e.engine.WorkingContext(nil)
+	standing, err := e.engine.WorkingContext(t.Context(), nil)
 	must(t, err)
 	if !strings.Contains(standing, "step 2 of 3: ") || strings.Contains(standing, "step 3 of 3: ") {
 		t.Fatalf("working context = %q, want step 2 pending and step 3 settled", standing)
@@ -246,7 +246,7 @@ func TestAChangedPlanClearsItsApprovals(t *testing.T) {
 	must(t, err)
 	changed := strings.Replace(threeSteps, "alpha-step", "delta-step", 1)
 	must(t, e.store.WriteFile(e.store.ArtifactPath(id, workflow.StagePlan), []byte(changed), 0o600))
-	standing, err := e.engine.WorkingContext(nil)
+	standing, err := e.engine.WorkingContext(t.Context(), nil)
 	must(t, err)
 	if !strings.Contains(standing, "step 1 of 3: ") {
 		t.Fatalf("working context = %q, want the steps of the changed plan pending", standing)
@@ -290,14 +290,14 @@ func stoppedAtStepTwo(t *testing.T) (*env, string) {
 
 func TestWorkingContextEndsWithTheRun(t *testing.T) {
 	e, id := stoppedAtStepTwo(t)
-	live, err := e.engine.WorkingContext(nil)
+	live, err := e.engine.WorkingContext(t.Context(), nil)
 	must(t, err)
 	if !strings.Contains(live, id) {
 		t.Fatalf("working context of the live run = %q, want the one of %s", live, id)
 	}
 	_, err = e.store.UpdateState(id, func(s *workflow.State) { s.Completed = true })
 	must(t, err)
-	closed, err := e.engine.WorkingContext(nil)
+	closed, err := e.engine.WorkingContext(t.Context(), nil)
 	must(t, err)
 	if closed != "" {
 		t.Fatalf("working context after the run closed = %q, want nothing", closed)
@@ -467,7 +467,7 @@ func TestWorkingContextShrinksWhenTheWindowFillsAndKeepsTheLastCorrection(t *tes
 	input := []working.Correction{{Text: strings.Repeat("detail ", 1000)}, {Text: "keep the API"}}
 	render := func(used int64) string {
 		e.engine.OnUsage(t.Context(), adapter.UsageEvent{ContextWindow: 16000, PromptTokens: used})
-		got, err := e.engine.WorkingContext(input)
+		got, err := e.engine.WorkingContext(t.Context(), input)
 		must(t, err)
 		if !strings.Contains(got, "- keep the API\n") || !strings.Contains(got, "all of them:") {
 			t.Fatalf("missing correction or recovery path: %q", got)

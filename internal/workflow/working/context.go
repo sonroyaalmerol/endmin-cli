@@ -42,6 +42,7 @@ type Section struct {
 type Input struct {
 	Steered         []Correction
 	RemainingTokens int64
+	CheckSummary    func([]byte) []string
 }
 
 type Correction struct {

@@ -151,9 +151,9 @@ func (f *Driver) Stop(ctx context.Context) error {
 	return nil
 }
 
-func (f *Driver) WorkingContext(steered []working.Correction) (string, error) {
+func (f *Driver) WorkingContext(ctx context.Context, steered []working.Correction) (string, error) {
 	if staged, ok := f.staged(); ok {
-		return staged.WorkingContext(steered)
+		return staged.WorkingContext(ctx, steered)
 	}
 	return "", nil
 }

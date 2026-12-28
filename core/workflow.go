@@ -2706,7 +2706,7 @@ func (h *Host) standingReminder(session *agent.Session, fits func(string) bool) 
 		scope.Compaction = session.CompactionGen()
 	}
 	return h.standing.Claim(scope, func() string {
-		text, err := h.driver.WorkingContext(h.steeredInStage())
+		text, err := h.driver.WorkingContext(h.driverCtx, h.steeredInStage())
 		if err != nil {
 			h.log.Warn("workflow: read where the run stands", "error", err)
 		}

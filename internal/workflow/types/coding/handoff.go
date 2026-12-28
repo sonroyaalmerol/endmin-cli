@@ -470,12 +470,21 @@ func (e *Engine) Handover(context.Context) string {
 	return strings.TrimSpace(b.String())
 }
 
-func (e *Engine) WorkingContext(steered []working.Correction) (string, error) {
+func (e *Engine) WorkingContext(ctx context.Context, steered []working.Correction) (string, error) {
 	marker, live := e.liveMarker()
 	if !live {
 		return "", nil
 	}
-	return e.store.WorkingContext(marker.ID, working.Input{Steered: steered, RemainingTokens: e.remainingTokens.Load()})
+	input := e.workingInput(ctx, marker.ID)
+	input.Steered = steered
+	input.RemainingTokens = e.remainingTokens.Load()
+	return e.store.WorkingContext(marker.ID, input)
+}
+
+func (e *Engine) workingInput(ctx context.Context, id string) working.Input {
+	return working.Input{CheckSummary: func(data []byte) []string {
+		return e.evidence.WorkingChecks(ctx, id, data)
+	}}
 }
 
 func (e *Engine) StageAttempt() int {

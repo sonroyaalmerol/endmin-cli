@@ -1193,3 +1193,60 @@ func SectionBody(markdown, heading string) string {
 	}
 	return strings.Join(body, "\n")
 }
+
+func (r *Recorder) WorkingChecks(ctx context.Context, runID string, data []byte) []string {
+	var record evidenceRecord
+	if err := json.Unmarshal(data, &record); err != nil || record.Kind != evidenceKindCheck || record.Run != runID {
+		return []string{"UNKNOWN check record is invalid. Run workflow_check again."}
+	}
+	if record.Timed || record.Report == nil || len(record.Report.Results) == 0 {
+		return []string{"INCOMPLETE " + record.ID + ". Run workflow_check again."}
+	}
+	cwd, err := r.cfg.RunCwd(runID)
+	complete := false
+	state := "UNKNOWN workspace. Previous results for"
+	if err == nil && cwd != "" && record.Tree != "" {
+		if tree, _ := r.treeState(ctx, cwd); tree != "" {
+			if tree != record.Tree || cwd != record.Cwd {
+				state = "STALE workspace changed. Previous results for"
+			} else {
+				state = "CURRENT workspace"
+				if record.Scope == scopeAll {
+					detected, err := checks.Required(ctx, cwd)
+					complete = err == nil && len(detected) > 0 && coversChecks(record.Checks, checks.Names(detected)) && !slices.ContainsFunc(record.Report.Results, checks.Result.Incomplete)
+				}
+			}
+		}
+	}
+	items := []string{state + " " + record.ID + " scope=" + record.Scope}
+	if !complete {
+		items = append(items, "PENDING full verification")
+	}
+	if record.Delta != nil {
+		items = append(items, record.Delta.Summary())
+	}
+	var passed []string
+	for _, result := range record.Report.Results {
+		name := result.Name
+		if result.Dir != "" {
+			name += " (" + result.Dir + ")"
+		}
+		switch {
+		case result.Incomplete():
+			items = append(items, "INCOMPLETE "+name)
+		case !result.Passed:
+			items = append(items, "FAIL "+name)
+			for _, test := range result.Tests {
+				if test.Action == projectcheck.ActionFail {
+					items = append(items, name+" "+test.Pkg+" "+test.Name)
+				}
+			}
+			for _, diag := range result.Diags {
+				items = append(items, fmt.Sprintf("%s:%d %s", diag.File, diag.Line, diag.Msg))
+			}
+		default:
+			passed = append(passed, "PASS "+name)
+		}
+	}
+	return append(items, passed...)
+}

@@ -430,3 +430,43 @@ func TestWorkflowCheckReusesOnlyTheSameExecution(t *testing.T) {
 		t.Fatal("coverage reused evidence")
 	}
 }
+
+func TestWorkingContextUsesTheCheckedTreeAndStructuredResult(t *testing.T) {
+	testkit.RequireGit(t)
+	e := newEnv(t)
+	initGoProject(t, e.project)
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	res, err := e.execute("workflow_check", `{"scope":"all","checks":["go-vet"]}`)
+	must(t, err)
+	if res.IsError {
+		t.Fatal(res.Text)
+	}
+	render := func() string {
+		t.Helper()
+		got, err := e.engine.WorkingContext(t.Context(), nil)
+		must(t, err)
+		return got
+	}
+	if got := render(); !strings.Contains(got, "PENDING full verification") || !strings.Contains(got, "PASS go-vet") {
+		t.Fatalf("expected a pending full check after vet alone in %s", got)
+	}
+	res, err = e.execute("workflow_check", `{"scope":"all"}`)
+	must(t, err)
+	if res.IsError {
+		t.Fatal(res.Text)
+	}
+	if got := render(); !strings.Contains(got, "CURRENT workspace") || !strings.Contains(got, "PASS go-test") || strings.Contains(got, "PENDING full verification") {
+		t.Fatalf("expected current check results in %s", got)
+	}
+	must(t, os.WriteFile(filepath.Join(e.project, "changed.go"), []byte("package retry\n"), 0600))
+	if got := render(); !strings.Contains(got, "STALE workspace") || strings.Contains(got, "CURRENT workspace") {
+		t.Fatalf("expected changed tree in %s", got)
+	}
+	path := filepath.Join(e.store.RunDir(id), workflow.EvidenceDir, "999-check")
+	must(t, e.store.WriteFile(path+".md", []byte("# CURRENT workspace\n"), 0600))
+	must(t, e.store.WriteFile(path+".json", []byte("{"), 0600))
+	if got := render(); !strings.Contains(got, "UNKNOWN check record") || strings.Contains(got, "CURRENT workspace") {
+		t.Fatalf("expected unreadable record in %s", got)
+	}
+}

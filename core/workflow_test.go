@@ -34,6 +34,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/working"
 )
 
 const validHandoff = `## Findings
@@ -647,7 +648,7 @@ func indexOf(paths []string, want string) int {
 
 func kickoffFiles(t *testing.T, store workflow.Store, marker spec.Marker) []string {
 	t.Helper()
-	kickoff, err := store.Kickoff(marker.ID, marker.Stage, nil)
+	kickoff, err := store.Kickoff(marker.ID, marker.Stage, nil, working.Input{})
 	if err != nil {
 		t.Fatal(err)
 	}

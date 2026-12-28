@@ -37,7 +37,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/implement"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/rules"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/working"
 )
 
 func (e *Engine) presetFor(cur *specpkg.Current) specpkg.Preset {
@@ -970,7 +969,7 @@ func (e *Engine) cmdWorkflowBegin(ctx context.Context, args string) error {
 				extra = append(extra, note)
 			}
 		}
-		kickoff, err := e.store.Kickoff(marker.ID, marker.Stage, extra)
+		kickoff, err := e.store.Kickoff(marker.ID, marker.Stage, extra, e.workingInput(ctx, marker.ID))
 		if err != nil {
 			return err
 		}
@@ -1213,7 +1212,7 @@ func (e *Engine) recoverySummary(ctx context.Context, id string, saved workflow.
 	if len(tests) > 0 {
 		out.Addf(recoveryTestsFmt, base.ClipBytes(strings.Join(tests, "\n"), recoveryListBytes))
 	}
-	standing, err := e.store.WorkingContext(id, working.Input{})
+	standing, err := e.store.WorkingContext(id, e.workingInput(ctx, id))
 	if err != nil {
 		out.Addf(recoveryNoContextFmt, err)
 	}
