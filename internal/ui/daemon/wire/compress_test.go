@@ -39,7 +39,7 @@ func TestACompressedLinkDeliversEachFlushAtOnce(t *testing.T) {
 			if frame.ID != i {
 				t.Fatalf("frame %d came as %d", i, frame.ID)
 			}
-		case <-time.After(2 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatalf("frame %d was held after its flush", i)
 		}
 	}

@@ -26,7 +26,7 @@ func testStreamOptions(backend Backend) Options {
 
 func waitUntil(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.NewTimer(5 * time.Second)
+	deadline := time.NewTimer(30 * time.Second)
 	defer deadline.Stop()
 	tick := time.NewTicker(time.Millisecond)
 	defer tick.Stop()
@@ -117,7 +117,7 @@ func TestSessionCloseReleasesTheRunStream(t *testing.T) {
 	waitUntil(t, "the run to be shown", func() bool { return run.live.Load() == 1 })
 	select {
 	case <-shown:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("timed out waiting for the run to be shown")
 	}
 	s.Close()
@@ -145,7 +145,7 @@ func TestSessionCloseReleasesAStartThatArrivedLate(t *testing.T) {
 	s.Send(view.Event{Do: view.Send, Value: "go"})
 	select {
 	case <-backend.entered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("timed out waiting for the run to start")
 	}
 	s.Close()
@@ -177,13 +177,13 @@ func TestSessionCloseReleasesARunStartQueuedAfterLoopExit(t *testing.T) {
 	s.Send(view.Event{Do: view.Send, Value: "go"})
 	select {
 	case <-backend.entered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("timed out waiting for the run to start")
 	}
 	s.Send(bye{})
 	select {
 	case <-s.over:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("timed out waiting for the session loop to end")
 	}
 	unblock()

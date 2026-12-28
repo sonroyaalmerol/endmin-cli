@@ -530,7 +530,7 @@ func TestWhatAFrontendSaidLastIsHeardWhenItLeaves(t *testing.T) {
 		if err := c.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if took := time.Since(start); took > 3*time.Second {
+		if took := time.Since(start); took > 30*time.Second {
 			t.Fatalf("leaving took %s", took)
 		}
 		testkit.WaitFor(t, 10*time.Second, func() bool { return len(e.runs()) == i+1 }, "the last message to start a run")

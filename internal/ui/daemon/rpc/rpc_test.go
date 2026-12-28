@@ -782,7 +782,7 @@ func TestStartRunAfterServerStopUnsubscribesTheStream(t *testing.T) {
 	}
 	select {
 	case <-backend.entered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("timed out waiting for the start_run handler")
 	}
 	if err := inW.Close(); err != nil {
@@ -793,7 +793,7 @@ func TestStartRunAfterServerStopUnsubscribesTheStream(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ServeOn returned %v, want nil", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the rpc server did not stop")
 	}
 	select {

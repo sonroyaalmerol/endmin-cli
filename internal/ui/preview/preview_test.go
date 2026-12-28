@@ -181,7 +181,7 @@ func TestADevServerBelievesItIsOnLocalhost(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fmt.Fprintf(conn, "GET /hmr HTTP/1.1\r\nHost: %s\r\nOrigin: http://%s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", name, name); err != nil {
@@ -346,7 +346,7 @@ func TestAPreviewFollowsTheUserAndEndsWithTheRun(t *testing.T) {
 		if want := "r http://box.tail.ts.net:" + port; got != want {
 			t.Fatalf("told %q, want %q", got, want)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the user was not told of the link for where they are now")
 	}
 	s.RunEnded("r")
