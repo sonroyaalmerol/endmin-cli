@@ -355,68 +355,59 @@ func TestServeEOFFailureAndLargeLines(t *testing.T) {
 }
 
 func TestServeReturnsAfterCancelWithCallInFlight(t *testing.T) {
+	shutdown := errors.New("server shutdown")
 	started := make(chan struct{}, 1)
-	h := &fakeHandler{ctxFunc: func(ctx context.Context, _ call, _ func(string)) (mcp.Result, error) {
+	h := &fakeHandler{ctxFunc: func(ctx context.Context, c call, _ func(string)) (mcp.Result, error) {
+		if c.Name != "slow" {
+			t.Error("started a queued write during shutdown")
+			return mcp.Result{}, nil
+		}
 		started <- struct{}{}
 		<-ctx.Done()
-		return mcp.Result{}, ctx.Err()
+		return mcp.Result{}, context.Cause(ctx)
 	}}
-	var out lockedBuffer
-	inr, inw := io.Pipe()
-	defer func() { _ = inw.Close() }()
-	defer func() { _ = inr.Close() }()
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- mcp.Serve(ctx, inr, &out, h, info) }()
-	if _, err := fmt.Fprintln(inw, line(1, "tools/call", map[string]any{"name": "slow"})); err != nil {
-		t.Fatal(err)
+	p := startPipes(t, h)
+	p.send(line(1, "tools/call", map[string]any{"name": "slow"}),
+		line(2, "tools/call", map[string]any{"name": "write"}), line(3, "ping", nil))
+	if got := p.next(); string(got.ID) != "3" {
+		t.Fatalf("reply before shutdown = %+v, want ping", got)
 	}
-	startTimer := time.NewTimer(10 * time.Second)
-	defer startTimer.Stop()
 	select {
 	case <-started:
-	case <-startTimer.C:
+		p.cancel(shutdown)
+	case <-time.After(10 * time.Second):
 		t.Fatal("call never started")
 	}
-	cancel()
-	timer := time.NewTimer(10 * time.Second)
-	defer timer.Stop()
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("Serve err = %v, want context.Canceled", err)
-		}
-	case <-timer.C:
-		t.Fatal("Serve did not return after cancel")
-	}
-	list := replies(t, out.String())
-	if len(list) != 1 || string(list[0].ID) != "1" || list[0].Error != nil || !strings.Contains(string(list[0].Result), `"isError":true`) {
-		t.Fatalf("replies = %+v, want the in-flight call finished before Serve returned", list)
+	if err := p.finish(); !errors.Is(err, shutdown) {
+		t.Fatalf("Serve err = %v, want %v", err, shutdown)
 	}
 }
 
 type pipeSession struct {
-	t     *testing.T
-	inr   *io.PipeReader
-	inw   *io.PipeWriter
-	outr  *io.PipeReader
-	outw  *io.PipeWriter
-	done  chan error
-	lines []reply
+	cancel context.CancelCauseFunc
+	t      *testing.T
+	inr    *io.PipeReader
+	inw    *io.PipeWriter
+	outr   *io.PipeReader
+	outw   *io.PipeWriter
+	done   chan error
+	lines  []reply
 }
 
 func startPipes(t *testing.T, h mcp.Handler) *pipeSession {
 	t.Helper()
-	p := &pipeSession{t: t, done: make(chan error, 1)}
+	ctx, cancel := context.WithCancelCause(t.Context())
+	p := &pipeSession{t: t, done: make(chan error, 1), cancel: cancel}
 	p.inr, p.inw = io.Pipe()
 	p.outr, p.outw = io.Pipe()
 	t.Cleanup(func() {
+		cancel(nil)
 		_ = p.inr.Close()
 		_ = p.inw.Close()
 		_ = p.outr.Close()
 		_ = p.outw.Close()
 	})
-	go func() { p.done <- mcp.Serve(context.Background(), p.inr, p.outw, h, info) }()
+	go func() { p.done <- mcp.Serve(ctx, p.inr, p.outw, h, info) }()
 	return p
 }
 

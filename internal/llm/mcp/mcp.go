@@ -436,7 +436,7 @@ func (s *server) enqueue(call *pendingCall) {
 // startLocked starts the queued calls whose turn it is, in order: a call that
 // may not overlap waits for those before it and holds back those after it.
 func (s *server) startLocked() {
-	for len(s.queue) > 0 && !s.alone && s.running < maxParallelCalls {
+	for len(s.queue) > 0 && !s.alone && s.running < maxParallelCalls && s.ctx.Err() == nil {
 		call := s.queue[0]
 		if !call.parallel && s.running > 0 {
 			return
@@ -469,13 +469,18 @@ func (s *server) runCall(call *pendingCall) *response {
 		if call.cancelled.Load() {
 			return s.cancelledReply(call.id)
 		}
+		if s.ctx.Err() != nil && (errors.Is(err, s.ctx.Err()) || errors.Is(err, context.Cause(s.ctx))) {
+			return nil
+		}
 		res = Result{Text: err.Error(), IsError: true}
 	}
 	return &response{JSONRPC: "2.0", ID: call.id, Result: &callResult{Content: resultContent(res), IsError: res.IsError}}
 }
 
 func (s *server) finish(call *pendingCall, reply *response) {
-	s.send(reply)
+	if reply != nil {
+		s.send(reply)
+	}
 	s.queueMu.Lock()
 	delete(s.calls, idKey(call.id))
 	s.running--
