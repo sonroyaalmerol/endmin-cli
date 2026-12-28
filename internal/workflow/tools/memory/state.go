@@ -34,6 +34,8 @@ const (
 	ErrRulePayload  = `memory: a rule value is an object {"category", "content", "globs"}.`
 	ErrTopicPayload = `memory: a topic value is an object {"title", "content"}.`
 	ErrStateValue   = "memory: set needs a value."
+
+	relatedRules = " These saved rules are about the same thing. Delete or rewrite any that the new one replaces or contradicts:"
 )
 
 type ruleValue struct {
@@ -208,6 +210,7 @@ func (s Session) remove(asked stateParams) (string, error) {
 
 func (s Session) set(asked stateParams) (string, error) {
 	var err error
+	var related []memory.Rule
 	switch asked.Bucket {
 	case bucketRule:
 		rule, decodeErr := decodeValue[ruleValue](asked.Value)
@@ -217,7 +220,12 @@ func (s Session) set(asked stateParams) (string, error) {
 		if rule.Category == "" {
 			return "", errors.New(ErrCategory)
 		}
-		err = s.Store.SetRule(asked.Scope, memory.Rule{Name: asked.Key, Category: rule.Category, Globs: rule.Globs, Content: rule.Content, Provenance: rule.Provenance})
+		saved := memory.Rule{Name: asked.Key, Category: rule.Category, Globs: rule.Globs, Content: rule.Content, Provenance: rule.Provenance}
+		if err = s.Store.SetRule(asked.Scope, saved); err == nil {
+			var rules []memory.Rule
+			rules, err = s.Store.Rules(asked.Scope)
+			related = memory.SameSubject(saved, rules)
+		}
 	case bucketTopic:
 		topic, decodeErr := decodeValue[topicValue](asked.Value)
 		if decodeErr != nil {
@@ -238,7 +246,14 @@ func (s Session) set(asked stateParams) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Saved the %s %s %q.", asked.Scope, asked.Bucket, asked.Key), nil
+	text := fmt.Sprintf("Saved the %s %s %q.", asked.Scope, asked.Bucket, asked.Key)
+	if len(related) > 0 {
+		text += relatedRules
+		for _, rule := range related {
+			text += "\n" + rule.Line()
+		}
+	}
+	return text, nil
 }
 
 func decodeValue[T any](value json.RawMessage) (T, error) {

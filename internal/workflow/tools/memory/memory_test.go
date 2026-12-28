@@ -523,3 +523,18 @@ func TestWorkersAreOfferedOnlyRepositoryScope(t *testing.T) {
 		}
 	}
 }
+
+func TestSavingARuleNamesTheRulesItMayContradict(t *testing.T) {
+	s := session(t)
+	set := func(key, content string) string {
+		return call(t, s, memorytool.StateName, fmt.Sprintf(`{"op":"set","bucket":"rule","key":%q,"value":{"category":"code","content":%q}}`, key, content))
+	}
+	set("commits", "Write one line commit messages without a body.")
+	set("errors", "Wrap errors with the operation that failed.")
+	if got := set("commit-body", "Write commit messages with a body that explains why."); !strings.Contains(got, "commits") || strings.Contains(got, "Wrap errors") {
+		t.Fatalf("answer = %q, want the earlier commit rule alone", got)
+	}
+	if got := set("errors", "Wrap errors with the operation and its input."); strings.Contains(got, "same thing") {
+		t.Fatalf("answer = %q, want no rule set against its own earlier version", got)
+	}
+}

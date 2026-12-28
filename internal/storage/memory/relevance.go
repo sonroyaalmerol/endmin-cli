@@ -3,6 +3,7 @@ package memory
 import (
 	"slices"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -10,6 +11,10 @@ const (
 	stageWeight  = 2
 	symbolWeight = 3
 	pathWeight   = 4
+
+	subjectWord     = 4
+	minSharedWords  = 3
+	maxRelatedRules = 5
 )
 
 type Need struct {
@@ -42,4 +47,36 @@ func (n Need) Score(text string, globs []string, p Provenance) int {
 		}
 	}
 	return score
+}
+
+// SameSubject are the rules that share enough words with a rule to be about the
+// same thing, so that one may say the opposite of another.
+func SameSubject(rule Rule, among []Rule) []Rule {
+	words := subjectWords(rule)
+	var out []Rule
+	for _, other := range among {
+		if other.Name == rule.Name {
+			continue
+		}
+		theirs, shared := subjectWords(other), 0
+		for word := range theirs {
+			if words[word] {
+				shared++
+			}
+		}
+		if shared >= minSharedWords && shared*3 >= min(len(words), len(theirs)) {
+			out = append(out, other)
+		}
+	}
+	return out[:min(len(out), maxRelatedRules)]
+}
+
+func subjectWords(rule Rule) map[string]bool {
+	words := map[string]bool{}
+	for word := range strings.FieldsFuncSeq(strings.ToLower(rule.Name+" "+rule.Content), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if len(word) >= subjectWord {
+			words[word] = true
+		}
+	}
+	return words
 }
