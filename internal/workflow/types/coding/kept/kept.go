@@ -1,4 +1,6 @@
-package coding
+// Package kept records which files of the project a run's implementer
+// changed, and judges them against what stage and plan allow.
+package kept
 
 import (
 	"context"
@@ -9,25 +11,17 @@ import (
 	"slices"
 	"strings"
 
-	projectfiles "github.com/sonroyaalmerol/endmin-cli/internal/workflow/changes"
-
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/access"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	projectfiles "github.com/sonroyaalmerol/endmin-cli/internal/workflow/changes"
 )
 
-// What a stage changes is checked by its result, not by the commands: no
-// reading of a command can tell a check from an edit, but the files after it
-// can. A fixed rule finds what may be wrong, and the classifier only strikes
-// out what plainly is not.
-
 const (
-	// unplannedNote is where a run keeps the files the implementer changed
+	// UnplannedNote is where a run keeps the files the implementer changed
 	// that its plan does not name.
-	unplannedNote = "unplanned.txt"
+	UnplannedNote = "unplanned.txt"
 	// baselineNote is what the project's uncommitted files held before the
 	// implementer first ran, so changes from before the run are not its own.
 	baselineNote = "baseline.txt"
@@ -38,21 +32,25 @@ const (
 
 	putBackFmt        = "\n\nThese changes of yours were put back, as in Execute the implementer changes the project: %s. Send what is to change to implement_worker."
 	unplannedFmt      = "\n\nThe implementer changed files the plan does not name: %s. Before Execute hands off, say under ## Deviations why each was changed, or have refine_worker undo it."
-	baselineFailedFmt = "\n\nWhat the project held before the implementer ran could not be noted (%v), so files changed before the run may be counted as its changes."
+	BaselineFailedFmt = "\n\nWhat the project held before the implementer ran could not be noted (%v), so files changed before the run may be counted as its changes."
 	touchedFailedFmt  = "\n\nWhat the implementer changed could not be noted (%v), so files changed meanwhile outside the run may be counted as its changes."
 	unexplainedFmt    = "Not saved: the handoff does not explain changes outside the plan. Name each of these files, or a directory that holds them such as `internal/ui/`, under ## Deviations with why it changed, or undo it with refine_worker first: %s"
 )
 
-// Changed puts back what a call of the stage's model changed and may not
-// keep, and says so.
-func (e *Engine) Changed(ctx context.Context, ev adapter.ToolCallEvent, files []string) ([]string, string) {
-	marker, gated := e.gatedMarker()
-	if !gated || len(files) == 0 || stageAccess.Leaves(access.Call{Stage: marker.Stage, Tool: ev.ToolName, Input: ev.Input}) {
-		return nil, ""
-	}
+type Striker interface {
+	ByProducts(ctx context.Context, command string, files []string) ([]bool, error)
+	Planned(ctx context.Context, plan string, files []string) ([]bool, error)
+}
+
+type Keeper struct {
+	Host  spec.Host
+	Store workflow.Store
+}
+
+func (k Keeper) PutBack(ctx context.Context, strike Striker, command string, files []string) ([]string, string) {
 	back := slices.Clone(files)
-	if e.cfg.Strike != nil {
-		if struck, err := e.cfg.Strike.ByProducts(ctx, scopeCallEntry(ev), files); err == nil {
+	if strike != nil {
+		if struck, err := strike.ByProducts(ctx, command, files); err == nil {
 			back = back[:0]
 			for i, file := range files {
 				if !struck[i] {
@@ -64,47 +62,47 @@ func (e *Engine) Changed(ctx context.Context, ev adapter.ToolCallEvent, files []
 	if len(back) == 0 {
 		return nil, ""
 	}
-	return back, fmt.Sprintf(putBackFmt, e.relative(back))
+	return back, fmt.Sprintf(putBackFmt, k.relative(back))
 }
 
-func (e *Engine) relative(files []string) string {
+func (k Keeper) relative(files []string) string {
 	out := make([]string, len(files))
 	for i, file := range files {
 		out[i] = file
-		if rel, err := filepath.Rel(e.host.Cwd(), file); err == nil && !strings.HasPrefix(rel, "..") {
+		if rel, err := filepath.Rel(k.Host.Cwd(), file); err == nil && !strings.HasPrefix(rel, "..") {
 			out[i] = filepath.ToSlash(rel)
 		}
 	}
 	return strings.Join(out, ", ")
 }
 
-// checkPlanned notes the files the implementer changed that the plan does
+// CheckPlanned notes the files the implementer changed that the plan does
 // not name, and says which.
-func (e *Engine) checkPlanned(ctx context.Context, run string) string {
-	plan, err := e.store.ReadFile(e.store.ArtifactPath(run, workflow.StagePlan))
+func (k Keeper) CheckPlanned(ctx context.Context, strike Striker, run string) string {
+	plan, err := k.Store.ReadFile(k.Store.ArtifactPath(run, workflow.StagePlan))
 	if err != nil {
 		// A fast run has its plan in the research handoff.
-		if plan, err = e.store.ReadFile(e.store.ArtifactPath(run, workflow.StageResearch)); err != nil {
+		if plan, err = k.Store.ReadFile(k.Store.ArtifactPath(run, workflow.StageResearch)); err != nil {
 			return ""
 		}
 	}
-	changed, err := e.changedFiles(ctx)
+	changed, err := k.ChangedFiles(ctx)
 	if err != nil {
 		return ""
 	}
-	known := e.unplanned(run)
-	before := e.baseline(run)
+	known := k.Unplanned(run)
+	before := k.Baseline(run)
 	var found []string
 	for _, file := range changed {
-		if print, ok := before[file]; ok && print == e.fingerprint(file) {
+		if print, ok := before[file]; ok && print == k.Fingerprint(file) {
 			continue
 		}
 		if !named(string(plan), file) && !slices.Contains(known, file) {
 			found = append(found, file)
 		}
 	}
-	if len(found) > 0 && e.cfg.Strike != nil {
-		if struck, err := e.cfg.Strike.Planned(ctx, string(plan), found); err == nil {
+	if len(found) > 0 && strike != nil {
+		if struck, err := strike.Planned(ctx, string(plan), found); err == nil {
 			found = slices.DeleteFunc(found, func(file string) bool { return struck[slices.Index(found, file)] })
 		}
 	}
@@ -112,74 +110,74 @@ func (e *Engine) checkPlanned(ctx context.Context, run string) string {
 		return ""
 	}
 	all := append(known, found...)
-	if _, err := e.store.WriteNote(run, unplannedNote, strings.Join(all, "\n")+"\n"); err != nil {
+	if _, err := k.Store.WriteNote(run, UnplannedNote, strings.Join(all, "\n")+"\n"); err != nil {
 		return ""
 	}
 	return fmt.Sprintf(unplannedFmt, strings.Join(found, ", "))
 }
 
-// recordBaseline notes, once a run, what the files that differ from the last
+// RecordBaseline notes, once a run, what the files that differ from the last
 // commit hold before the implementer first changes anything.
-func (e *Engine) recordBaseline(ctx context.Context, run string) error {
-	if _, err := e.store.ReadFile(filepath.Join(e.store.RunDir(run), baselineNote)); err == nil {
+func (k Keeper) RecordBaseline(ctx context.Context, run string) error {
+	if _, err := k.Store.ReadFile(filepath.Join(k.Store.RunDir(run), baselineNote)); err == nil {
 		return nil
 	}
-	changed, err := e.changedFiles(ctx)
+	changed, err := k.ChangedFiles(ctx)
 	if err != nil {
 		return err
 	}
 	var lines base.TextBuffer
 	for _, file := range changed {
-		lines.Addf("%s\t%s\n", e.fingerprint(file), file)
+		lines.Addf("%s\t%s\n", k.Fingerprint(file), file)
 	}
-	_, err = e.store.WriteNote(run, baselineNote, lines.String())
+	_, err = k.Store.WriteNote(run, baselineNote, lines.String())
 	return err
 }
 
-// passWatch is what the uncommitted files held before an implementer pass.
-type passWatch struct {
-	e      *Engine
+// Pass is what the uncommitted files held before an implementer pass.
+type Pass struct {
+	k      Keeper
 	run    string
 	before map[string]string
 }
 
-// beginRun notes what the project holds before the run changes it: its
+// BeginRun notes what the project holds before the run changes it: its
 // baseline and, with a new baseline, an empty touched note. A run whose
 // baseline came first had passes the note would miss, and keeps none.
-func (e *Engine) beginRun(ctx context.Context, run string) error {
-	if _, err := e.store.ReadFile(filepath.Join(e.store.RunDir(run), baselineNote)); err == nil {
+func (k Keeper) BeginRun(ctx context.Context, run string) error {
+	if _, err := k.Store.ReadFile(filepath.Join(k.Store.RunDir(run), baselineNote)); err == nil {
 		return nil
 	}
-	if err := e.recordBaseline(ctx, run); err != nil {
+	if err := k.RecordBaseline(ctx, run); err != nil {
 		return err
 	}
-	_, err := e.store.WriteNote(run, touchedNote, "")
+	_, err := k.Store.WriteNote(run, touchedNote, "")
 	return err
 }
 
-// watchPass notes what the uncommitted files hold before a pass of a run
+// Watch notes what the uncommitted files hold before a pass of a run
 // that keeps a touched note.
-func (e *Engine) watchPass(ctx context.Context, run string) passWatch {
-	if run == "" || e.touched(run) == nil {
-		return passWatch{}
+func (k Keeper) Watch(ctx context.Context, run string) Pass {
+	if run == "" || k.Touched(run) == nil {
+		return Pass{}
 	}
-	before, err := e.changedPrints(ctx)
+	before, err := k.changedPrints(ctx)
 	if err != nil {
-		return passWatch{}
+		return Pass{}
 	}
-	return passWatch{e: e, run: run, before: before}
+	return Pass{k: k, run: run, before: before}
 }
 
-// done adds the files the pass changed to the run's touched note.
-func (w passWatch) done(ctx context.Context) (changed []string) {
-	if w.e == nil {
+// Done adds the files the pass changed to the run's touched note.
+func (w Pass) Done(ctx context.Context) (changed []string) {
+	if w.run == "" {
 		return
 	}
-	after, err := w.e.changedPrints(ctx)
+	after, err := w.k.changedPrints(ctx)
 	if err != nil {
 		return
 	}
-	touched := w.e.touched(w.run)
+	touched := w.k.Touched(w.run)
 	if touched == nil {
 		touched = map[string]bool{}
 	}
@@ -195,20 +193,15 @@ func (w passWatch) done(ctx context.Context) (changed []string) {
 		}
 	}
 	slices.Sort(changed)
-	files := slices.Sorted(maps.Keys(touched))
-	var lines base.TextBuffer
-	for _, file := range files {
-		lines.Addf("%s\n", file)
-	}
-	if _, err := w.e.store.WriteNote(w.run, touchedNote, lines.String()); err != nil {
-		w.e.host.Notify(spec.LevelWarning, strings.TrimSpace(fmt.Sprintf(touchedFailedFmt, err)))
+	if err := w.k.writeTouched(w.run, touched); err != nil {
+		w.k.Host.Notify(spec.LevelWarning, strings.TrimSpace(fmt.Sprintf(touchedFailedFmt, err)))
 	}
 	return changed
 }
 
-// touched are the files the run's passes changed, or nil when it has no note.
-func (e *Engine) touched(run string) map[string]bool {
-	data, err := e.store.ReadFile(filepath.Join(e.store.RunDir(run), touchedNote))
+// Touched are the files the run's passes changed, or nil when it has no note.
+func (k Keeper) Touched(run string) map[string]bool {
+	data, err := k.Store.ReadFile(filepath.Join(k.Store.RunDir(run), touchedNote))
 	if err != nil {
 		return nil
 	}
@@ -222,12 +215,12 @@ func (e *Engine) touched(run string) map[string]bool {
 }
 
 // changedPrints is what each uncommitted file of the project holds.
-func (e *Engine) changedPrints(ctx context.Context) (map[string]string, error) {
-	return projectfiles.Uncommitted(ctx, e.host.Cwd())
+func (k Keeper) changedPrints(ctx context.Context) (map[string]string, error) {
+	return projectfiles.Uncommitted(ctx, k.Host.Cwd())
 }
 
-func (e *Engine) baseline(run string) map[string]string {
-	data, err := e.store.ReadFile(filepath.Join(e.store.RunDir(run), baselineNote))
+func (k Keeper) Baseline(run string) map[string]string {
+	data, err := k.Store.ReadFile(filepath.Join(k.Store.RunDir(run), baselineNote))
 	if err != nil {
 		return nil
 	}
@@ -240,9 +233,9 @@ func (e *Engine) baseline(run string) map[string]string {
 	return out
 }
 
-// fingerprint is what a file of the project holds, or "-" for none.
-func (e *Engine) fingerprint(file string) string {
-	return projectfiles.Print(e.host.Cwd(), file)
+// Fingerprint is what a file of the project holds, or "-" for none.
+func (k Keeper) Fingerprint(file string) string {
+	return projectfiles.Print(k.Host.Cwd(), file)
 }
 
 // named says whether a plan names a file, by its path or its name.
@@ -270,24 +263,24 @@ func namedDir(text, file string) bool {
 	return false
 }
 
-func (e *Engine) unplanned(run string) []string {
-	data, err := e.store.ReadFile(filepath.Join(e.store.RunDir(run), unplannedNote))
+func (k Keeper) Unplanned(run string) []string {
+	data, err := k.Store.ReadFile(filepath.Join(k.Store.RunDir(run), UnplannedNote))
 	if err != nil {
 		return nil
 	}
 	return strings.Fields(string(data))
 }
 
-// unexplained says what an Execute handoff leaves unexplained of the changes
+// Unexplained says what an Execute handoff leaves unexplained of the changes
 // outside the plan. A blocked handoff explains nothing: it is the way out
 // when the run cannot go on.
-func (e *Engine) unexplained(marker spec.Marker, outcome workflow.Outcome, markdown string) string {
+func (k Keeper) Unexplained(marker spec.Marker, outcome workflow.Outcome, markdown string) string {
 	if marker.Stage != workflow.StageExecute || outcome == workflow.OutcomeBlocked {
 		return ""
 	}
-	deviations := section(markdown, "Deviations")
+	deviations := Section(markdown, "Deviations")
 	var missing []string
-	for _, file := range e.unplanned(marker.ID) {
+	for _, file := range k.Unplanned(marker.ID) {
 		if !named(deviations, file) && !namedDir(deviations, file) {
 			missing = append(missing, file)
 		}
@@ -298,8 +291,8 @@ func (e *Engine) unexplained(marker spec.Marker, outcome workflow.Outcome, markd
 	return fmt.Sprintf(unexplainedFmt, strings.Join(missing, ", "))
 }
 
-// section is the text under a ## heading.
-func section(markdown, heading string) string {
+// Section is the text under a ## heading.
+func Section(markdown, heading string) string {
 	var out []string
 	in := false
 	for line := range strings.SplitSeq(markdown, "\n") {
@@ -314,10 +307,10 @@ func section(markdown, heading string) string {
 	return strings.Join(out, "\n")
 }
 
-// changedFiles are the files of the project that differ from its last commit,
+// ChangedFiles are the files of the project that differ from its last commit,
 // by their path in it.
-func (e *Engine) changedFiles(ctx context.Context) ([]string, error) {
-	entries, err := git.Open(e.host.Cwd()).Status(ctx)
+func (k Keeper) ChangedFiles(ctx context.Context) ([]string, error) {
+	entries, err := git.Open(k.Host.Cwd()).Status(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -326,4 +319,27 @@ func (e *Engine) changedFiles(ctx context.Context) ([]string, error) {
 		files = append(files, entry.Paths()...)
 	}
 	return files, nil
+}
+
+// AddTouched counts files a called workflow changed as the run's own, so
+// they are committed with it and taken back with it. A run that has not
+// reached Execute has no touched note, and Execute counts what it finds.
+func (k Keeper) AddTouched(run string, files []string) error {
+	touched := k.Touched(run)
+	if touched == nil || len(files) == 0 {
+		return nil
+	}
+	for _, file := range files {
+		touched[file] = true
+	}
+	return k.writeTouched(run, touched)
+}
+
+func (k Keeper) writeTouched(run string, touched map[string]bool) error {
+	var lines base.TextBuffer
+	for _, file := range slices.Sorted(maps.Keys(touched)) {
+		lines.Addf("%s\n", file)
+	}
+	_, err := k.Store.WriteNote(run, touchedNote, lines.String())
+	return err
 }

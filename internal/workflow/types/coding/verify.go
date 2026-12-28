@@ -24,6 +24,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/approved"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/commit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/evidence"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/rules"
 )
@@ -157,7 +158,7 @@ const premiseReturns = 2
 func (e *Engine) principleCandidates(ctx context.Context, runID string) string {
 	var found []codecheck.Finding
 	var named []string
-	for _, f := range e.impl.deps.rules.Findings(ctx, runID) {
+	for _, f := range e.impl.Rules().Findings(ctx, runID) {
 		if name := f.Principle(); name != "" {
 			found = append(found, f)
 			if !slices.Contains(named, name) {
@@ -311,7 +312,7 @@ const rulesGateFmt = "the change breaks rules for code that are no matter of tas
 func (e *Engine) rulesGate(ctx context.Context, marker spec.Marker, markdown string) []spec.Violation {
 	explained := evidence.SectionBody(markdown, evidence.DeviationsHeading)
 	var open []codecheck.Finding
-	for _, found := range e.impl.deps.rules.Findings(ctx, marker.ID) {
+	for _, found := range e.impl.Rules().Findings(ctx, marker.ID) {
 		if found.Must() && !strings.Contains(explained, found.Path) {
 			open = append(open, found)
 		}
@@ -482,7 +483,7 @@ func (e *Engine) rewriter() prosecheck.Rewrite {
 	return e.cfg.Rewrite.Rewrite
 }
 
-func (e *Engine) unslop(ctx context.Context, commits []commit) []commit {
+func (e *Engine) unslop(ctx context.Context, commits []commit.Commit) []commit.Commit {
 	if !e.unslops() {
 		return commits
 	}
@@ -490,7 +491,7 @@ func (e *Engine) unslop(ctx context.Context, commits []commit) []commit {
 	var left []prosecheck.Finding
 	passages := 0
 	for _, c := range commits {
-		for _, path := range c.files {
+		for _, path := range c.Files {
 			r, err := e.reviseFile(ctx, path)
 			errs = append(errs, err)
 			passages += r.Rewritten
@@ -499,18 +500,18 @@ func (e *Engine) unslop(ctx context.Context, commits []commit) []commit {
 	}
 	messages := make([]string, len(commits))
 	for i, c := range commits {
-		messages[i] = c.message
+		messages[i] = c.Message
 	}
 	revised, r, err := prosecheck.ReviseMessages(ctx, messages, e.rewriter())
 	errs = append(errs, err)
 	left = append(left, r.Left...)
 	for i := range commits {
-		if attribution.MatchString(revised[i]) && !attribution.MatchString(commits[i].message) {
+		if commit.Attributed(revised[i]) && !commit.Attributed(commits[i].Message) {
 			errs = append(errs, errors.New(unslopAttribution))
 			r.Rewritten--
 			continue
 		}
-		commits[i].message = revised[i]
+		commits[i].Message = revised[i]
 	}
 	if passages+r.Rewritten > 0 {
 		e.host.Notify(spec.LevelInfo, fmt.Sprintf(unslopDoneFmt, passages, r.Rewritten))
@@ -550,17 +551,4 @@ func (e *Engine) reviseFile(ctx context.Context, path string) (prosecheck.Revisi
 		err = errors.Join(err, fileio.WriteAtomic(full, []byte(text), info.Mode().Perm()))
 	}
 	return r, err
-}
-
-// diffFiles are the files a diff changes, in its order.
-func diffFiles(diff string) []string {
-	var files []string
-	for line := range strings.Lines(diff) {
-		if rest, ok := strings.CutPrefix(line, "diff --git "); ok {
-			if _, file, found := strings.Cut(strings.TrimSuffix(rest, "\n"), " b/"); found {
-				files = append(files, file)
-			}
-		}
-	}
-	return files
 }

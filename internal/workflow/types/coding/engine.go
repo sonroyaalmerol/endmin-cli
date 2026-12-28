@@ -1,7 +1,6 @@
 package coding
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,8 +10,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
-	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/trace"
 
@@ -29,9 +26,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/program"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -49,7 +44,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/results"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/evidence"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/fastbreaker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/inspect"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/rules"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/scope"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/workers"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
@@ -97,12 +94,6 @@ func (c Config) ModelConfig() spec.ModelConfig {
 		return spec.ModelConfig{}
 	}
 	return c.Models()
-}
-
-// Striker strikes out, of what a fixed rule found, what is plainly right.
-type Striker interface {
-	ByProducts(ctx context.Context, command string, files []string) ([]bool, error)
-	Planned(ctx context.Context, plan string, files []string) ([]bool, error)
 }
 
 // Rewriter has a reviewer rewrite passages under rules, keeping only what
@@ -153,21 +144,15 @@ type Engine struct {
 	evidence *evidence.Recorder
 	fast     *fastbreaker.Breaker
 
-	mu           sync.Mutex
-	scopeMu      sync.Mutex
-	queued       *queuedTask
-	handoffReady string
-	seenCalls    map[string]struct{}
-	repairFresh  bool
-	plansChecked map[string]bool // by run, see frontendGate
-	baseTools    []string
-	scopeTurns   map[string]*scopeTurnState
-	// scopeChecks is the check that runs beside the work, if one does, and
-	// stopScope ends it.
-	scopeChecks     sync.WaitGroup
-	scopeBusy       atomic.Bool
+	mu              sync.Mutex
+	queued          *queuedTask
+	handoffReady    string
+	seenCalls       map[string]struct{}
+	repairFresh     bool
+	plansChecked    map[string]bool // by run, see frontendGate
+	baseTools       []string
+	scope           *scope.Tracker
 	remainingTokens atomic.Int64
-	stopScope       atomic.Pointer[context.CancelFunc]
 }
 
 func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engine {
@@ -196,7 +181,7 @@ func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engi
 	}
 	e := &Engine{
 		host:     host,
-		semantic: newSemantic(cfg.Env, cfg.Watch, asker(host)),
+		semantic: inspect.NewSemantic(cfg.Env, cfg.Watch, asker(host)),
 		browser:  web,
 		studio:   design.New(design.Deps{Root: projectRoot(host), Renderer: web, Watch: cfg.Watch, Teach: true}),
 		look:     look,
@@ -229,10 +214,26 @@ func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engi
 			return host.Select(ctx, title, options)
 		},
 	})
-	e.impl.semantic = e.semantic
-	e.impl.priorFailures = e.evidence.FailedTests
-	e.impl.recordMutation = e.evidence.RecordMutation
-	e.impl.recentEvidence = e.evidence.ReviewEvidenceFor
+	e.impl.SemanticTools = semanticTools(e.semantic)
+	e.impl.PriorFailures = e.evidence.FailedTests
+	e.impl.RecordMutation = e.evidence.RecordMutation
+	e.impl.RecentEvidence = e.evidence.ReviewEvidenceFor
+	e.scope = scope.New(scope.Config{
+		Settings:   func() spec.ScopeConfig { return cfg.ModelConfig().ScopeConfig() },
+		Judge:      cfg.ScopeTurn,
+		Store:      deps.Store,
+		Allowed:    fastBreakerAllowed,
+		Changes:    changes,
+		LiveMarker: e.liveMarker,
+		Emit:       e.emit,
+		Notify:     func(level, msg string) { e.host.Notify(level, msg) },
+		Steer:      func(msg string) { e.host.SendUserMessage(msg, spec.SendOpts{DeliverAs: DeliverAsSteer}) },
+		Revise: func(marker spec.Marker, reason string) {
+			if err := e.reviseStage(marker, reason); err != nil {
+				e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
+			}
+		},
+	})
 	e.fast = fastbreaker.New(fastbreaker.Config{
 		Store:       deps.Store,
 		AgentDir:    agentDir,
@@ -324,7 +325,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 	case ToolWorkflowCheck:
 		result, err := e.workflowCheck(ctx, params)
 		if marker, ok := e.liveMarker(); ok && err == nil && marker.Stage == workflow.StageExecute {
-			result.Text += rules.Open(rules.CheckFmt, e.impl.deps.rules.Findings(ctx, marker.ID))
+			result.Text += rules.Open(rules.CheckFmt, e.impl.Rules().Findings(ctx, marker.ID))
 		}
 		return result, err
 	case ToolWorkflowDelta:
@@ -408,7 +409,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		}
 		pass := e.watchPass(ctx, p.RunID)
 		res, err := e.impl.Refine(ctx, p, onUpdate)
-		changed := pass.done(ctx)
+		changed := pass.Done(ctx)
 		assignment := RefineInstructions + "\n" + p.Focus
 		if err == nil && !res.IsError {
 			err = e.reviewPass(ctx, p.RunID, assignment, changed, &res, onUpdate)
@@ -457,7 +458,7 @@ func (e *Engine) implementPass(ctx context.Context, p ImplementParams, onUpdate 
 	}
 	pass := e.watchPass(ctx, p.RunID)
 	res, err := e.impl.Execute(ctx, p, onUpdate)
-	changed := pass.done(ctx)
+	changed := pass.Done(ctx)
 	if err == nil && baseline != nil {
 		res.Text += fmt.Sprintf(baselineFailedFmt, baseline)
 	}
@@ -903,7 +904,7 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 			Label:         ToolWorkflowDeltaLabel,
 			Description:   ToolWorkflowDeltaDesc.Text(),
 			DefaultActive: inactive(),
-			Parameters:    json.RawMessage(schemaWorkflowDelta),
+			Parameters:    json.RawMessage(inspect.DeltaSchema),
 			ExecutionMode: adapter.ExecutionParallel,
 		},
 		{
@@ -941,309 +942,12 @@ func commandSpecs() []adapter.CommandSpec {
 }
 
 const (
-	scopeCalls       = 40
-	scopeCallChars   = 200
-	scopeDriftLimit  = 2
-	scopeTurnTimeout = 60 * time.Second
-	scopeFallback    = 4
-	// slowScopeFactor is how much rarer a check by a slow model is.
-	slowScopeFactor = 4
-	scopeCallIDs    = 32
+	EventScopeDrift   = scope.EventScopeDrift
+	ScopeDriftSteered = scope.DriftSteered
+	ScopeDriftRevised = scope.DriftRevised
 )
 
-// EventScopeDrift is a check that found the agent off its stage's work.
-const EventScopeDrift = "scope_drift"
-
-// What a scope drift led to: a steer back to the stage, or, enforced after
-// repeated drifts, the stage sent back for revision.
-const (
-	ScopeDriftSteered = "steered"
-	ScopeDriftRevised = "revised"
-)
-
-type ScopeDriftData struct {
-	Stage  string `json:"stage"`
-	Mode   string `json:"mode"`
-	Reason string `json:"reason"`
-}
-
-type scopeTurnState struct {
-	stage              int
-	calls              []string
-	serial, lastChange uint64
-	ids                []string
-	last               string
-	turns              int
-	pending            int
-	fallback           int
-	seen               bool
-	due                bool
-	drifts             int
-}
-
-func (e *Engine) scopeTurnBlock(ctx context.Context, marker spec.Marker, ev adapter.ToolCallEvent) *workflow.Block {
-	cfg := e.cfg.ModelConfig().ScopeConfig()
-	if e.cfg.ScopeTurn == nil || cfg.Mode == spec.ScopeOff || fastBreakerAllowed(ev.ToolName) {
-		return nil
-	}
-	slow := false
-	if checker, ok := e.cfg.ScopeTurn.(interface{ Slow() bool }); ok {
-		slow = checker.Slow()
-	}
-	every := cfg.EveryTurns
-	if slow {
-		every = max(every, 1) * slowScopeFactor
-	}
-	batch, due := e.recordScopeCall(marker, ev, every)
-	if !due || e.handedOff(marker) {
-		return nil
-	}
-	contract, err := e.store.ReadFile(e.store.ContractPath(marker.Stage))
-	if err != nil || strings.TrimSpace(string(contract)) == "" {
-		return nil
-	}
-	label := workflow.Stages[marker.Stage].Label
-	if slow {
-		e.checkScopeLater(ctx, marker.ID, label, workflow.Stages[marker.Stage].Name, string(contract), batch)
-		return nil
-	}
-	checkCtx, cancel := context.WithTimeout(ctx, scopeTurnTimeout)
-	defer cancel()
-	inScope, reason, err := e.cfg.ScopeTurn.Turn(checkCtx, workflow.Stages[marker.Stage].Name, string(contract), batch.summary)
-	if err != nil || reason == classifier.ScopeVerdictReasonUnavailable || checkCtx.Err() != nil {
-		return nil
-	}
-	if !e.finishScopeBatch(marker, batch) {
-		return nil
-	}
-	if inScope {
-		e.resetScopeDrift(marker)
-		return nil
-	}
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		reason = "the agent left the stage work"
-	}
-	steer := fmt.Sprintf(workflow.ErrScopeDriftFmt, label, reason)
-	if e.judgedScopeDrift(marker) {
-		e.host.Notify(spec.LevelWarning, fmt.Sprintf(workflow.NotifyScopeDriftFmt, label, reason))
-	}
-	if !e.recordScopeDrift(marker, cfg.Mode) {
-		e.emit(EventScopeDrift, ScopeDriftData{Stage: stageName(marker.Stage), Mode: ScopeDriftSteered, Reason: reason})
-		e.host.SendUserMessage(steer, spec.SendOpts{DeliverAs: DeliverAsSteer})
-		return nil
-	}
-	e.emit(EventScopeDrift, ScopeDriftData{Stage: stageName(marker.Stage), Mode: ScopeDriftRevised, Reason: reason})
-	if err := e.reviseStage(marker, reason); err != nil {
-		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
-	}
-	return &workflow.Block{Block: true, Reason: steer}
-}
-
-// checkScopeLater checks the recent work beside it, one check at a time, and
-// tells the agent when it drifted. It is for models too slow to wait for.
-func (e *Engine) checkScopeLater(ctx context.Context, id, label, stage, contract string, batch scopeBatch) {
-	if !e.scopeBusy.CompareAndSwap(false, true) {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*scopeTurnTimeout)
-	e.stopScope.Store(&cancel)
-	e.scopeChecks.Go(func() {
-		defer e.scopeBusy.Store(false)
-		defer cancel()
-		inScope, reason, err := e.cfg.ScopeTurn.Turn(ctx, stage, contract, batch.summary)
-		if err != nil || reason == classifier.ScopeVerdictReasonUnavailable || ctx.Err() != nil {
-			return
-		}
-		// The stage may be over by now; what was said about it is then moot.
-		marker, live := e.liveMarker()
-		if !live || marker.ID != id || workflow.Stages[marker.Stage].Name != stage || e.handedOff(marker) || !e.finishScopeBatch(marker, batch) {
-			return
-		}
-		if inScope {
-			e.resetScopeDrift(marker)
-			return
-		}
-		reason = cmp.Or(strings.TrimSpace(reason), "the agent left the stage work")
-		if e.judgedScopeDrift(marker) {
-			e.host.Notify(spec.LevelWarning, fmt.Sprintf(workflow.NotifyScopeDriftFmt, label, reason))
-		}
-		e.recordScopeDrift(marker, spec.ScopeWarn)
-		e.emit(EventScopeDrift, ScopeDriftData{Stage: stage, Mode: ScopeDriftSteered, Reason: reason})
-		e.host.SendUserMessage(fmt.Sprintf(workflow.ErrScopeDriftFmt, label, reason), spec.SendOpts{DeliverAs: DeliverAsSteer})
-	})
-}
-
-// handedOff reports whether the stage's handoff is saved. Steering it then
-// only starts turns that keep it from settling, so its outcome never applies.
-func (e *Engine) handedOff(marker spec.Marker) bool {
-	saved, err := e.store.ReadState(marker.ID)
-	return err == nil && saved.Stage == marker.Stage && saved.Outcome != ""
-}
-
-type scopeBatch struct {
-	state   *scopeTurnState
-	through uint64
-	summary string
-}
-
-// Retire only calls covered by a verdict. A slow check may finish after
-// later edits, or even after a restart of the same stage.
-func (e *Engine) finishScopeBatch(marker spec.Marker, batch scopeBatch) bool {
-	e.scopeMu.Lock()
-	defer e.scopeMu.Unlock()
-	st := e.scopeTurns[marker.ID]
-	if st != batch.state {
-		return false
-	}
-	keep := min(len(st.calls), int(st.serial-batch.through))
-	st.calls = slices.Delete(st.calls, 0, len(st.calls)-keep)
-	return true
-}
-
-func scopeChange(ev adapter.ToolCallEvent) bool {
-	if ev.ToolName == toolloop.RunProgramToolName {
-		if cmd := commandLine(ev.Input); cmd != "" && shell.ReadOnly(shell.Sh, cmd) == nil {
-			return false
-		}
-	}
-	return changes(ev)
-}
-
-func commandLine(input map[string]any) string {
-	raw, err := json.Marshal(input)
-	if err != nil {
-		return ""
-	}
-	return program.Line(raw)
-}
-
-func (e *Engine) recordScopeCall(marker spec.Marker, ev adapter.ToolCallEvent, every int) (scopeBatch, bool) {
-	entry := scopeCallEntry(ev)
-	changed := scopeChange(ev)
-	e.scopeMu.Lock()
-	defer e.scopeMu.Unlock()
-	st := e.scopeState(marker)
-	if ev.ID != "" {
-		if slices.Contains(st.ids, ev.ID) {
-			return scopeBatch{}, false
-		}
-		if len(st.ids) == scopeCallIDs {
-			st.ids = slices.Delete(st.ids, 0, 1)
-		}
-		st.ids = append(st.ids, ev.ID)
-	} else if entry == st.last {
-		return scopeBatch{}, false
-	}
-	st.last = entry
-	if len(st.calls) == scopeCalls {
-		st.calls = slices.Delete(st.calls, 0, 1)
-	}
-	st.calls = append(st.calls, entry)
-	st.serial++
-	if changed {
-		st.lastChange = st.serial
-	}
-	st.pending++
-	if !st.seen {
-		st.fallback++
-		if st.fallback >= scopeFallback {
-			st.fallback = 0
-			st.advanceTurn(every)
-		}
-	}
-	if !st.due {
-		return scopeBatch{}, false
-	}
-	st.due = false
-	if st.serial-st.lastChange >= uint64(len(st.calls)) {
-		return scopeBatch{}, false
-	}
-	return scopeBatch{state: st, through: st.serial, summary: strings.Join(st.calls, "\n")}, true
-}
-
-func (e *Engine) scopeTurnUsage(marker spec.Marker) {
-	cfg := e.cfg.ModelConfig().ScopeConfig()
-	if e.cfg.ScopeTurn == nil || cfg.Mode == spec.ScopeOff {
-		return
-	}
-	e.scopeMu.Lock()
-	defer e.scopeMu.Unlock()
-	st := e.scopeState(marker)
-	st.seen = true
-	st.fallback = 0
-	if st.pending == 0 {
-		return
-	}
-	st.pending = 0
-	st.advanceTurn(cfg.EveryTurns)
-}
-
-func (st *scopeTurnState) advanceTurn(every int) {
-	st.turns++
-	if st.turns < max(every, 1) {
-		return
-	}
-	st.turns = 0
-	st.due = true
-}
-
-// Warn the user once per streak and steer the agent on every drift.
-func (e *Engine) judgedScopeDrift(marker spec.Marker) bool {
-	e.scopeMu.Lock()
-	defer e.scopeMu.Unlock()
-	return e.scopeState(marker).drifts == 0
-}
-
-func (e *Engine) resetScopeDrift(marker spec.Marker) {
-	e.scopeMu.Lock()
-	defer e.scopeMu.Unlock()
-	e.scopeState(marker).drifts = 0
-}
-
-func (e *Engine) recordScopeDrift(marker spec.Marker, mode string) bool {
-	e.scopeMu.Lock()
-	defer e.scopeMu.Unlock()
-	st := e.scopeState(marker)
-	st.drifts++
-	if mode != spec.ScopeEnforce || st.drifts < scopeDriftLimit {
-		return false
-	}
-	st.drifts = 0
-	return true
-}
-
-func (e *Engine) scopeState(marker spec.Marker) *scopeTurnState {
-	if e.scopeTurns == nil {
-		e.scopeTurns = map[string]*scopeTurnState{}
-	}
-	st := e.scopeTurns[marker.ID]
-	if st == nil || st.stage != marker.Stage {
-		st = &scopeTurnState{stage: marker.Stage}
-		e.scopeTurns[marker.ID] = st
-	}
-	return st
-}
-
-func scopeCallEntry(ev adapter.ToolCallEvent) string {
-	if len(ev.Input) == 0 {
-		return ev.ToolName
-	}
-	data, err := json.Marshal(ev.Input)
-	if err != nil {
-		return ev.ToolName
-	}
-	// Call inputs can include whole files. Copy only the prefix used by
-	// the classifier, without decoding the rest into a rune slice.
-	left := scopeCallChars - utf8.RuneCountInString(ev.ToolName) - 1
-	n := 0
-	for n < len(data) && left > 0 {
-		_, width := utf8.DecodeRune(data[n:])
-		n += width
-		left--
-	}
-	return ev.ToolName + " " + string(data[:n])
-}
+type ScopeDriftData = scope.ScopeDriftData
 
 type FastBreakerData = fastbreaker.FastBreakerData
 
@@ -1262,7 +966,7 @@ func (e *Engine) OnUsage(ctx context.Context, ev adapter.UsageEvent) {
 		remaining = max(1, ev.ContextWindow-ev.PromptTokens-ev.CompletionTokens)
 	}
 	e.remainingTokens.Store(remaining)
-	e.scopeTurnUsage(marker)
+	e.scope.Usage(marker)
 	e.fast.OnUsage(ctx, marker, ev)
 }
 
@@ -1430,4 +1134,9 @@ func checkWrite(_ context.Context, g gate, call access.Call) (string, map[string
 		return workflow.ErrExecuteDirectWrite, nil
 	}
 	return "", nil
+}
+
+func (e *Engine) Close() error {
+	e.scope.Close()
+	return errors.Join(e.store.Close(), e.browser.Close(), e.semantic.Close())
 }

@@ -113,40 +113,6 @@ func TestACommitTooLargeToReadIsAcceptedWithANote(t *testing.T) {
 	}
 }
 
-func TestCommitEntriesMayBeDirectoriesAndGlobs(t *testing.T) {
-	changed := []string{"internal/ui/tui/a.go", "internal/ui/web/b.go", "internal/ui/doc.go", "internal/git/c.go", "internal/git/doc.go", "Taskfile.yml"}
-	commits, problem := placeCommits([]commit{
-		{message: "refactor: nest the ui", files: []string{"internal/ui/"}},
-		{message: "refactor: the web ui", files: []string{"internal/ui/web/**"}},
-		{message: "docs: package docs", files: []string{"internal/*/doc.go", "internal/git/doc.go"}},
-		{message: "refactor: move git", files: []string{"internal/git", "Taskfile.yml"}},
-	}, changed)
-	if problem != "" {
-		t.Fatal(problem)
-	}
-	got := map[string][]string{}
-	for _, c := range commits {
-		got[c.message] = c.files
-	}
-	want := map[string][]string{
-		"refactor: nest the ui": {"internal/ui/tui/a.go"},
-		"refactor: the web ui":  {"internal/ui/web/b.go"},
-		"docs: package docs":    {"internal/ui/doc.go", "internal/git/doc.go"},
-		"refactor: move git":    {"internal/git/c.go", "Taskfile.yml"},
-	}
-	for message, files := range want {
-		if !slices.Equal(got[message], files) {
-			t.Fatalf("%s = %q, want %q (all %v)", message, got[message], files, got)
-		}
-	}
-	if _, problem := placeCommits([]commit{{message: "x", files: []string{"cmd/", "go.mod"}}}, changed); !strings.Contains(problem, "cmd/, go.mod") || !strings.Contains(problem, changed[0]) {
-		t.Fatalf("entries that match nothing: %q, want both named with the files changed", problem)
-	}
-	if _, problem := placeCommits([]commit{{message: "x", files: []string{"Taskfile.yml"}}, {message: "y", files: []string{"Taskfile.yml"}}}, changed); !strings.Contains(problem, "more than one") {
-		t.Fatalf("a file named twice: %q", problem)
-	}
-}
-
 func TestADoneRunCommitsWhatADirectoryEntryCovers(t *testing.T) {
 	e, marker, write := inRepository(t)
 	write("cache/cache.go", "package cache\n")
@@ -180,11 +146,11 @@ func TestFilesOthersChangeBetweenPassesAreNotTheRuns(t *testing.T) {
 	}
 	pass := e.watchPass(ctx, fresh)
 	write("cache/cache.go", "package cache\n")
-	pass.done(ctx)
+	pass.Done(ctx)
 	write("other.md", "another agent's work\n")
 	pass = e.watchPass(ctx, fresh)
 	write("cache/cache_test.go", "package cache\n")
-	pass.done(ctx)
+	pass.Done(ctx)
 	files, err := e.ownFiles(ctx, fresh)
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +176,7 @@ func TestAProgramAPassBuiltIsToldOfAndNotCommitted(t *testing.T) {
 	pass := e.watchPass(ctx, run)
 	write("cache/cache.go", "package cache\n")
 	write("sgl", "\x7fELF\x02\x01\x01")
-	changed := pass.done(ctx)
+	changed := pass.Done(ctx)
 	if left := e.builtLeft(ctx, changed); !strings.Contains(left, ": sgl.") || strings.Contains(left, "cache.go") {
 		t.Fatalf("told %q of %v", left, changed)
 	}

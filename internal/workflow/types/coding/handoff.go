@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"math/rand/v2"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -16,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -26,6 +25,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/implement"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/working"
 )
@@ -402,35 +402,6 @@ func violationDetails(violations []spec.Violation) []string {
 	return out
 }
 
-func WriteWorkerArtifact(store workflow.Store, output, name, content string) (string, error) {
-	path := filepath.Join(output, name+".md")
-	err := store.CreateExclusive(path, []byte(content), 0o600)
-	if err != nil {
-		if !errors.Is(err, fs.ErrExist) {
-			return "", err
-		}
-		path = filepath.Join(output, name+"-"+randomID()+".md")
-		if err := store.CreateExclusive(path, []byte(content), 0o600); err != nil {
-			return "", err
-		}
-	}
-	return path, nil
-}
-
-func randomID() string {
-	const hex = "0123456789abcdef"
-	var b [36]byte
-	for i := range b {
-		b[i] = hex[rand.IntN(16)]
-	}
-	b[14] = '4'
-	b[19] = hex[8+rand.IntN(4)]
-	for _, i := range []int{8, 13, 18, 23} {
-		b[i] = '-'
-	}
-	return string(b[:])
-}
-
 const (
 	handoverTask   = 1500
 	handoverReport = 3000
@@ -589,9 +560,34 @@ func lent(deps adapter.Deps) adapter.Tool {
 				}
 				defer base.JoinErr(&err, callDeps.Store.Close)
 				impl := NewImplementWorker(callDeps)
-				impl.ledger = skips
-				return impl.pass(ctx, passInput{cwd: cwd, prompt: prompt, brief: args.Task}, adapter.Update(update))
+				impl.UseLedger(skips)
+				return impl.Lend(ctx, cwd, prompt, args.Task, adapter.Update(update))
 			},
 		}
 	}), wholeCoding, wholeCodingRefusal)
 }
+
+func (e *Engine) recordMemoryObservation(marker spec.Marker, outcome workflow.Outcome, markdown string) {
+	store := e.cfg.Memory
+	if store == nil || outcome != workflow.OutcomeDone {
+		return
+	}
+	if marker.Stage != workflow.StageExecute && marker.Stage != workflow.StageResearch {
+		return
+	}
+	obs := memory.Observation{
+		RunID:   marker.ID,
+		Stage:   stageName(marker.Stage),
+		Summary: handoffSummary(markdown),
+		Paths:   implement.ProjectPaths(e.host.Cwd(), markdown),
+	}
+	if err := store.AppendObservation(obs, true); err != nil {
+		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyMemoryJournalFmt, err))
+	}
+}
+
+func handoffSummary(markdown string) string {
+	return base.Head(strings.TrimSpace(markdown), memoryJournalSummaryBytes)
+}
+
+const memoryJournalSummaryBytes = 1600

@@ -1,5 +1,6 @@
-// Package discovery reuses what workers already read of a source tree, for as
-// long as the tree and the files the answer came from stay as they were.
+// Package discovery is how read-only workers explore a source tree: the
+// scout and its tools, the citations it may make, and the cache that reuses an
+// answer while the tree and the files it came from stay as they were.
 package discovery
 
 import (

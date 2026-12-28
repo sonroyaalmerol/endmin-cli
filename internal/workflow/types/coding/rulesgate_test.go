@@ -16,7 +16,7 @@ func TestUndoneWorkMustBeNamedInDeviations(t *testing.T) {
 	testkit.RequireGit(t)
 	repo := testkit.GitRepo(t)
 	deps := Deps{Runner: execrun.Runner{}, rules: rules.New(execrun.Runner{})}
-	e := &Engine{impl: &ImplementWorker{deps: deps}}
+	e := &Engine{impl: NewImplementWorker(deps)}
 	marker := spec.Marker{ID: "run-1"}
 	if got := e.rulesGate(t.Context(), marker, ""); got != nil {
 		t.Fatalf("a run without a pass is held back: %v", got)
@@ -42,7 +42,7 @@ func TestTheUsersWordsMustStayOutOfTheProject(t *testing.T) {
 	testkit.RequireGit(t)
 	repo := testkit.GitRepo(t)
 	deps := Deps{Runner: execrun.Runner{}, rules: rules.New(execrun.Runner{})}
-	e := &Engine{impl: &ImplementWorker{deps: deps}}
+	e := &Engine{impl: NewImplementWorker(deps)}
 	marker := spec.Marker{ID: "run-1"}
 	deps.rules.Begin(t.Context(), marker.ID, repo, "Add retries to the loader, and from now on always prefer small pure functions over methods.")
 	note := "# Style\n\nFrom now on always prefer small pure functions over methods.\n"

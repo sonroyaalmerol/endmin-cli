@@ -1,38 +1,27 @@
 package coding
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/ignore"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
-	otelmetrics "github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics/otel"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
-	codegraphtools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/codegraph"
-	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/discovery"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/implement"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/rules"
@@ -48,7 +37,6 @@ const (
 	reviewHandoffNote = "review-handoff.md"
 	reviewMaxBuffer   = 8 * 1024 * 1024
 	diagnosticBytes   = 1024
-	scoutOutputBytes  = 8192
 	unmanagedNote     = "02_implement"
 	findingsName      = "findings"
 )
@@ -462,8 +450,8 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 				Review:      workerRole == spec.Reviewer,
 				Feed:        feed,
 				Mount:       w.deps.mount(runID),
-				reviewFiles: reviewFiles,
-				discovery:   w.deps.discovery,
+				ReviewFiles: reviewFiles,
+				Discovery:   w.deps.discovery,
 			})
 			handoff = scoutOutput
 		} else {
@@ -527,7 +515,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		Slot:     string(workerRole),
 		List:     chain,
 		Runnable: w.deps.runnable(ctx),
-		Ledger:   w.failoverLedger(),
+		Ledger:   w.Ledger(),
 		Metrics:  w.deps.Config.Metrics,
 		Try:      try,
 		OnSkip: func(model, reason string) {
@@ -725,632 +713,51 @@ func (w *DiscoverWorker) saveStagedResult(host spec.Host, store workflow.Store, 
 	}, nil
 }
 
+type ScoutParams = discovery.ScoutParams
+
 var (
-	sourcePathRe = regexp.MustCompile(`^[\w./+@ -]+$`)
-	citationRe   = regexp.MustCompile(`([\w./+@-]+\.[\w]+):(\d+)(?:-(\d+))?`)
-	hunkStartRe  = regexp.MustCompile(` \+(\d+)(?:,\d+)? @@`)
-	evidenceRe   = regexp.MustCompile(`(?m)^([^:\n]+:\d+):`)
-	spanRe       = regexp.MustCompile(`^([\w./+@-]+\.\w+):(\d+)-(\d+) `)
-	outlineRe    = regexp.MustCompile(`^([\w./+@-]+\.\w+)$`)
-	outlineRowRe = regexp.MustCompile(`^\s+L(\d+)-(\d+) `)
-	bodyRowRe    = regexp.MustCompile(`^(\d+)\t`)
+	ErrScoutScope       = discovery.ErrScoutScope
+	ErrScoutReadPath    = discovery.ErrScoutReadPath
+	ErrScoutReadFile    = discovery.ErrScoutReadFile
+	ErrScoutReadMissing = discovery.ErrScoutReadMissing
 )
 
-func SourcePath(path string) bool {
-	if !sourcePathRe.MatchString(path) {
-		return false
-	}
-	parts := strings.Split(path, "/")
-	for _, part := range parts {
-		if part == "" || fspath.SkipPathPart(part) {
-			return false
-		}
-	}
-	return codegraph.IsSourceFile(parts[len(parts)-1])
-}
+func SourcePath(path string) bool { return discovery.SourcePath(path) }
 
 func VerifyCitations(text string, evidence map[string]bool) string {
-	return citationRe.ReplaceAllStringFunc(text, func(citation string) string {
-		groups := citationRe.FindStringSubmatch(citation)
-		path, start, end := groups[1], groups[2], groups[3]
-		if !evidence[path+":"+start] {
-			return path + " (line unverified)"
-		}
-		if end != "" && !evidence[path+":"+end] {
-			return path + ":" + start
-		}
-		return citation
-	})
+	return discovery.VerifyCitations(text, evidence)
 }
 
-func DiffCitations(diff string) map[string]bool {
-	evidence := map[string]bool{}
-	path := ""
-	number := 0
-	for line := range strings.SplitSeq(diff, "\n") {
-		switch {
-		case strings.HasPrefix(line, "diff --git "):
-			path = ""
-			number = 0
-		case number == 0 && strings.HasPrefix(line, "+++ b/"):
-			path = strings.TrimRight(line[6:], whitespaceChars)
-		case strings.HasPrefix(line, "@@ "):
-			number = hunkStart(line)
-		case path != "" && number > 0 && (strings.HasPrefix(line, "+") || strings.HasPrefix(line, " ")):
-			evidence[fmt.Sprintf("%s:%d", path, number)] = true
-			number++
-		}
-	}
-	return evidence
-}
+func DiffCitations(diff string) map[string]bool { return discovery.DiffCitations(diff) }
 
-const whitespaceChars = " \t\n\v\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
-
-func hunkStart(line string) int {
-	groups := hunkStartRe.FindStringSubmatch(line)
-	if groups == nil {
-		return 0
-	}
-	n, err := strconv.Atoi(groups[1])
-	if err != nil {
-		return 0
-	}
-	return n
-}
-
-const (
-	scoutPathLimit      = 80
-	scoutFileMatchLimit = 8
-	scoutMatchLimit     = 40
-	scoutMatchRunes     = 525
-)
-
-var (
-	errScoutLimit       = errors.New("scout result limit reached")
-	ErrScoutScope       = errors.New("Use a working-tree-relative source scope.")
-	ErrScoutReadPath    = errors.New("Only working-tree-relative source paths are allowed.")
-	ErrScoutReadFile    = errors.New("That file is not readable source.")
-	ErrScoutReadMissing = errors.New("That file does not exist.")
-)
-
-// scoutScope validates a scout search scope. The scope is always a project
-// relative slash path, so anything absolute is rejected, whatever form it takes
-// on the host: a leading slash, a drive letter, or a UNC share.
-func scoutScope(path string) (string, error) {
-	if path == "" {
-		return "", nil
-	}
-	if strings.HasPrefix(path, "/") || strings.HasPrefix(path, `\`) ||
-		filepath.IsAbs(path) || filepath.VolumeName(path) != "" || filepath.IsAbs(filepath.FromSlash(path)) {
-		return "", ErrScoutScope
-	}
-	path = filepath.ToSlash(path)
-	if path == "." || path == "./" {
-		return "", nil
-	}
-	path = strings.TrimSuffix(strings.TrimPrefix(path, "./"), "/")
-	for part := range strings.SplitSeq(path, "/") {
-		if part == "" || part == "." || part == ".." || fspath.SkipPathPart(part) {
-			return "", ErrScoutScope
-		}
-	}
-	clean := filepath.ToSlash(filepath.Clean(path))
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
-		return "", ErrScoutScope
-	}
-	return clean, nil
-}
+func diffFiles(diff string) []string { return discovery.DiffFiles(diff) }
 
 func ScoutFiles(ctx context.Context, cwd, query string) (string, error) {
-	return scoutPaths(ctx, cwd, "", func(rel string) string {
-		if strings.Contains(rel, query) {
-			return rel
-		}
-		return ""
-	})
-}
-
-func scoutPaths(ctx context.Context, cwd, path string, match func(string) string) (string, error) {
-	root, err := filepath.Abs(cwd)
-	if err != nil {
-		return "", err
-	}
-	scope, err := scoutScope(path)
-	if err != nil {
-		return "", err
-	}
-	seen := map[string]bool{}
-	var paths []string
-	walkErr := walkSourceScope(ctx, root, scope, func(rel string) error {
-		if scope != "" {
-			rel = strings.TrimPrefix(rel, scope+"/")
-		}
-		rel = match(rel)
-		if rel == "" || seen[rel] {
-			return nil
-		}
-		seen[rel] = true
-		paths = append(paths, rel)
-		if len(paths) >= scoutPathLimit {
-			return errScoutLimit
-		}
-		return nil
-	})
-	if walkErr != nil && !errors.Is(walkErr, errScoutLimit) {
-		return "", walkErr
-	}
-	joined := strings.Join(paths, "\n")
-	if joined == "" {
-		return NoMatchingPaths, nil
-	}
-	return joined, nil
+	return discovery.ScoutFiles(ctx, cwd, query)
 }
 
 func ScoutSearch(ctx context.Context, cwd, query, path string) (string, error) {
-	return scoutSearch(ctx, cwd, query, path, scoutInputs{})
-}
-
-func scoutSearch(ctx context.Context, cwd, query, path string, inputs scoutInputs) (string, error) {
-	if text, ok := inputs.files[path]; ok {
-		matches, more := appendScoutMatches(nil, path, []byte(text), query, scoutMatchLimit)
-		if more {
-			matches = append(matches, ScoutMoreMatches)
-		}
-		return scoutMatchText(matches), nil
-	}
-	scope, err := scoutScope(path)
-	if err != nil {
-		return "", err
-	}
-	root, err := filepath.Abs(cwd)
-	if err != nil {
-		return "", err
-	}
-	var matches []string
-	walkErr := walkSourceScope(ctx, root, scope, func(rel string) error {
-		data, readErr := readSource(root, rel)
-		if readErr != nil {
-			return nil
-		}
-		matches, _ = appendScoutMatches(matches, rel, data, query, scoutFileMatchLimit)
-		if len(matches) >= scoutMatchLimit {
-			return errScoutLimit
-		}
-		return nil
-	})
-	if walkErr != nil && !errors.Is(walkErr, errScoutLimit) {
-		return "", walkErr
-	}
-	if errors.Is(walkErr, errScoutLimit) {
-		matches = append(matches, ScoutMoreMatches)
-	}
-	return scoutMatchText(matches), nil
-}
-
-func scoutMatchText(matches []string) string {
-	content := strings.Join(matches, "\n")
-	if content == "" {
-		return NoMatchingLines
-	}
-	return content
-}
-
-func appendScoutMatches(matches []string, rel string, data []byte, query string, fileLimit int) ([]string, bool) {
-	found := 0
-	lineNo := 0
-	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
-		lineNo++
-		if !bytes.Contains(line, []byte(query)) {
-			continue
-		}
-		if found >= fileLimit || len(matches) >= scoutMatchLimit {
-			return matches, true
-		}
-		matches = append(matches, sliceRunes(fmt.Sprintf("%s:%d: %s", rel, lineNo, line), 0, scoutMatchRunes))
-		found++
-	}
-	return matches, false
+	return discovery.ScoutSearch(ctx, cwd, query, path)
 }
 
 func ScoutRead(ctx context.Context, cwd, path string, line, limit int) (string, error) {
-	return scoutRead(cwd, path, line, limit, scoutInputs{})
+	return discovery.ScoutRead(ctx, cwd, path, line, limit)
 }
 
-// scoutInputs are what a review may read besides source: the files it was
-// handed, and the changed files of its diff whatever their kind.
-type scoutInputs struct {
-	files   map[string]string
-	changed map[string]bool
-	seen    *discovery.Cache
+func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, params ScoutParams) (adapter.Result, *spec.StageOutput, error) {
+	return discovery.RunScout(ctx, runner, cfg, params)
 }
-
-func (in scoutInputs) allows(path string) bool {
-	return SourcePath(path) || in.changed[path]
-}
-
-func scoutRead(cwd, path string, line, limit int, inputs scoutInputs) (string, error) {
-	if text, ok := inputs.files[path]; ok {
-		return scoutLines(path, []byte(text), line, limit), nil
-	}
-	if !inputs.allows(path) {
-		return "", ErrScoutReadPath
-	}
-	root, err := filepath.Abs(cwd)
-	if err != nil {
-		return "", err
-	}
-	if !inputs.changed[path] && ignore.New(root).Ignored(path, false) {
-		return "", ErrScoutReadPath
-	}
-	data, err := readSource(root, path)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return "", ErrScoutReadMissing
-		}
-		return "", ErrScoutReadFile
-	}
-	return scoutLines(path, data, line, limit), nil
-}
-
-func scoutGitAllow(cwd string, inputs scoutInputs) func(string) bool {
-	root, err := filepath.Abs(cwd)
-	if err != nil {
-		root = cwd
-	}
-	ignored := ignore.New(root)
-	var mu sync.Mutex
-	return func(path string) bool {
-		if !inputs.allows(path) {
-			return false
-		}
-		if inputs.changed[path] {
-			return true
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		return !ignored.Ignored(path, false)
-	}
-}
-
-func scoutLines(path string, data []byte, line, limit int) string {
-	if line <= 0 {
-		line = 1
-	}
-	if limit <= 0 {
-		limit = 60
-	}
-	var out []byte
-	lineNo, shown := 0, 0
-	for text := range bytes.SplitSeq(data, []byte{'\n'}) {
-		lineNo++
-		if lineNo < line {
-			continue
-		}
-		before := len(out)
-		if shown > 0 {
-			out = append(out, '\n')
-		}
-		out = append(out, path...)
-		out = append(out, ':')
-		out = strconv.AppendInt(out, int64(lineNo), 10)
-		out = append(out, ':', ' ')
-		if shown > 0 && len(out)+len(text)+1 > scoutOutputBytes {
-			out = fmt.Appendf(out[:before], "\n"+ScoutReadMoreFmt, lineNo)
-			break
-		}
-		out = append(out, text...)
-		shown++
-		if shown == limit {
-			break
-		}
-	}
-	if shown == 0 {
-		return NoLinesInRange
-	}
-	return string(out)
-}
-
-const (
-	scoutTimeout    = 10 * time.Minute
-	scoutFilesTool  = toolloop.GlobFilesToolName
-	scoutSearchTool = toolloop.GrepSearchToolName
-	scoutReadTool   = toolloop.ReadFileToolName
-)
-
-var scoutBuiltins = []string{}
-
-type ScoutParams struct {
-	Client      *llm.Client
-	Model       spec.ModelRef
-	Task        string
-	Cwd         string
-	Diff        string
-	Review      bool
-	Feed        *worker.Feed
-	Mount       *toolloop.Mount
-	MaxTurn     int
-	reviewFiles map[string]string
-	discovery   *discovery.Cache
-}
-
-func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, params ScoutParams) (res adapter.Result, out *spec.StageOutput, err error) {
-	cwd := discoveryRoot(ctx, runner, params.Cwd)
-	stage, systemPrompt := spec.StageDiscover, ScoutSystemPrompt
-	role := spec.Scout
-	if params.Review {
-		stage, systemPrompt = spec.StageReview, ReviewerSystemPrompt
-		role = spec.Reviewer
-	}
-	ctx, span := otelmetrics.StartStageSpan(ctx, cfg.TracerProvider, "", string(stage), role.String())
-	var spanErr error
-	defer func() {
-		if spanErr == nil {
-			spanErr = err
-		}
-		otelmetrics.EndSpan(span, spanErr)
-	}()
-	if _, ok := spec.LookupSchema(stage); !ok {
-		return adapter.Result{}, nil, fmt.Errorf("%w: %s", toolloop.ErrUnknownStage, stage)
-	}
-	evidence := map[string]bool{}
-	if params.Diff != "" {
-		maps.Copy(evidence, DiffCitations(params.Diff))
-	}
-	// A scout reads curated repository memory but never writes it.
-	inputs := scoutInputs{seen: params.discovery}
-	if params.Review {
-		inputs.files = params.reviewFiles
-		inputs.changed = map[string]bool{}
-		for _, file := range diffFiles(params.Diff) {
-			inputs.changed[file] = true
-		}
-	}
-	tools := scoutTools(cwd, evidence, cfg.Env, inputs)
-	if cfg.Memory != nil {
-		tools = append(tools, memorytool.WorkerTools(cfg.Memory, cwd)...)
-	}
-	loop := &toolloop.Loop{
-		Client:       params.Client,
-		Model:        params.Model,
-		Stage:        stage,
-		SystemPrompt: systemPrompt.Text(),
-		Prompt:       params.Task,
-		Workspace:    cwd,
-		Mount:        params.Mount,
-		Tools:        tools,
-		Builtins:     scoutBuiltins,
-		Env:          cfg.Env,
-		MaxTurns:     params.MaxTurn,
-		Deadline:     scoutTimeout,
-		Metrics:      cfg.Metrics,
-	}
-	output, err := worker.RunLoop(ctx, cfg.AgentLoop, params.Feed, loop)
-	if err != nil {
-		spanErr = err
-		result := adapter.Result{Code: 1, Stderr: err.Error()}
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			result.Killed = true
-			result.Stderr = ""
-			result.Code = 0
-		}
-		if errors.Is(err, toolloop.ErrMaxTurns) {
-			result.Stderr = MaxTurnsAdvice
-		}
-		return result, nil, nil
-	}
-	text, err := output.ReportText()
-	if err != nil {
-		return adapter.Result{}, nil, err
-	}
-	output.Markdown = VerifyCitations(text, evidence)
-	return adapter.Result{Stdout: output.Markdown}, &output, nil
-}
-
-func scoutTools(cwd string, evidence map[string]bool, env []string, inputs scoutInputs) []toolloop.Tool {
-	var citing sync.Mutex
-	cite := func(text string) {
-		citing.Lock()
-		defer citing.Unlock()
-		collectEvidence(text, evidence)
-	}
-	searchDesc := ScoutSearchDesc
-	if len(inputs.files) > 0 {
-		searchDesc = ReviewerSearchDesc
-	}
-	tools := []toolloop.Tool{
-		{Name: toolloop.ListToolName, Parallel: true, Description: scoutListDescription.Text(), Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string"}}}`), Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-			var parsed struct {
-				Path string `json:"path"`
-			}
-			if err := toolloop.DecodeArgs(args, &parsed); err != nil {
-				return "", err
-			}
-			return scoutPaths(ctx, cwd, parsed.Path, func(rel string) string {
-				if name, _, ok := strings.Cut(rel, "/"); ok {
-					return name + "/"
-				}
-				return rel
-			})
-		}},
-		{Name: scoutFilesTool, Parallel: true, Description: ScoutFilesDesc.Text(), Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string"},"path":{"type":"string"}}}`), Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-			var parsed struct {
-				Pattern string `json:"pattern"`
-				Path    string `json:"path"`
-			}
-			if err := toolloop.DecodeArgs(args, &parsed); err != nil {
-				return "", err
-			}
-			return scoutPaths(ctx, cwd, parsed.Path, func(rel string) string {
-				if ignore.Match(parsed.Pattern, rel) {
-					return rel
-				}
-				return ""
-			})
-		}},
-		{
-			Name:        scoutSearchTool,
-			Parallel:    true,
-			Description: searchDesc.Text(),
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string"},"path":{"type":"string"}}}`),
-			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-				var parsed struct {
-					Pattern string `json:"pattern"`
-					Path    string `json:"path"`
-				}
-				if err := toolloop.DecodeArgs(args, &parsed); err != nil {
-					return "", err
-				}
-				search := func() (string, error) { return scoutSearch(ctx, cwd, parsed.Pattern, parsed.Path, inputs) }
-				var text string
-				var err error
-				if _, supplied := inputs.files[parsed.Path]; supplied {
-					text, err = search()
-				} else {
-					text, err = inputs.seen.Do(ctx, cwd, scoutSearchTool, args, search)
-				}
-				cite(text)
-				return text, err
-			},
-		},
-	}
-	tools = append(tools, toolloop.GitInspectTool(cwd, env, scoutGitAllow(cwd, inputs)))
-	// A line the code tools show is as confirmed as one read_file shows.
-	for _, tool := range codegraphtools.LoopTools(cwd, env) {
-		run := inputs.seen.Tool(cwd, tool).Run
-		tool.Run = func(ctx context.Context, args json.RawMessage) (string, error) {
-			text, err := run(ctx, args)
-			citing.Lock()
-			collectSpanEvidence(text, evidence)
-			citing.Unlock()
-			return text, err
-		}
-		tools = append(tools, tool)
-	}
-	reader := toolloop.InputReader(inputs.files, func(path string, line, limit int) (string, error) {
-		text, err := scoutRead(cwd, path, line, limit, inputs)
-		cite(text)
-		return text, err
-	})
-	if len(inputs.files) == 0 {
-		reader.Description = ScoutReadDesc.Text()
-	}
-	return append(tools, reader)
-}
-
-// collectSpanEvidence notes the first and last line of each symbol the code
-// tools show: `path:start-end kind name`, or a `path` outline of `Lstart-end`
-// rows.
-func collectSpanEvidence(text string, evidence map[string]bool) {
-	outline, span := "", ""
-	for line := range strings.Lines(text) {
-		line = strings.TrimRight(line, "\r\n")
-		if groups := spanRe.FindStringSubmatch(line); groups != nil {
-			evidence[groups[1]+":"+groups[2]] = true
-			evidence[groups[1]+":"+groups[3]] = true
-			span, outline = groups[1], ""
-			continue
-		}
-		if groups := outlineRe.FindStringSubmatch(line); groups != nil {
-			outline, span = groups[1], ""
-			continue
-		}
-		if groups := outlineRowRe.FindStringSubmatch(line); groups != nil && outline != "" {
-			evidence[outline+":"+groups[1]] = true
-			evidence[outline+":"+groups[2]] = true
-			continue
-		}
-		if groups := bodyRowRe.FindStringSubmatch(line); groups != nil && span != "" {
-			evidence[span+":"+groups[1]] = true
-		}
-	}
-}
-
-func collectEvidence(text string, evidence map[string]bool) {
-	for _, groups := range evidenceRe.FindAllStringSubmatch(text, -1) {
-		evidence[groups[1]] = true
-	}
-}
-
-var (
-	citationFileRe = regexp.MustCompile(`([\w./-]+\.(?:[a-z][a-z0-9]{0,5})):(\d+)(?:-\d+)?`)
-	citationSymRe  = regexp.MustCompile(`\b[A-Za-z_]\w*\.[A-Z]\w*`)
-)
 
 func (e *Engine) verifyCitations(ctx context.Context, marker spec.Marker, markdown string) {
-	files := citationFileRe.FindAllStringSubmatch(markdown, -1)
-	symbols := citationSymRe.FindAllString(markdown, -1)
-	if len(files) == 0 && len(symbols) == 0 {
-		return
-	}
 	cwd, err := e.runCwd(marker.ID)
 	if err != nil || strings.TrimSpace(cwd) == "" {
 		return
 	}
-	cwd = strings.TrimSpace(cwd)
-	unverified := make([]string, 0, 4)
-	seen := map[string]bool{}
-	add := func(text string) {
-		if seen[text] || len(unverified) >= 8 {
-			return
-		}
-		seen[text] = true
-		unverified = append(unverified, text)
-	}
-	for _, match := range files {
-		citation := match[0]
-		path := match[1]
-		line, err := strconv.Atoi(match[2])
-		if err != nil {
-			continue
-		}
-		if !citationPathSafe(path) {
-			continue
-		}
-		if !citationFileHasLine(cwd, path, line) {
-			add(citation)
-		}
-	}
-	if len(symbols) > 0 {
-		graph, err := codegraph.Build(ctx, cwd, e.codeGraphOptions())
-		if err == nil {
-			for _, symbol := range symbols {
-				qual, name, ok := strings.Cut(symbol, ".")
-				if !ok || !graph.HasQualifier(qual) {
-					continue
-				}
-				if !graph.HasQualified(qual, name) {
-					add(symbol)
-				}
-			}
-		}
-	}
+	unverified := discovery.Unverified(ctx, strings.TrimSpace(cwd), markdown, e.codeGraphOptions())
 	if len(unverified) == 0 {
 		return
 	}
 	e.emit(EventEvidence, EvidenceReportData{Stage: stageName(marker.Stage), Unverified: unverified})
-}
-
-func citationPathSafe(path string) bool {
-	if path == "" || strings.Contains(path, "://") {
-		return false
-	}
-	clean := filepath.Clean(path)
-	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
-		return false
-	}
-	return true
-}
-
-func citationFileHasLine(cwd, path string, line int) bool {
-	data, err := os.ReadFile(filepath.Join(cwd, filepath.FromSlash(path)))
-	if err != nil {
-		return false
-	}
-	lines := bytes.Count(data, []byte("\n"))
-	if len(data) > 0 && data[len(data)-1] != '\n' {
-		lines++
-	}
-	return line >= 1 && line <= lines
 }
 
 func feedSummary(err error, result adapter.Result) string {
@@ -1364,18 +771,4 @@ func feedSummary(err error, result adapter.Result) string {
 		return worker.Failure(result.Stderr)
 	}
 	return worker.Done
-}
-
-func sliceRunes(text string, start, end int) string {
-	runes := []rune(text)
-	if start >= len(runes) {
-		return ""
-	}
-	if end > len(runes) {
-		end = len(runes)
-	}
-	if start >= end {
-		return ""
-	}
-	return string(runes[start:end])
 }

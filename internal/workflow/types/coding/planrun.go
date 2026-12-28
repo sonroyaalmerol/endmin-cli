@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -154,24 +158,42 @@ func (e *Engine) planSteps(id string) (steps []string, digest string) {
 	return specpkg.Steps(string(plan)), workflow.PlanDigestOf(string(plan))
 }
 
-func (w *ImplementWorker) briefPlan(ctx context.Context, runID, plan, step string) string {
-	brief, ok := specpkg.StepBrief(plan, step)
-	if !ok {
-		return plan
-	}
-	brief += fmt.Sprintf(StepBriefPlanFmt, w.deps.Store.ArtifactPath(runID, workflow.StagePlan))
-	if w.recentEvidence == nil {
-		return brief
-	}
-	if evidence := w.recentEvidence(ctx, runID); evidence != "" {
-		brief += fmt.Sprintf(StepBriefEvidenceFmt, evidence)
-	}
-	return brief
-}
-
 func planSummary(done []string) string {
 	if len(done) == 0 {
 		return ""
 	}
 	return strings.Join(done, "\n") + "\n\n"
+}
+
+var passArtifact = regexp.MustCompile(`^(implement|review)(-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})?\.md$`)
+
+func (e *Engine) executeProgress(id string) string {
+	dir := e.store.StageOutput(id, workflow.StageExecute)
+	files, err := e.store.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	var reports []fs.FileInfo
+	for _, file := range files {
+		if !passArtifact.MatchString(file.Name()) {
+			continue
+		}
+		if info, err := file.Info(); err == nil && info.Mode().IsRegular() {
+			reports = append(reports, info)
+		}
+	}
+	if len(reports) == 0 {
+		return ""
+	}
+	slices.SortFunc(reports, func(a, b fs.FileInfo) int {
+		if order := b.ModTime().Compare(a.ModTime()); order != 0 {
+			return order
+		}
+		return strings.Compare(a.Name(), b.Name())
+	})
+	var paths []string
+	for _, report := range reports[:min(6, len(reports))] {
+		paths = append(paths, filepath.Join(dir, report.Name()))
+	}
+	return "Previous Execute work exists. Use read_file on these recent reports and compare the plan and current changes before dispatching workers. Confirm the last approved step from review evidence. Resume unfinished work without repeating approved steps. A report name alone does not establish approval. Recent reports: " + strings.Join(paths, ", ")
 }
