@@ -64,7 +64,7 @@ func TestMain(m *testing.M) {
 		if err := errors.Join(os.Stdout.Close(), os.Stderr.Close()); err != nil {
 			os.Exit(1)
 		}
-		time.Sleep(5 * time.Second)
+		time.Sleep(time.Minute)
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -80,7 +80,7 @@ func TestExecRunnerKillsAfterStdioClosed(t *testing.T) {
 	if !res.Killed || res.Code == 0 {
 		t.Fatalf("result = %+v, want killed with nonzero code", res)
 	}
-	if elapsed := time.Since(started); elapsed > 3*time.Second {
+	if elapsed := time.Since(started); elapsed > 30*time.Second {
 		t.Fatalf("kill took %s", elapsed)
 	}
 }

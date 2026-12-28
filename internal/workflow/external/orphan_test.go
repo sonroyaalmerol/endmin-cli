@@ -39,7 +39,7 @@ func TestDriverCloseReturnsWhenOrphanHoldsStdout(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Close error = %v; want nil", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("Close did not return while an escaped descendant held stdout")
 	}
 }

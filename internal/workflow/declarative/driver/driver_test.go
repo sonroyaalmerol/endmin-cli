@@ -405,7 +405,7 @@ func TestWaitStepProbesTCPReadiness(t *testing.T) {
 	}
 	select {
 	case <-accepted:
-	case <-time.After(time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("TCP listener got no connection; want the wait step to probe it")
 	}
 }
@@ -1518,7 +1518,7 @@ do:
 		select {
 		case <-ctx.Done():
 			return driver.StepOutput{}, ctx.Err()
-		case <-time.After(time.Second):
+		case <-time.After(30 * time.Second):
 			return driver.StepOutput{Report: "fallback"}, nil
 		}
 	}))

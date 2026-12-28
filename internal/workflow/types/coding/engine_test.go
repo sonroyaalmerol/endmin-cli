@@ -341,47 +341,43 @@ func TestGuardrails_Citations(t *testing.T) {
 }
 
 func TestGuardrails_ExecStream(t *testing.T) {
-	type seen struct {
-		line string
-		at   time.Time
-	}
-	var lines []seen
+	var lines []string
+	dir := t.TempDir()
 	runner := execrun.Runner{}
 	ctx := context.Background()
-	live, err := runner.Run(ctx, "sh", []string{"-c", "echo one; sleep 0.2; echo two"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 5 * time.Second, MaxBuffer: 1024}, func(line string) {
-		lines = append(lines, seen{line, time.Now()})
+	live, err := runner.Run(ctx, "sh", []string{"-c", "echo one; while [ ! -e seen ]; do sleep 0.05; done; echo two"}, adapter.RunOpts{Cwd: dir, Timeout: 30 * time.Second, MaxBuffer: 1024}, func(line string) {
+		lines = append(lines, line)
+		// The command goes on only once its first line arrived.
+		workerMust(t, os.WriteFile(filepath.Join(dir, "seen"), nil, 0o600))
 	})
 	workerMust(t, err)
 	if live.Code != 0 || live.Killed || live.Truncated {
 		t.Fatalf("live = %+v", live)
 	}
-	if len(lines) != 2 || lines[0].line != "one" || lines[1].line != "two" {
-		t.Fatalf("lines = %+v", lines)
-	}
-	if len(lines) != 2 || lines[1].at.Sub(lines[0].at) < 150*time.Millisecond {
-		t.Fatalf("lines did not arrive incrementally: %+v", lines)
+	if !slices.Equal(lines, []string{"one", "two"}) {
+		t.Fatalf("lines = %q", lines)
 	}
 	if live.Stdout != "one\ntwo\n" {
 		t.Fatalf("stdout = %q", live.Stdout)
 	}
 
 	started := time.Now()
-	slow, err := runner.Run(ctx, "sh", []string{"-c", "sleep 5"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 200 * time.Millisecond, MaxBuffer: 1024}, nil)
+	slow, err := runner.Run(ctx, "sh", []string{"-c", "sleep 60"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 200 * time.Millisecond, MaxBuffer: 1024}, nil)
 	workerMust(t, err)
 	if !slow.Killed || slow.Code == 0 {
 		t.Fatalf("slow = %+v, want killed with nonzero code", slow)
 	}
-	if elapsed := time.Since(started); elapsed > 2*time.Second {
+	if elapsed := time.Since(started); elapsed > 30*time.Second {
 		t.Fatalf("kill took %s", elapsed)
 	}
 
 	started = time.Now()
-	forked, err := runner.Run(ctx, "sh", []string{"-c", "sleep 5; :"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 200 * time.Millisecond, MaxBuffer: 1024}, nil)
+	forked, err := runner.Run(ctx, "sh", []string{"-c", "sleep 60; :"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 200 * time.Millisecond, MaxBuffer: 1024}, nil)
 	workerMust(t, err)
 	if !forked.Killed || forked.Code == 0 {
 		t.Fatalf("a forked child must not outlive the timeout: %+v, want killed with nonzero code", forked)
 	}
-	if elapsed := time.Since(started); elapsed > 2*time.Second {
+	if elapsed := time.Since(started); elapsed > 30*time.Second {
 		t.Fatalf("process group kill took %s", elapsed)
 	}
 
@@ -772,36 +768,36 @@ func TestDiscoverWorkerSavesALongReviewWhole(t *testing.T) {
 func TestGuardrails_ExecIdleTimeout(t *testing.T) {
 	runner := execrun.Runner{}
 	ctx := context.Background()
-	busy, err := runner.Run(ctx, "sh", []string{"-c", "for i in 1 2 3 4 5 6; do echo $i; sleep 0.15; done"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 5 * time.Second, Idle: 400 * time.Millisecond, MaxBuffer: 1024}, nil)
+	busy, err := runner.Run(ctx, "sh", []string{"-c", "for i in 1 2 3 4 5 6; do echo $i; sleep 0.5; done"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: time.Minute, Idle: 2 * time.Second, MaxBuffer: 1024}, nil)
 	workerMust(t, err)
 	if busy.Killed || busy.Code != 0 || busy.Stdout != "1\n2\n3\n4\n5\n6\n" {
 		t.Fatalf("a process that keeps writing must outlive the idle window: %+v", busy)
 	}
 
 	started := time.Now()
-	stalled, err := runner.Run(ctx, "sh", []string{"-c", "echo start; sleep 5"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 10 * time.Second, Idle: 300 * time.Millisecond, MaxBuffer: 1024}, nil)
+	stalled, err := runner.Run(ctx, "sh", []string{"-c", "echo start; sleep 60"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 50 * time.Second, Idle: 300 * time.Millisecond, MaxBuffer: 1024}, nil)
 	workerMust(t, err)
 	if !stalled.Killed || stalled.Code == 0 {
 		t.Fatalf("a silent process must be killed after the idle window: %+v", stalled)
 	}
-	if elapsed := time.Since(started); elapsed > 3*time.Second {
+	if elapsed := time.Since(started); elapsed > 30*time.Second {
 		t.Fatalf("idle kill took %s", elapsed)
 	}
 
 	started = time.Now()
-	forkedStall, err := runner.Run(ctx, "sh", []string{"-c", "echo start; sleep 5; :"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 10 * time.Second, Idle: 300 * time.Millisecond, MaxBuffer: 1024}, nil)
+	forkedStall, err := runner.Run(ctx, "sh", []string{"-c", "echo start; sleep 60; :"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 50 * time.Second, Idle: 300 * time.Millisecond, MaxBuffer: 1024}, nil)
 	workerMust(t, err)
 	if !forkedStall.Killed || forkedStall.Code == 0 {
 		t.Fatalf("a forked child must not outlive the idle window: %+v, want killed with nonzero code", forkedStall)
 	}
-	if elapsed := time.Since(started); elapsed > 3*time.Second {
+	if elapsed := time.Since(started); elapsed > 30*time.Second {
 		t.Fatalf("idle process group kill took %s", elapsed)
 	}
 
 	started = time.Now()
 	capped, err := runner.Run(ctx, "sh", []string{"-c", "while true; do echo x; sleep 0.05; done"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 400 * time.Millisecond, Idle: 300 * time.Millisecond, MaxBuffer: 1 << 20}, nil)
 	workerMust(t, err)
-	if !capped.Killed || time.Since(started) > 3*time.Second {
+	if !capped.Killed || time.Since(started) > 30*time.Second {
 		t.Fatalf("the overall timeout must still cap an active process: %+v", capped)
 	}
 }

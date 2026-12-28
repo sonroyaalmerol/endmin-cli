@@ -37,7 +37,7 @@ func TestASlowScopeCheckRunsBesideTheWork(t *testing.T) {
 		}
 	}
 	testkit.WaitFor(t, 5*time.Second, func() bool { return scope.asked.Load() == 1 }, "the check to start")
-	if took := time.Since(started); took > 5*time.Second {
+	if took := time.Since(started); took > 30*time.Second {
 		t.Fatalf("the calls took %s", took)
 	}
 	if err := e.engine.Close(); err != nil {

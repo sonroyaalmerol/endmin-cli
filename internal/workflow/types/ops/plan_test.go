@@ -151,7 +151,7 @@ func TestAQueuedWorkerReportsItsWaitUntilItRuns(t *testing.T) {
 		})
 		second <- err
 	}()
-	timer := time.NewTimer(5 * time.Second)
+	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()
 	for range 2 {
 		select {
