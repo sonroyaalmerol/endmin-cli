@@ -1,0 +1,72 @@
+package results_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/results"
+)
+
+func TestSearchAndRecover(t *testing.T) {
+	var h results.History
+	scope := results.Scope{Run: "a", Stage: "plan", Allowed: func(name string) bool { return name == "check" }}
+	tools := h.Tools(func() results.Scope { return scope })
+	search, read := tools[0].Run, tools[1].Run
+	h.Add(scope, "check", "ok\nFAIL first\nFAIL second\nlast\n", true)
+	h.Add(scope, "hidden", "FAIL secret", true)
+	h.Add(scope, "check", `{"price":1234567890123456789}`, false)
+	got, err := search(t.Context(), []byte(`{"query":"FAIL","failed":true}`))
+	if err != nil || !strings.Contains(got, "obs1 plan check failed=true line=2") || strings.Contains(got, "secret") {
+		t.Fatal(got, err)
+	}
+	for args, want := range map[string]string{
+		`{"id":"obs1","query":"FAIL","context":1}`: "1 ok\n2 FAIL first\n3 FAIL second\n4 last\n",
+		`{"id":"obs1","start":2,"limit":1}`:        "2 FAIL first\n",
+		`{"id":"obs1","tail":true,"limit":1}`:      "4 last\n",
+		`{"id":"obs3","field":"price"}`:            "1 1234567890123456789\n",
+	} {
+		got, err = read(t.Context(), []byte(args))
+		if err != nil || got != want {
+			t.Errorf("%s: %q %v", args, got, err)
+		}
+	}
+	for _, args := range []string{`{"id":"obs2"}`, `{"id":"obs1","start":0}`, `{"id":"obs1","tail":true,"start":2}`, `{"id":"obs3","field":"unknown"}`} {
+		if got, err = read(t.Context(), []byte(args)); err == nil {
+			t.Errorf("accepted %s: %q", args, got)
+		}
+	}
+	scope.Run = "b"
+	if got, err = read(t.Context(), []byte(`{"id":"obs1"}`)); err == nil {
+		t.Errorf("cross-run read %q", got)
+	}
+	if got, err = search(t.Context(), []byte("{}")); err != nil || strings.Contains(got, "obs1") {
+		t.Errorf("cross-run search %q %v", got, err)
+	}
+}
+
+func TestHistoryEviction(t *testing.T) {
+	var h results.History
+	scope := results.Scope{Run: "a", Allowed: func(string) bool { return true }}
+	tools := h.Tools(func() results.Scope { return scope })
+	for range 129 {
+		h.Add(scope, "check", "old", false)
+	}
+	if _, err := tools[1].Run(t.Context(), []byte(`{"id":"obs1"}`)); err == nil {
+		t.Fatal("oldest retained")
+	}
+	h.Add(scope, "check", strings.Repeat("界", 500000)+"evidence", true)
+	got, err := tools[0].Run(t.Context(), []byte(`{"query":"evidence"}`))
+	if err != nil || !strings.Contains(got, "obs130") {
+		t.Fatal(got, err)
+	}
+}
+
+func TestLongLineQueryKeepsMatch(t *testing.T) {
+	var h results.History
+	scope := results.Scope{Run: "a", Allowed: func(string) bool { return true }}
+	h.Add(scope, "check", "before\n"+strings.Repeat("界", 4000)+"FAIL", true)
+	got, err := h.Tools(func() results.Scope { return scope })[1].Run(t.Context(), []byte(`{"id":"obs1","query":"FAIL","context":1,"limit":1}`))
+	if err != nil || !strings.Contains(got, "FAIL") {
+		t.Fatal(got, err)
+	}
+}
