@@ -1,12 +1,15 @@
 package toolloop
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 )
 
 const breakSource = "package calc\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n\nfunc Double(n int) int {\n\treturn n * 2\n}\n"
@@ -229,5 +232,40 @@ func TestProjectCheckRunsDeclaredBuildScripts(t *testing.T) {
 				t.Fatalf("check failed: %q, %v", out, err)
 			}
 		})
+	}
+}
+
+func TestNestedVerificationNeedsTheWholeWorkspace(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	root := t.TempDir()
+	for _, dir := range []string{"client", "server"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, dir, "one.test.cjs"), []byte("require('node:test')('sum',()=>{})"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tool := projectCheckTool(workspace{root: root})
+	var slot checkSlot
+	ctx := context.WithValue(t.Context(), checkSlotKey{}, &slot)
+	if _, err := tool.Run(ctx, json.RawMessage(`{"kind":"test","dir":"../outside"}`)); err == nil {
+		t.Fatal("directory escape accepted")
+	}
+	if _, err := tool.Run(ctx, json.RawMessage(`{"kind":"test","dir":"client"}`)); err != nil || slot.result == nil || slot.result.PassedCheck() {
+		t.Fatalf("partial result %+v %v", slot.result, err)
+	}
+	if _, err := tool.Run(ctx, json.RawMessage(`{"kind":"test"}`)); err != nil || !slot.result.PassedCheck() || slot.result.Passed != 2 {
+		t.Fatalf("full result %+v %v", slot.result, err)
+	}
+	for dir, body := range map[string]string{"client": "require('node:test')('sum',()=>{throw 1})", "server": "require('node:test').skip('sum')"} {
+		if err := os.WriteFile(filepath.Join(root, dir, "one.test.cjs"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tool.Run(ctx, json.RawMessage(`{"kind":"test"}`)); err != nil || slot.result.Status != projectcheck.StatusFailed || slot.result.Failed != 1 {
+		t.Fatalf("failure hidden by a later empty suite: %+v %v", slot.result, err)
 	}
 }

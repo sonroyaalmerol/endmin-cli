@@ -1318,7 +1318,7 @@ func splitDiffGitPaths(rest string) (string, string, bool) {
 	return "", "", false
 }
 
-var projectCheckDescription = prompt.New("toolloop/project_check", `Run a native project check. Use kind list for detected targets. Set runner to disambiguate mixed projects. Missing runners use the host installer when available. Use kind prepare with a runner to request it without running project code. For test, run filters names with go, cargo, pytest or node. Omit run for a full suite. Go also accepts packages, race, vet and read-only fmt. Set scope instead of packages and run to check only what your changes affect or what failed before; a check narrowed this way is not the final one. Use the shell for unsupported flags and benchmarks.`)
+var projectCheckDescription = prompt.New("toolloop/project_check", `Run a native project check. Use kind list for detected targets. Without root targets, kind test runs the nested suites together. Set dir to a listed workspace-relative project directory and runner to disambiguate mixed projects. Use a python runner for unittest. Missing runners use the host installer when available. Use kind prepare with a runner to request it without running project code. For test, run filters names with go, cargo, pytest or node. Omit run for a full suite. Go also accepts packages, race, vet and read-only fmt. Set scope instead of packages and run to check only what your changes affect or what failed before; a check narrowed this way is not the final one. Use the shell for unsupported flags and benchmarks.`)
 
 type checkSlotKey struct{}
 
@@ -1339,6 +1339,8 @@ func checkResult(root, kind string, argv []string, run *process.RunResult) proje
 	}
 	if isGoTest(argv) {
 		run.Stdout = checked.ReadGoTests(run.Stdout)
+	} else if kind == projectcheck.KindTest {
+		checked.ReadNativeTests(argv[0], run.Stdout+"\n"+run.Stderr)
 	}
 	switch {
 	case kind == projectcheck.KindTest && noTests(argv[0], *run):
@@ -1357,7 +1359,7 @@ func projectCheckTool(w workspace) Tool {
 		ToolSpec: llm.ToolSpec{
 			Name:        ProjectCheckToolName,
 			Description: projectCheckDescription.Text(),
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"type":"string","enum":["list","prepare","build","lint","test","typecheck","vet","fmt"]},"runner":{"type":"string","enum":["go","cargo","npm","make","task","pytest","node"]},"packages":{"type":"array","items":{"type":"string"}},"run":{"type":"string"},"race":{"type":"boolean"},"scope":{"type":"string","enum":["impacted","previously_failed","changed_packages"]},"timeoutMs":{"type":"integer","minimum":1}}}`),
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"type":"string","enum":["list","prepare","build","lint","test","typecheck","vet","fmt"]},"dir":{"type":"string","minLength":1},"runner":{"type":"string","enum":["go","cargo","npm","make","task","pytest","node","python","python3"]},"packages":{"type":"array","items":{"type":"string"}},"run":{"type":"string"},"race":{"type":"boolean"},"scope":{"type":"string","enum":["impacted","previously_failed","changed_packages"]},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		},
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			var args projectcheck.Request
@@ -1365,12 +1367,16 @@ func projectCheckTool(w workspace) Tool {
 				return "", err
 			}
 			args.Kind = cmp.Or(args.Kind, args.Action)
+			dir, err := projectcheck.Directory(w.root, args.Dir)
+			if err != nil {
+				return "", err
+			}
 			if args.Kind == "list" {
-				return projectcheck.List(w.root), nil
+				return projectcheck.List(dir), nil
 			}
 			if args.Kind == "prepare" {
 				switch args.Runner {
-				case "go", "cargo", "npm", "make", "task", "pytest", "node":
+				case "go", "cargo", "npm", "make", "task", "pytest", "node", "python", "python3":
 					if err := base.EnsureProgram(ctx, args.Runner); err != nil {
 						return "", err
 					}
@@ -1379,41 +1385,102 @@ func projectCheckTool(w workspace) Tool {
 					return "", errors.New("prepare requires a supported runner")
 				}
 			}
-			argv, selection, err := args.Select(ctx, w.root, w.checkSelector)
-			if err != nil {
-				return "", err
+			if args.Dir == "" && args.Runner == "" && args.Kind == projectcheck.KindTest && args.Run == "" && !args.Race && len(args.Packages) == 0 && args.Scope == "" && len(projectcheck.Detect(w.root)) == 0 {
+				return w.nestedTests(ctx, args.TimeoutMS)
 			}
-			timeout := defaultCheckTimeout
-			if args.TimeoutMS > 0 {
-				timeout = min(time.Duration(args.TimeoutMS)*time.Millisecond, maxCheckTimeout)
-			}
-			command := strings.Join(argv, " ")
-			runArgv := argv
-			if isGoTest(argv) {
-				runArgv = slices.Insert(slices.Clone(argv), 2, goTestJSONFlag)
-			}
-			result, err := process.RunCommand(ctx, w.root, runArgv, w.env, timeout, maxCaptureBytes)
-			if err != nil {
-				if argv[0] == projectcheck.GolangciLint && errors.Is(err, exec.ErrNotFound) {
-					err = fmt.Errorf("%w; kind vet runs go vet, which finds less", err)
-				}
-				return "", err
-			}
-			checked := checkResult(w.root, args.Kind, argv, &result)
-			checked.Scope, checked.Focused, checked.Fallback = args.Scope, selection.Narrows(), selection.Fallback
-			note := scopeNote(checked)
-			if slot, ok := ctx.Value(checkSlotKey{}).(*checkSlot); ok {
-				slot.result = &checked
-			}
-			switch {
-			case args.Kind == projectcheck.KindTest && result.Dropped, checked.Status == projectcheck.StatusPassed && !checked.Complete:
-				return note + command + ": incomplete output, narrow the selection\n" + commandReport(result), nil
-			case checked.Status == projectcheck.StatusEmpty:
-				return note + command + ": " + NoTestsRanReport, nil
-			}
-			return note + checkReport(command, result), nil
+			return w.runProjectCheck(ctx, args, dir)
 		},
 	}
+}
+
+func (w workspace) nestedTests(ctx context.Context, timeoutMS int) (string, error) {
+	projects, err := projectcheck.Projects(w.root)
+	if err != nil {
+		return "", err
+	}
+	var report base.TextBuffer
+	combined := projectcheck.Result{Kind: projectcheck.KindTest, Status: projectcheck.StatusPassed, Complete: true, Root: w.root}
+	ran := false
+	for _, cmd := range projects {
+		if cmd.Kind != projectcheck.KindTest {
+			continue
+		}
+		dir, err := projectcheck.Directory(w.root, cmd.Dir)
+		if err != nil {
+			return "", err
+		}
+		var slot checkSlot
+		text, err := w.runProjectCheck(context.WithValue(ctx, checkSlotKey{}, &slot), projectcheck.Request{Kind: cmd.Kind, Runner: cmd.Argv[0], TimeoutMS: timeoutMS}, dir)
+		if err != nil {
+			return "", err
+		}
+		if slot.result == nil {
+			return "", errors.New("missing nested test result")
+		}
+		ran = true
+		report.Addf("%s: %s\n", cmd.Dir, text)
+		one := slot.result
+		combined.Passed += one.Passed
+		combined.Failed += one.Failed
+		combined.Skipped += one.Skipped
+		combined.Complete = combined.Complete && one.Complete
+		if combined.Status != projectcheck.StatusFailed && one.Status != projectcheck.StatusPassed {
+			combined.Status = one.Status
+		}
+		if len(combined.FailedTests) < projectcheck.MaxCheckEntries {
+			combined.FailedTests = append(combined.FailedTests, one.FailedTests[:min(len(one.FailedTests), projectcheck.MaxCheckEntries-len(combined.FailedTests))]...)
+		}
+	}
+	if !ran {
+		return "", errors.New("no matching test check for runner in the workspace")
+	}
+	if slot, ok := ctx.Value(checkSlotKey{}).(*checkSlot); ok {
+		slot.result = &combined
+	}
+	return report.String(), nil
+}
+
+func (w workspace) runProjectCheck(ctx context.Context, args projectcheck.Request, dir string) (string, error) {
+	selector := w.checkSelector
+	if dir != w.root {
+		selector = nil
+	}
+	argv, selection, err := args.Select(ctx, dir, selector)
+	if err != nil {
+		return "", err
+	}
+	timeout := defaultCheckTimeout
+	if args.TimeoutMS > 0 {
+		timeout = min(time.Duration(args.TimeoutMS)*time.Millisecond, maxCheckTimeout)
+	}
+	command := strings.Join(argv, " ")
+	runArgv := argv
+	if args.Kind == projectcheck.KindTest {
+		runArgv = projectcheck.TestCommand(argv)
+	}
+	if isGoTest(argv) {
+		runArgv = slices.Insert(slices.Clone(argv), 2, goTestJSONFlag)
+	}
+	result, err := process.RunCommand(ctx, dir, runArgv, w.env, timeout, maxCaptureBytes)
+	if err != nil {
+		if argv[0] == projectcheck.GolangciLint && errors.Is(err, exec.ErrNotFound) {
+			err = fmt.Errorf("%w; kind vet runs go vet, which finds less", err)
+		}
+		return "", err
+	}
+	checked := checkResult(dir, args.Kind, argv, &result)
+	checked.Scope, checked.Focused, checked.Fallback = args.Scope, selection.Narrows() || (args.Dir != "" && dir != w.root), selection.Fallback
+	note := scopeNote(checked)
+	if slot, ok := ctx.Value(checkSlotKey{}).(*checkSlot); ok {
+		slot.result = &checked
+	}
+	switch {
+	case args.Kind == projectcheck.KindTest && result.Dropped, checked.Status == projectcheck.StatusPassed && !checked.Complete:
+		return note + command + ": incomplete output, narrow the selection\n" + commandReport(result), nil
+	case checked.Status == projectcheck.StatusEmpty:
+		return note + command + ": " + NoTestsRanReport, nil
+	}
+	return note + checkReport(command, result), nil
 }
 
 func scopeNote(checked projectcheck.Result) string {
@@ -1422,7 +1489,7 @@ func scopeNote(checked projectcheck.Result) string {
 		note = fmt.Sprintf("scope %s fell back: %s\n", checked.Scope, checked.Fallback)
 	}
 	if checked.Focused {
-		note += "focused check: run the check without scope before you submit\n"
+		note += "focused check: run the check without scope before you submit. Omit dir for the full workspace\n"
 	}
 	return note
 }

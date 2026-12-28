@@ -19,9 +19,10 @@ import (
 
 const BreakCheckToolName = "break_check"
 
-var breakCheckDescription = prompt.New("toolloop/break_check", `Prove a test guards a line. Run a clean baseline, replace old once with new in path, rerun the same test and restore the file byte for byte. Select runner as in {{tool "project_check"}}. Use run for a focused test or omit it for the full suite. Reports caught only for recognizable test failures. Timeouts and build failures are inconclusive.`)
+var breakCheckDescription = prompt.New("toolloop/break_check", `Prove a test guards a line. Run a clean baseline, replace old once with new in path, rerun the same test and restore the file byte for byte. Select dir and runner as in {{tool "project_check"}}. Use run for a focused test or omit it for the full suite. Reports caught only for recognizable test failures. Timeouts and build failures are inconclusive.`)
 
 type breakCheckArgs struct {
+	Dir       string   `json:"dir,omitempty"`
 	Runner    string   `json:"runner,omitempty"`
 	Path      string   `json:"path"`
 	Old       string   `json:"old"`
@@ -69,7 +70,7 @@ func breakCheckTool(w workspace) Tool {
 	return Tool{
 		Name:        BreakCheckToolName,
 		Description: breakCheckDescription.Text(),
-		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path","old","new"],"properties":{"runner":{"type":"string","enum":["go","cargo","npm","make","task","pytest","node"]},"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"run":{"type":"string"},"packages":{"type":"array","items":{"type":"string"}},"race":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path","old","new"],"properties":{"dir":{"type":"string","minLength":1},"runner":{"type":"string","enum":["go","cargo","npm","make","task","pytest","node","python","python3"]},"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"run":{"type":"string"},"packages":{"type":"array","items":{"type":"string"}},"race":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, raw json.RawMessage) (out string, err error) {
 			var args breakCheckArgs
 			if err := DecodeArgs(raw, &args); err != nil {
@@ -81,7 +82,11 @@ func breakCheckTool(w workspace) Tool {
 			if _, _, ok := w.mountKey(args.Path); ok {
 				return "", fmt.Errorf("%w: %s", ErrMountReadOnly, args.Path)
 			}
-			argv, err := (projectcheck.Request{Runner: args.Runner, Kind: "test", Packages: args.Packages, Run: args.Run, Race: args.Race}).Argv(w.root)
+			dir, err := projectcheck.Directory(w.root, args.Dir)
+			if err != nil {
+				return "", err
+			}
+			argv, err := (projectcheck.Request{Runner: args.Runner, Kind: "test", Packages: args.Packages, Run: args.Run, Race: args.Race}).Argv(dir)
 			if err != nil {
 				return "", err
 			}
@@ -115,7 +120,7 @@ func breakCheckTool(w workspace) Tool {
 			// Python can reuse bytecode for a same-size edit in the same second.
 			// Isolate both runs from existing caches and leave no mutated bytecode.
 			env := w.env
-			if argv[0] == "pytest" {
+			if argv[0] == "pytest" || argv[0] == "python" || argv[0] == "python3" {
 				cache, cacheErr := os.MkdirTemp("", "endmin-break-*")
 				if cacheErr != nil {
 					return "", cacheErr
@@ -126,7 +131,7 @@ func breakCheckTool(w workspace) Tool {
 				}
 				env = append(env[:len(env):len(env)], "PYTHONDONTWRITEBYTECODE=1", "PYTHONPYCACHEPREFIX="+cache)
 			}
-			baseline, err := process.RunCommand(ctx, w.root, argv, env, timeout, maxCaptureBytes)
+			baseline, err := process.RunCommand(ctx, dir, argv, env, timeout, maxCaptureBytes)
 			if err != nil {
 				return "", err
 			}
@@ -168,7 +173,7 @@ func breakCheckTool(w workspace) Tool {
 			if err := os.WriteFile(resolved, broken, info.Mode().Perm()); err != nil {
 				return "", err
 			}
-			result, runErr := process.RunCommand(ctx, w.root, argv, env, timeout, maxCaptureBytes)
+			result, runErr := process.RunCommand(ctx, dir, argv, env, timeout, maxCaptureBytes)
 			mutation.Mutated = MutationInconclusive
 			if runErr == nil {
 				mutation.Mutated = testOutcome(argv[0], result)
@@ -183,7 +188,7 @@ func breakCheckTool(w workspace) Tool {
 			if w.onMutation == nil {
 				return verdict, nil
 			}
-			final, err := process.RunCommand(ctx, w.root, argv, env, timeout, maxCaptureBytes)
+			final, err := process.RunCommand(ctx, dir, argv, env, timeout, maxCaptureBytes)
 			if err != nil {
 				mutation.Final = MutationInconclusive
 				return "", err
@@ -259,36 +264,17 @@ func noTests(runner string, result process.RunResult) bool {
 	if result.ContextErr != nil || result.Dropped {
 		return false
 	}
-	if runner == "pytest" && result.Code == 5 {
-		return true
-	}
-	if result.Code != 0 {
-		return false
-	}
 	if runner == "go" {
-		return NoTestRan(result.Stdout) || strings.Contains(result.Stdout, "[no test files]") && !strings.Contains(result.Stdout, "ok\t") && !strings.Contains(result.Stdout, "ok ")
+		return result.Code == 0 && (NoTestRan(result.Stdout) || strings.Contains(result.Stdout, "[no test files]") && !strings.Contains(result.Stdout, "ok\t") && !strings.Contains(result.Stdout, "ok "))
 	}
-	zero := false
-	for line := range strings.Lines(result.Stdout + "\n" + result.Stderr) {
-		line = strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(line, "running ") && (strings.HasSuffix(line, " tests") || strings.HasSuffix(line, " test")):
-			if line != "running 0 tests" {
-				return false
-			}
-			zero = true
-		case line == "# tests 0", line == "ℹ tests 0", line == "# pass 0", line == "ℹ pass 0", strings.HasPrefix(line, "No tests found"), strings.HasPrefix(line, "0 passing"):
-			zero = true
-		}
-	}
-	return zero
+	return projectcheck.EmptySuite(runner, result.Code, result.Stdout+"\n"+result.Stderr)
 }
 
 func testFailure(output string) bool {
 	for line := range strings.Lines(output) {
 		line = strings.TrimSpace(line)
 		switch {
-		case strings.HasPrefix(line, "--- FAIL:"), strings.HasPrefix(line, "test result: FAILED."), strings.HasPrefix(line, "FAILED ") && strings.Contains(line, "::"), strings.HasPrefix(line, "FAIL ") && strings.Contains(line, ".test."), strings.Contains(line, "ERR_ASSERTION"):
+		case strings.HasPrefix(line, "FAIL: test"), strings.HasPrefix(line, "--- FAIL:"), strings.HasPrefix(line, "test result: FAILED."), strings.HasPrefix(line, "FAILED ") && strings.Contains(line, "::"), strings.HasPrefix(line, "FAIL ") && strings.Contains(line, ".test."), strings.Contains(line, "ERR_ASSERTION"):
 			return true
 		}
 	}

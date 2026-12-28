@@ -363,7 +363,9 @@ type ProjectChecked struct {
 
 func NewProjectChecked(ctx context.Context, cwd string) *ProjectChecked {
 	if len(projectcheck.Detect(cwd)) == 0 {
-		return &ProjectChecked{off: true}
+		if projects, err := projectcheck.Projects(cwd); err == nil && len(projects) == 0 {
+			return &ProjectChecked{off: true}
+		}
 	}
 	workspace := canonicalDir(cwd)
 	root, err := git.Open(cwd).Toplevel(ctx)
@@ -885,7 +887,7 @@ func TailRunes(text string, n int) string {
 
 const (
 	implementerPromptRole            = "You are the implementation worker for an autonomous coding workflow. A separate reviewer worker assesses each pass."
-	implementerPromptRules           = "Implement only the scope assigned in the Orchestrator instructions for this pass: edit files, then run the checks that scope names and fix failures you caused. The attached plan is context only: leave unassigned plan steps untouched. Follow the repository's conventions. Never commit, push, or switch branches; endmin commits finished runs. Do not touch unrelated files or revert changes you did not make. " + toolloop.RunProgramToolName + " already runs in the workspace root, so never change into it first. Use the project’s native test and benchmark commands. Use " + toolloop.RunProgramToolName + " for benchmarks and profiling, preserving the samples and units. Use " + toolloop.ProjectCheckToolName + " for supported checks. List targets with kind list and select the relevant runner in mixed workspaces. Let the host handle missing runners. Do not read a file again after " + toolloop.EditFileToolName + ": the diff it returns is the change. " + TestUsefulnessRule + " " + TestWritingRule
+	implementerPromptRules           = "Implement only the scope assigned in the Orchestrator instructions for this pass: edit files, then run the checks that scope names and fix failures you caused. The attached plan is context only: leave unassigned plan steps untouched. Follow the repository's conventions. Never commit, push, or switch branches; endmin commits finished runs. Do not touch unrelated files or revert changes you did not make. " + toolloop.RunProgramToolName + " already runs in the workspace root, so never change into it first. Use the project’s native test and benchmark commands. Use " + toolloop.RunProgramToolName + " for benchmarks and profiling, preserving the samples and units. Use " + toolloop.ProjectCheckToolName + " for supported checks. List targets with kind list. Select dir and runner for a focused check in a mixed workspace. Run the full suite before submission. Let the host handle missing runners. Do not read a file again after " + toolloop.EditFileToolName + ": the diff it returns is the change. " + TestUsefulnessRule + " " + TestWritingRule
 	implementerPromptTaskFmt         = "Task:\n%s"
 	implementerPromptPlanFmt         = "Plan (context only; implement only the step or fix assigned in Orchestrator instructions below):\n%s"
 	implementerPromptInstructionsFmt = "Orchestrator instructions (these take precedence for this pass):\n%s"
