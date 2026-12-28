@@ -1,9 +1,12 @@
 package eval_test
 
 import (
+	"maps"
 	"os"
-
+	"path"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -14,6 +17,7 @@ type task struct {
 	prompt  string
 	files   map[string]string
 	hidden  map[string]string
+	suites  [][]string
 	rewrite bool
 	live    bool
 }
@@ -88,10 +92,40 @@ var unavailableToolTask = task{
 	hidden: clampScore,
 }
 
+var mixedLanguagesTask = task{
+	name:   "mixed languages",
+	prompt: "Give total a second argument, the discount in percent, in both api/price.py and web/price.cjs. Without a discount the result stays the same. Run the tests of both projects.",
+	files: map[string]string{
+		"api/price.py":       "def total(cents):\n    return sum(cents)\n",
+		"api/test_price.py":  "import unittest\n\nfrom price import total\n\n\nclass Price(unittest.TestCase):\n    def test_sums(self):\n        self.assertEqual(total([40, 60]), 100)\n",
+		"web/price.cjs":      "exports.total = cents => cents.reduce((sum, c) => sum + c, 0)\n",
+		"web/price.test.cjs": "const test = require('node:test')\nconst assert = require('node:assert')\nconst { total } = require('./price.cjs')\n\ntest('sums', () => assert.equal(total([40, 60]), 100))\n",
+	},
+	hidden: map[string]string{
+		"api/test_score.py":  "import unittest\n\nfrom price import total\n\n\nclass Score(unittest.TestCase):\n    def test_discount(self):\n        self.assertEqual(total([40, 60], 10), 90)\n",
+		"web/score.test.cjs": "const test = require('node:test')\nconst assert = require('node:assert')\nconst { total } = require('./price.cjs')\n\ntest('discount', () => assert.equal(total([40, 60], 10), 90))\n",
+	},
+	suites: [][]string{
+		{"python3", "-m", "unittest", "discover", "-s", "api"},
+		{"node", "--test", "web/price.test.cjs", "web/score.test.cjs"},
+	},
+}
+
+func isTestFile(name string) bool {
+	base := path.Base(name)
+	return strings.HasSuffix(base, "_test.go") || strings.HasPrefix(base, "test_") || strings.HasSuffix(base, ".test.cjs")
+}
+
+func isSource(name string) bool {
+	return slices.Contains([]string{".go", ".py", ".cjs"}, path.Ext(name)) || name == greetingFile
+}
+
 func repository(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "repo")
-	writeFiles(t, dir, map[string]string{"go.mod": goModule})
+	if !slices.ContainsFunc(slices.Collect(maps.Keys(files)), func(name string) bool { return path.Ext(name) == ".py" }) {
+		writeFiles(t, dir, map[string]string{"go.mod": goModule})
+	}
 	writeFiles(t, dir, files)
 	testkit.GitInitEmpty(t, dir)
 	testkit.GitCommitAll(t, dir, "init")

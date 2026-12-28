@@ -62,6 +62,7 @@ func TestLiveEvaluations(t *testing.T) {
 		{task: regressionTask},
 		{task: percentTask},
 		{task: unavailableToolTask},
+		{task: mixedLanguagesTask},
 		compactedScenario(),
 	} {
 		scenario.task.live = true

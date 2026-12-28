@@ -68,7 +68,7 @@ func score(t *testing.T, dir string, scored task) error {
 			return err
 		}
 		name := filepath.ToSlash(rel)
-		if strings.HasSuffix(name, "_test.go") || (!strings.HasSuffix(name, ".go") && name != greetingFile) {
+		if isTestFile(name) || !isSource(name) {
 			return nil
 		}
 		info, err := entry.Info()
@@ -89,7 +89,7 @@ func score(t *testing.T, dir string, scored task) error {
 		return err
 	}
 	for name, body := range scored.files {
-		if strings.HasSuffix(name, "_test.go") {
+		if isTestFile(name) {
 			writeFiles(t, clean, map[string]string{name: body})
 		}
 	}
@@ -103,15 +103,21 @@ func score(t *testing.T, dir string, scored task) error {
 	if err != nil {
 		return err
 	}
-	result, err := process.RunCommand(ctx, clean, []string{"go", "test", "-count=1", "-timeout=30s", "./..."}, env, 2*time.Minute, 32<<10)
-	if err != nil {
-		return err
+	suites := scored.suites
+	if len(suites) == 0 {
+		suites = [][]string{{"go", "test", "-count=1", "-timeout=30s", "./..."}}
 	}
-	if result.ContextErr != nil {
-		return result.ContextErr
-	}
-	if result.TimedOut || result.Code != 0 {
-		return fmt.Errorf("evaluation tests exited with %d (timeout %t)\n%s%s", result.Code, result.TimedOut, result.Stdout, result.Stderr)
+	for _, suite := range suites {
+		result, err := process.RunCommand(ctx, clean, suite, env, 2*time.Minute, 32<<10)
+		if err != nil {
+			return err
+		}
+		if result.ContextErr != nil {
+			return result.ContextErr
+		}
+		if result.TimedOut || result.Code != 0 {
+			return fmt.Errorf("evaluation tests of %s exited with %d (timeout %t)\n%s%s", suite[0], result.Code, result.TimedOut, result.Stdout, result.Stderr)
+		}
 	}
 	return nil
 }

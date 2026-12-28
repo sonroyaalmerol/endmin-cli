@@ -3,6 +3,7 @@ package eval_test
 import (
 	"context"
 	"encoding/json"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -92,6 +93,32 @@ func TestACrossPackageFixIsAppliedInOneCallAndVerified(t *testing.T) {
 	implementScripted(t, model, dir, crossPackageTask)
 	if report := model.answer(2); !strings.HasSuffix(strings.TrimSpace(report), ": pass") {
 		t.Errorf("check report = %q, want a pass over both packages", report)
+	}
+}
+
+func TestAMixedLanguageFixNeedsEveryNestedSuite(t *testing.T) {
+	for _, program := range []string{"python3", "pytest", "node"} {
+		if _, err := exec.LookPath(program); err != nil {
+			t.Skip(program + " unavailable")
+		}
+	}
+	dir, model := scriptedRepository(t, mixedLanguagesTask.files)
+	if err := score(t, dir, mixedLanguagesTask); err == nil {
+		t.Fatal("the unchanged projects pass the hidden tests")
+	}
+	model.script(inTurn(t,
+		say(editCall(t, "api/price.py", "def total(cents):\n    return sum(cents)", "def total(cents, off=0):\n    return sum(cents) * (100 - off) // 100")),
+		say(editCall(t, "web/price.cjs", "exports.total = cents => cents.reduce((sum, c) => sum + c, 0)", "exports.total = (cents, off = 0) => cents.reduce((sum, c) => sum + c, 0) * (100 - off) / 100")),
+		say(call("project_check", `{"kind":"test","dir":"api"}`)),
+		say(submitDone()),
+		say(call("project_check", `{"kind":"test"}`)),
+		say(submitDone()),
+	))
+	if got := implementScripted(t, model, dir, mixedLanguagesTask); !slices.Equal(got, []bool{false, true}) {
+		t.Errorf("verification records = %v, want the focused pass refused and the full one accepted", got)
+	}
+	if refusal := model.answer(4); !strings.Contains(refusal, uncheckedRefusal) {
+		t.Errorf("submission after one project's tests answered %q, want it refused", refusal)
 	}
 }
 
