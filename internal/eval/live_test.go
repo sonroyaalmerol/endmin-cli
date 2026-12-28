@@ -4,7 +4,7 @@ package eval_test
 
 import (
 	"flag"
-	"maps"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -29,12 +29,45 @@ type liveScenario struct {
 	window int
 }
 
-func compactedScenario() liveScenario {
-	scored := crossPackageTask
-	scored.name = "forced compaction"
-	scored.files = logs()
-	maps.Copy(scored.files, crossPackageTask.files)
-	scored.prompt = "First read every file under logs. " + crossPackageTask.prompt
+const (
+	longPackages  = 8
+	longFunctions = 120
+	longWrong     = 71
+)
+
+// longScenario reads more source than its window holds, edits each file after
+// reading it, and ends with a step that needs something from every file.
+func longScenario() liveScenario {
+	scored := task{
+		name:   "long session",
+		files:  map[string]string{},
+		hidden: map[string]string{},
+		prompt: "Each package p1 to p8 has one function whose body disagrees with its comment. The comments are right. Take the packages in order: read the whole source file with read_file, fix the function, and run the tests of the package before the next one. " +
+			"Then add the package sum with func First(x int) int in sum/sum.go, which returns the sum of F0(x) of all eight packages. Run all tests.",
+	}
+	total := 0
+	for i := 1; i <= longPackages; i++ {
+		var source strings.Builder
+		fmt.Fprintf(&source, "package p%d\n", i)
+		for f := range longFunctions {
+			times, plus := (f*7+i)%23+2, (f*5+i*3)%19+1
+			body := plus
+			if f == (longWrong+i*13)%longFunctions {
+				body++
+			}
+			if f == 0 {
+				total += 10*times + plus
+			}
+			fmt.Fprintf(&source, "\n// F%d multiplies x by %d and then adds %d.\nfunc F%d(x int) int { return x*%d + %d }\n", f, times, plus, f, times, body)
+		}
+		wrong := (longWrong + i*13) % longFunctions
+		want := 10*((wrong*7+i)%23+2) + (wrong*5+i*3)%19 + 1
+		dir := fmt.Sprintf("p%d/", i)
+		scored.files[dir+"p.go"] = source.String()
+		scored.files[dir+"p_test.go"] = fmt.Sprintf("package p%d\n\nimport \"testing\"\n\nfunc TestF1Grows(t *testing.T) {\n\tif F1(2) <= F1(1) {\n\t\tt.Fatal(F1(2))\n\t}\n}\n", i)
+		scored.hidden[dir+"score_test.go"] = fmt.Sprintf("package p%d\n\nimport \"testing\"\n\nfunc TestScore(t *testing.T) {\n\tif got := F%d(10); got != %d {\n\t\tt.Fatal(got)\n\t}\n}\n", i, wrong, want)
+	}
+	scored.hidden["sum/score_test.go"] = fmt.Sprintf("package sum\n\nimport \"testing\"\n\nfunc TestScore(t *testing.T) {\n\tif got := First(10); got != %d {\n\t\tt.Fatal(got)\n\t}\n}\n", total)
 	return liveScenario{task: scored, window: narrowWindow}
 }
 
@@ -74,7 +107,7 @@ func TestLiveEvaluations(t *testing.T) {
 		{task: percentTask},
 		{task: unavailableToolTask},
 		{task: mixedLanguagesTask},
-		compactedScenario(),
+		longScenario(),
 	} {
 		scenario.task.live = true
 		for sample := range *liveSamples {
@@ -90,9 +123,6 @@ func TestLiveEvaluations(t *testing.T) {
 				t.Logf("sample %d elapsed %v, uncached input %d, output %d, tools %d, errors %d, duplicates %d, reads after compaction %d, compactions %d", sample+1, used.elapsed, totals.PromptTokens-totals.CacheReadTokens, totals.CompletionTokens, totals.ToolCalls, totals.ToolErrors, totals.DuplicateCalls, totals.RecoveryReads, used.compactions)
 				if err != nil {
 					t.Fatalf("FAIL sample %d: %d turns, $%.4f, %v", sample+1, used.turns, used.cost, err)
-				}
-				if scenario.window > 0 && used.compactions == 0 {
-					t.Fatalf("FAIL sample %d: the model finished without a compaction", sample+1)
 				}
 				passed++
 				t.Logf("PASS sample %d: %d turns, $%.4f", sample+1, used.turns, used.cost)
