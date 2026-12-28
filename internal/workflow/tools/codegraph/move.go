@@ -209,8 +209,8 @@ func (s Semantic) previewMove(ctx context.Context, found located, args renameArg
 		return "", err
 	}
 	from := found.at.Path
-	if from == to || filepath.Dir(from) != filepath.Dir(to) || strings.HasSuffix(from, "_test.go") != strings.HasSuffix(to, "_test.go") {
-		return "", errors.New("choose distinct files in one directory with matching test scope")
+	if from == to || strings.HasSuffix(from, "_test.go") != strings.HasSuffix(to, "_test.go") {
+		return "", errors.New("choose distinct files with matching test scope")
 	}
 	unchanged, err := lsp.WatchSources(found.root, from)
 	if err != nil {
@@ -228,12 +228,18 @@ func (s Semantic) previewMove(ctx context.Context, found located, args renameArg
 	if err != nil {
 		return "", err
 	}
-	if err := moveWithin(src, dst, decl); err != nil {
+	files := []*goFile{src, dst}
+	if filepath.Dir(from) == filepath.Dir(to) {
+		err = moveWithin(src, dst, decl)
+	} else {
+		files, err = moveAcross(ctx, found.root, src, dst, decl)
+	}
+	if err != nil {
 		return "", err
 	}
 	made := preview{key: key, unchanged: unchanged}
 	var diff base.TextBuffer
-	for _, f := range []*goFile{src, dst} {
+	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
