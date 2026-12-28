@@ -202,7 +202,8 @@ func (rec *workerMetrics) checkFailover(t *testing.T) {
 		if scope == base {
 			continue
 		}
-		if scope != loopScope {
+		loopScope.Worker = scope.Worker
+		if scope.Worker == 0 || scope != loopScope {
 			t.Fatalf("scope = %+v, want %+v or %+v", scope, base, loopScope)
 		}
 		sawLoop = true
@@ -244,7 +245,8 @@ func TestAnAgyWorkerHandsTheAgentLoopTheWorkerScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := metrics.CallScope{Role: string(spec.Technician), Stage: string(spec.StageOperate), Operation: "worker_loop"}
-	if scope != want {
+	want.Worker = scope.Worker
+	if scope.Worker == 0 || scope != want {
 		t.Fatalf("agent loop scope = %+v, want %+v", scope, want)
 	}
 }

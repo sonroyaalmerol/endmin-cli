@@ -14,6 +14,9 @@ const traceLimit = 80
 
 func contextSections(t metrics.ScopeSnapshot, records []metrics.Envelope) []section {
 	var duplicates, recovered int
+	var sharedBytes, recoveryBytes, wasted int64
+	var waited, modelTime time.Duration
+	var decisions int
 	var latest metrics.CallRecord
 	var scope string
 	for _, env := range records {
@@ -23,20 +26,35 @@ func contextSections(t metrics.ScopeSnapshot, records []metrics.Envelope) []sect
 			if json.Unmarshal(env.Data, &tool) != nil {
 				continue
 			}
+			sharedBytes += tool.SharedBytes
+			recoveryBytes += tool.RecoveredBytes
 			switch tool.Repeat {
 			case metrics.RepeatDuplicate:
 				duplicates++
 			case metrics.RepeatRecovery:
 				recovered++
 			}
+		case "event":
+			var e metrics.HarnessEvent
+			if json.Unmarshal(env.Data, &e) == nil && e.Kind == metrics.EventUserWait {
+				waited += e.Duration
+				decisions++
+			}
 		case "call":
 			var call metrics.CallRecord
-			if json.Unmarshal(env.Data, &call) == nil && call.Context != (metrics.ContextBytes{}) {
+			if json.Unmarshal(env.Data, &call) != nil {
+				continue
+			}
+			modelTime += call.Duration
+			wasted += call.WastedTokens
+			if call.Context != (metrics.ContextBytes{}) {
 				latest, scope = call, actor(env.Scope)
 			}
 		}
 	}
 	out := []section{
+		{title: "Recorded time and failed requests", nodes: says(fmt.Sprintf("Model calls %s · %d user questions open for %s total · %d wasted tokens", modelTime.Round(time.Millisecond), decisions, waited.Round(time.Millisecond), wasted))},
+		{title: "Matching file lines", nodes: says(fmt.Sprintf("Across workers %s · After compaction %s", formatBytes(sharedBytes), formatBytes(recoveryBytes)))},
 		{title: "Compaction", nodes: says(fmt.Sprintf("%d compactions · %s tokens saved", t.Compactions, Tokens(t.CompactionTokensSaved)))},
 		{title: "Reads and searches in recorded events", nodes: says(fmt.Sprintf("Duplicate calls %d · Repeated after compaction %d", duplicates, recovered))},
 	}
@@ -45,6 +63,12 @@ func contextSections(t metrics.ScopeSnapshot, records []metrics.Envelope) []sect
 		return append(out, section{title: "Prompt", nodes: says("No prompt breakdown recorded for this scope.")})
 	}
 	summary := []string{scope + " · " + modelName(latest.Provider, latest.RequestModel)}
+	if b.Offered > 0 {
+		summary = append(summary, fmt.Sprintf("%d tools offered", b.Offered))
+	}
+	if b.Source+b.Memory+b.Working > 0 {
+		summary = append(summary, fmt.Sprintf("Included in totals · Source %s · Memory %s · Working context %s", formatBytes(b.Source), formatBytes(b.Memory), formatBytes(b.Working)))
+	}
 	if latest.PromptTokens > 0 {
 		summary = append(summary, fmt.Sprintf("Prompt %d tokens", latest.PromptTokens))
 	}

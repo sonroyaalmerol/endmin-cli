@@ -811,22 +811,32 @@ func (h *Host) requestUI(ctx context.Context, kind string, build func(id string)
 		}
 		waiter := make(chan uiAnswer, 1)
 		id := h.ui.add(waiter)
+		start := time.Now()
 		h.emit(EventUIRequest, h.SessionID(), build(id))
+		waited := func() {
+			if h.metrics != nil {
+				h.recorder().RecordEvent(h.metricsCtx(ctx), metrics.HarnessEvent{Kind: metrics.EventUserWait, Subject: kind, Duration: time.Since(start)})
+			}
+		}
 		select {
 		case <-leaves:
+			waited()
 			h.dropUI(id)
 			answer, ok := h.answerForUser(ctx, build(id))
 			if ok || h.Away() || ctx.Err() != nil {
 				return answer, ok
 			}
 		case answer := <-waiter:
+			waited()
 			h.vitals.Sign()
 			h.forgetUI(id)
 			return answer, true
 		case <-timer.C:
+			waited()
 			h.dropUI(id)
 			return uiAnswer{}, false
 		case <-ctx.Done():
+			waited()
 			h.dropUI(id)
 			return uiAnswer{}, false
 		}

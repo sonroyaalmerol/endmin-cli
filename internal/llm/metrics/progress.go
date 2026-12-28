@@ -64,9 +64,15 @@ func unitKeyOf(scope CallScope) unitKey {
 	return unitKey{session: scope.SessionID}
 }
 
-type conversationKey struct{ run, session, stage, role string }
+type conversationKey struct {
+	run, session, stage, role string
+	worker                    uint64
+}
 
 func conversationOf(scope CallScope) conversationKey {
+	if scope.Worker != 0 {
+		return conversationKey{worker: scope.Worker}
+	}
 	if scope.SessionID != "" {
 		return conversationKey{session: scope.SessionID}
 	}
@@ -80,6 +86,7 @@ type seenCall struct {
 }
 
 type unitProgress struct {
+	lines       map[uint64]lineOwner
 	started     time.Time
 	edited      bool
 	checked     bool
@@ -121,6 +128,7 @@ func (p *unitProgress) noteTool(scope CallScope, now time.Time, r *ToolRecord) {
 	if !succeeded {
 		return
 	}
+	p.measureOverlap(conversationOf(scope), r)
 	if r.Verifies {
 		p.noteCheck()
 	}

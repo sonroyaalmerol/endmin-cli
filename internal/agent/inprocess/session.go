@@ -587,6 +587,7 @@ func (s *session) recordToolCall(ctx context.Context, call llm.ToolCall, status 
 	s.mu.Unlock()
 	provider, id := metrics.SplitModelRef(model)
 	s.recorder().RecordToolCall(s.scopeContext(ctx), metrics.ToolRecord{
+		ReadLines:   metrics.ReadLines(call.Name, call.Arguments, text),
 		Name:        call.Name,
 		Status:      status,
 		Duration:    time.Since(started),

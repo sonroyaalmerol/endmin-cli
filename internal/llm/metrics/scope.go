@@ -5,6 +5,7 @@ package metrics
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 )
 
@@ -12,11 +13,18 @@ import (
 // out of Sink attributes, where it would be high cardinality, and travels in
 // the context and per-run JSONL envelopes instead.
 type CallScope struct {
+	Worker    uint64 `json:"worker,omitempty"`
 	RunID     string `json:"runId,omitempty"`
 	SessionID string `json:"sessionId,omitempty"`
 	Stage     string `json:"stage,omitempty"`
 	Role      string `json:"role,omitempty"`
 	Operation string `json:"operation,omitempty"`
+}
+
+var nextWorker atomic.Uint64
+
+func WorkerContext(ctx context.Context) context.Context {
+	return WithScope(ctx, CallScope{Worker: nextWorker.Add(1)})
 }
 
 type scopeKey struct{}
@@ -70,6 +78,9 @@ func ScopeFromContext(ctx context.Context) CallScope {
 }
 
 func (s CallScope) merge(over CallScope) CallScope {
+	if over.Worker != 0 {
+		s.Worker = over.Worker
+	}
 	if over.RunID != "" {
 		s.RunID = over.RunID
 	}

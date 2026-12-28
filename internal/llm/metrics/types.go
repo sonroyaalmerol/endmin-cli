@@ -104,6 +104,10 @@ type CallRecord struct {
 }
 
 type ContextBytes struct {
+	Memory      int64 `json:"memory,omitempty"`
+	Working     int64 `json:"working,omitempty"`
+	Source      int64 `json:"source,omitempty"`
+	Offered     int   `json:"offered,omitempty"`
 	System      int64 `json:"system,omitempty"`
 	Schemas     int64 `json:"schemas,omitempty"`
 	Dialogue    int64 `json:"dialogue,omitempty"`
@@ -146,12 +150,15 @@ type CompactionRecord struct {
 // ToolRecord is one tool call made during a turn. An empty model is filled
 // from the last call of the same session or worker.
 type ToolRecord struct {
-	Name        string        `json:"name"`
-	Status      string        `json:"status,omitempty"`
-	Duration    time.Duration `json:"duration"`
-	ResultBytes int64         `json:"resultBytes,omitempty"`
-	Provider    string        `json:"provider,omitempty"`
-	Model       string        `json:"model,omitempty"`
+	ReadLines      []LineDigest  `json:"-"`
+	SharedBytes    int64         `json:"sharedBytes,omitempty"`
+	RecoveredBytes int64         `json:"recoveredBytes,omitempty"`
+	Name           string        `json:"name"`
+	Status         string        `json:"status,omitempty"`
+	Duration       time.Duration `json:"duration"`
+	ResultBytes    int64         `json:"resultBytes,omitempty"`
+	Provider       string        `json:"provider,omitempty"`
+	Model          string        `json:"model,omitempty"`
 	// Skill is the skill a read_skill call read.
 	Skill      string        `json:"skill,omitempty"`
 	Input      uint64        `json:"-"`
@@ -164,6 +171,7 @@ type ToolRecord struct {
 
 // Harness event kinds: what the workflow did to or said of the model's work.
 const (
+	EventUserWait        = "user_wait"
 	EventScopeDrift      = "scope_drift"
 	EventPolicyBlock     = "policy_block"
 	EventHandoffAccepted = "handoff_accepted"
@@ -187,14 +195,15 @@ const (
 // scope drift in a stage or a handoff it refused. Subject is the bounded detail
 // that splits a kind: the outcome, the blocked tool, the stop reason.
 type HarnessEvent struct {
-	Kind         string  `json:"kind"`
-	Subject      string  `json:"subject,omitempty"`
-	Provider     string  `json:"provider,omitempty"`
-	Model        string  `json:"model,omitempty"`
-	Detail       string  `json:"-"`
-	Verification string  `json:"verification,omitempty"`
-	Recovered    bool    `json:"recovered,omitempty"`
-	CostUSD      float64 `json:"costUsd,omitempty"`
+	Duration     time.Duration `json:"duration,omitempty"`
+	Kind         string        `json:"kind"`
+	Subject      string        `json:"subject,omitempty"`
+	Provider     string        `json:"provider,omitempty"`
+	Model        string        `json:"model,omitempty"`
+	Detail       string        `json:"-"`
+	Verification string        `json:"verification,omitempty"`
+	Recovered    bool          `json:"recovered,omitempty"`
+	CostUSD      float64       `json:"costUsd,omitempty"`
 }
 
 // RunInfo is the environment a run works in, recorded once at its start so

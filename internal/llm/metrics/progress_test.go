@@ -196,3 +196,33 @@ func TestFailedCheckLeavesEditsUnverified(t *testing.T) {
 		t.Fatal("failed check marked edits verified")
 	}
 }
+
+func TestReadOverlapSeparatesWorkersAndRecoveryWithoutStoringLines(t *testing.T) {
+	c := metrics.NewCollector()
+	a, b := metrics.WorkerContext(runContext()), metrics.WorkerContext(runContext())
+	read := func(ctx context.Context, text string) {
+		c.RecordToolCall(ctx, metrics.ToolRecord{Name: "read_file", Status: metrics.ToolOK, Input: metrics.InputDigest("file"), ReadLines: metrics.ReadLines("read_file", `{"path":"file"}`, text)})
+	}
+	read(a, "1 old\n2 shared")
+	read(b, "2 shared\n3 other")
+	c.RecordCompaction(b, metrics.CompactionRecord{TokensSaved: 5})
+	read(b, "3 other\n4 changed")
+	var shared, recovered int64
+	for _, e := range c.Events(metrics.CallScope{}) {
+		if e.Kind != "tool" {
+			continue
+		}
+		if strings.Contains(string(e.Data), "other") || strings.Contains(string(e.Data), "2 shared") {
+			t.Fatal("read content persisted")
+		}
+		var r metrics.ToolRecord
+		if err := json.Unmarshal(e.Data, &r); err != nil {
+			t.Fatal(err)
+		}
+		shared += r.SharedBytes
+		recovered += r.RecoveredBytes
+	}
+	if shared != 8 || recovered != 7 || total(c).DuplicateCalls != 0 || total(c).RecoveryReads != 1 {
+		t.Fatalf("shared %d recovered %d tally %+v", shared, recovered, total(c))
+	}
+}

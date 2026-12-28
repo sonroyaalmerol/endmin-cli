@@ -586,8 +586,26 @@ func callRecord(req ChatRequest, response ChatResponse, started time.Time, ttft 
 	return record
 }
 
+func blockBytes(text, open, close string) int64 {
+	var total int64
+	for {
+		_, rest, ok := strings.Cut(text, open)
+		if !ok {
+			return total
+		}
+		body, tail, ok := strings.Cut(rest, close)
+		if !ok {
+			return total
+		}
+		total += int64(len(open) + len(body) + len(close))
+		text = tail
+	}
+}
+
 func contextBytes(req ChatRequest) metrics.ContextBytes {
 	var out metrics.ContextBytes
+	out.Offered = len(req.Tools)
+	files := map[string]bool{}
 	for _, tool := range req.Tools {
 		out.Schemas += int64(len(tool.Name) + len(tool.Description.String()) + len(tool.Parameters))
 	}
@@ -596,12 +614,21 @@ func contextBytes(req ChatRequest) metrics.ContextBytes {
 		size := int64(len(message.Content) + len(message.Images)*ImagePromptBytes)
 		for _, call := range message.ToolCalls {
 			size += int64(len(call.Arguments))
+			if call.Name == "read_file" || call.Name == "code_definition" || call.Name == "review_diff" {
+				files[call.ID] = true
+			}
 		}
+		out.Memory += blockBytes(message.Content, "<persistent-memory>", "</persistent-memory>")
+		working := blockBytes(message.Content, "<working-context run=", "</working-context>")
+		out.Working += working
 		switch message.Role {
 		case "system":
 			out.System += size
 		case "tool":
 			out.ToolResults += size
+			if files[message.ToolCallID] {
+				out.Source += int64(len(message.Content)) - working
+			}
 		default:
 			out.Dialogue += size
 		}

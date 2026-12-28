@@ -750,7 +750,8 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 	record := func(status, text string) {
 		verifies := status == metrics.ToolOK && (check.Result.PassedCheck() || call.Name == RunProgramToolName && NativeCheck(call.Arguments) && CommandSucceeded(text))
 		l.metrics().RecordToolCall(ctx, metrics.ToolRecord{
-			Name: call.Name, Status: status, Duration: time.Since(started), ResultBytes: int64(len(text)),
+			ReadLines: metrics.ReadLines(call.Name, call.Arguments, text),
+			Name:      call.Name, Status: status, Duration: time.Since(started), ResultBytes: int64(len(text)),
 			Provider: l.Model.Provider, Model: l.Model.ID, Skill: SkillOf(call.Name, []byte(call.Arguments)),
 			Input: metrics.InputDigest(call.Arguments), Verifies: verifies,
 		})

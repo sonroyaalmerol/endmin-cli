@@ -23,8 +23,19 @@ func TestCallRecordsSplitTheContextByPart(t *testing.T) {
 	if record.ContextWindow != 20000 || record.ReplyLimit != 10000 {
 		t.Fatalf("recorded window %d and reply %d, want 20000 and 10000", record.ContextWindow, record.ReplyLimit)
 	}
-	want := metrics.ContextBytes{System: 3, Schemas: 2, Dialogue: 9, ToolResults: 6}
+	want := metrics.ContextBytes{Offered: 1, System: 3, Schemas: 2, Dialogue: 9, ToolResults: 6}
 	if got := record.Context; got != want {
 		t.Fatalf("context = %+v, want %+v so reports show what filled the prompt", got, want)
+	}
+}
+
+func TestPromptReportsNestedSectionsWithoutDoubleCounting(t *testing.T) {
+	const memory = "<persistent-memory>rules</persistent-memory>"
+	const working = "<working-context run=\"id\">state</working-context>"
+	got := callRecord(ChatRequest{Messages: []Message{
+		{Role: "system", Content: memory}, {Role: "assistant", ToolCalls: []ToolCall{{ID: "a", Name: "read_file"}}}, {Role: "tool", ToolCallID: "a", Content: "source" + working},
+	}}, ChatResponse{}, time.Now(), 0).Context
+	if got.Memory != int64(len(memory)) || got.Working != int64(len(working)) || got.Source != 6 || got.ToolResults != 6+got.Working {
+		t.Fatalf("breakdown %+v", got)
 	}
 }

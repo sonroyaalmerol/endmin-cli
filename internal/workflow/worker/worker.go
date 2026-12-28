@@ -177,7 +177,7 @@ var ErrNoAgentLoop = errors.New("worker: this session cannot run workers on agen
 // the worker has the same tools, behind the same gate, the user's guidance
 // for its role, and every step goes to feed. The caller finishes the feed, as it may run the loop again.
 func RunLoop(ctx context.Context, agents adapter.AgentLoop, feed *Feed, loop *toolloop.Loop) (spec.StageOutput, error) {
-	ctx = metrics.WithScope(ctx, metrics.CallScope{Stage: string(loop.Stage), Role: feed.role.String(), Operation: "worker_loop"})
+	ctx = metrics.WithScope(metrics.WorkerContext(ctx), metrics.CallScope{Stage: string(loop.Stage), Role: feed.role.String(), Operation: "worker_loop"})
 	own := loop.OnEvent
 	loop.OnEvent = func(event toolloop.LoopEvent) {
 		if own != nil {
