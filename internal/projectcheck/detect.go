@@ -13,6 +13,12 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/programs"
 )
 
+const (
+	nodeTest   = "node-test"
+	npmTest    = "npm-test"
+	pytestTest = "pytest-test"
+)
+
 type Command struct {
 	Dir  string
 	Name string
@@ -51,13 +57,13 @@ func Detect(root string) []Command {
 	}
 	scripts := packageChecks(root)
 	if !slices.ContainsFunc(scripts, func(c Command) bool { return c.Kind == KindTest }) && hasTests(root, "*.test.js", "*.test.cjs", "*.test.mjs") {
-		add(Command{Name: "node-test", Kind: KindTest, Argv: []string{"node", "--test"}})
+		add(Command{Name: nodeTest, Kind: KindTest, Argv: []string{"node", "--test"}})
 	}
 	for _, check := range scripts {
 		add(check)
 	}
 	if exists(filepath.Join(root, "pytest.ini")) || exists(filepath.Join(root, "conftest.py")) || exists(filepath.Join(root, "tests", "conftest.py")) || hasPytestConfig(root) || hasTests(root, "test_*.py", "*_test.py") {
-		add(Command{Name: "pytest-test", Argv: []string{"pytest"}, Kind: "test"})
+		add(Command{Name: pytestTest, Argv: []string{"pytest"}, Kind: "test"})
 	}
 	if exists(filepath.Join(root, "Cargo.toml")) {
 		add(Command{Name: "cargo-build", Argv: []string{"cargo", "build"}, Kind: "build"})
