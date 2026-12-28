@@ -405,3 +405,32 @@ func TestDroppedUserMessagesLeaveTheirWordsAcrossCompactions(t *testing.T) {
 		}
 	}
 }
+
+func TestRecentEditsRetireOnlySupersededReads(t *testing.T) {
+	useSpill(t)
+	history := readHistory(4)
+	history[7].Failed = true
+	history[9].Content += "<working-context run=\"demo\">keep this</working-context>"
+	calls := []llm.ToolCall{{ID: "edit", Name: "edit_file", Arguments: `{"edits":[{"path":"./f0.go"},{"path":"f2.go"},{"path":"f3.go"}]}`}, {ID: "failed", Name: "write", Arguments: `{"path":"f1.go"}`}}
+	results := []llm.Message{{Role: "tool", ToolCallID: "edit", Content: "ok"}, {Role: "tool", ToolCallID: "failed", Failed: true}}
+	out := (contextbudget.Policy{}).AfterEdits(history, calls, results)
+	if !strings.Contains(out[3].Content, "File edited") || savedText(t, out[3].Content) != history[3].Content {
+		t.Fatal("missing recoverable earlier version")
+	}
+	for _, i := range []int{5, 7, 9} {
+		if out[i].Content != history[i].Content {
+			t.Fatalf("lost result %d", i)
+		}
+	}
+	assertPaired(t, out)
+}
+
+func TestCompactionPrefersFilesNamedInTheTask(t *testing.T) {
+	useSpill(t)
+	history := readHistory(7)
+	history[1].Content = "Fix f0.go"
+	out := (contextbudget.Policy{}).Compact(history, contextbudget.MessageBytes(history)-outputBytes/2)
+	if out[3].Content != history[3].Content || !strings.HasPrefix(out[5].Content, contextbudget.CompactedOutput) {
+		t.Fatal("discarded the requested source before unrelated output")
+	}
+}

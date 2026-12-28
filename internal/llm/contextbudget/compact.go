@@ -49,6 +49,7 @@ func (p Policy) Compact(messages []llm.Message, target int) []llm.Message {
 	c.maskOldOutput()
 	c.dropWork(func(t turn) bool { return t.old && !t.failed })
 	c.maskOutput(c.recent, c.newest, routineOutput)
+	c.maskOutput(c.recent, c.newest, relevantOutput)
 	c.maskOutput(c.recent, c.newest, unsolvedFailure)
 	c.dropWork(func(t turn) bool { return t.old })
 	c.dropWork(func(t turn) bool { return t.start != c.newest })
@@ -103,6 +104,7 @@ type outputKind int
 
 const (
 	routineOutput outputKind = iota
+	relevantOutput
 	unsolvedFailure
 )
 
@@ -125,6 +127,8 @@ type turn struct {
 
 type compaction struct {
 	policy   Policy
+	active   map[string]bool
+	task     string
 	original []llm.Message
 	messages []llm.Message
 	calls    map[string]llm.ToolCall
@@ -151,6 +155,8 @@ func (p Policy) begin(messages []llm.Message, target int) *compaction {
 	c.unsolved = unsolvedFailures(messages, c.calls)
 	c.recent = recentTurnStart(messages, recentTurns)
 	c.newest = recentTurnStart(messages, 1)
+	c.active = map[string]bool{}
+	c.prioritize()
 	c.turns = c.splitTurns()
 	for _, t := range c.turns {
 		if t.kind == compactedNote {
@@ -242,6 +248,7 @@ func turnEnd(messages []llm.Message, start int) int {
 
 func (c *compaction) maskOldOutput() {
 	c.maskOutput(0, c.recent, routineOutput)
+	c.maskOutput(0, c.recent, relevantOutput)
 	c.maskOutput(0, c.recent, unsolvedFailure)
 }
 
@@ -270,6 +277,9 @@ func (c *compaction) maskOutput(from, to int, kind outputKind) {
 func (c *compaction) outputKind(i int) outputKind {
 	if c.unsolved[i] {
 		return unsolvedFailure
+	}
+	if c.relevant(i) {
+		return relevantOutput
 	}
 	return routineOutput
 }

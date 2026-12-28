@@ -447,6 +447,10 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 			return output, nil
 		}
 		clipTurnToolResults(results, rawTexts)
+		if prior := l.contextPolicy(ctx).AfterEdits(messages[:from], calls, results); len(prior) > 0 && &prior[0] != &messages[0] {
+			messages = append(prior, results...)
+			l.calibration = l.calibration.Rescaled(contextbudget.PromptTokens(messages, specs))
+		}
 		if len(calls) == 0 || IsWaitOnly(calls) {
 			continue
 		}
@@ -979,8 +983,8 @@ func (l *Loop) compact(ctx context.Context, messages []llm.Message, specs []llm.
 	return messages, nil
 }
 
-func (l *Loop) shrink(ctx context.Context, messages []llm.Message, specs []llm.ToolSpec, target int, trigger string) []llm.Message {
-	policy := contextbudget.Policy{
+func (l *Loop) contextPolicy(ctx context.Context) contextbudget.Policy {
+	return contextbudget.Policy{
 		Source: func(call llm.ToolCall) string {
 			call = l.unwrap(call)
 			return CallSource(call.Name, json.RawMessage(call.Arguments))
@@ -989,6 +993,10 @@ func (l *Loop) shrink(ctx context.Context, messages []llm.Message, specs []llm.T
 			return l.Client.Gate.ToModel(ctx, modelio.Input{ToolResult: true, Source: source, Text: text})
 		},
 	}
+}
+
+func (l *Loop) shrink(ctx context.Context, messages []llm.Message, specs []llm.ToolSpec, target int, trigger string) []llm.Message {
+	policy := l.contextPolicy(ctx)
 	compacted := policy.Compact(messages, target)
 	before, after := contextbudget.PromptTokens(messages, nil), contextbudget.PromptTokens(compacted, nil)
 	if len(compacted) == len(messages) && contextbudget.MessageBytes(compacted) == contextbudget.MessageBytes(messages) {
