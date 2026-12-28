@@ -14,6 +14,7 @@ import (
 )
 
 type Command struct {
+	Dir  string
 	Name string
 	Kind string
 	Argv []string
@@ -48,10 +49,14 @@ func Detect(root string) []Command {
 		}
 		add(Command{Name: "go-test", Argv: []string{"go", "test", "-count=1", "./..."}, Kind: "test"})
 	}
-	for _, check := range packageChecks(root) {
+	scripts := packageChecks(root)
+	if !slices.ContainsFunc(scripts, func(c Command) bool { return c.Kind == KindTest }) && hasTests(root, "*.test.js", "*.test.cjs", "*.test.mjs") {
+		add(Command{Name: "node-test", Kind: KindTest, Argv: []string{"node", "--test"}})
+	}
+	for _, check := range scripts {
 		add(check)
 	}
-	if exists(filepath.Join(root, "pytest.ini")) || exists(filepath.Join(root, "conftest.py")) || exists(filepath.Join(root, "tests", "conftest.py")) || hasPytestConfig(root) {
+	if exists(filepath.Join(root, "pytest.ini")) || exists(filepath.Join(root, "conftest.py")) || exists(filepath.Join(root, "tests", "conftest.py")) || hasPytestConfig(root) || hasTests(root, "test_*.py", "*_test.py") {
 		add(Command{Name: "pytest-test", Argv: []string{"pytest"}, Kind: "test"})
 	}
 	if exists(filepath.Join(root, "Cargo.toml")) {
@@ -70,7 +75,13 @@ func Detect(root string) []Command {
 // Programs are what the project's checks run, installed or not.
 func Programs(root string) []string {
 	var names []string
-	for _, cmd := range Detect(root) {
+	commands := Detect(root)
+	if len(commands) == 0 {
+		if nested, err := Projects(root); err == nil {
+			commands = nested
+		}
+	}
+	for _, cmd := range commands {
 		if !slices.Contains(names, cmd.Argv[0]) {
 			names = append(names, cmd.Argv[0])
 		}

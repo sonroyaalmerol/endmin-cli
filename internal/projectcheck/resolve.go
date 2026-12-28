@@ -12,9 +12,17 @@ import (
 // disambiguate a workspace with several toolchains.
 func List(root string) string {
 	var lines []string
-	for _, cmd := range Detect(root) {
+	projects, err := Projects(root)
+	if err != nil {
+		return err.Error()
+	}
+	for _, cmd := range projects {
 		runner, kind, _ := strings.Cut(cmd.Name, "-")
-		lines = append(lines, fmt.Sprintf("%s (runner=%s kind=%s): %s", cmd.Name, runner, kind, strings.Join(cmd.Argv, " ")))
+		where := ""
+		if cmd.Dir != "" {
+			where = fmt.Sprintf(" dir=%q", cmd.Dir)
+		}
+		lines = append(lines, fmt.Sprintf("%s (runner=%s kind=%s%s): %s", cmd.Name, runner, kind, where, strings.Join(cmd.Argv, " ")))
 	}
 	if len(lines) == 0 {
 		return "No native targets detected. Specify a supported runner or use the project's own command."
@@ -61,6 +69,7 @@ type Selector func(ctx context.Context, req Request) (Selection, error)
 
 // Request describes a native check without accepting executable names or flags.
 type Request struct {
+	Dir       string   `json:"dir,omitempty"`
 	Runner    string   `json:"runner,omitempty"`
 	Kind      string   `json:"kind"`
 	Packages  []string `json:"packages,omitempty"`
@@ -128,6 +137,13 @@ func (args Request) Argv(root string) ([]string, error) {
 	if runner != "" && (args.Race || len(args.Packages) > 0) {
 		return nil, errNeedsGoRunner
 	}
+	if (runner == "python" || runner == "python3") && kind == KindTest {
+		argv := []string{runner, "-m", "unittest", "discover", "-v"}
+		if run != "" {
+			argv = append(argv, "-k", run)
+		}
+		return argv, nil
+	}
 	if runner == "node" && kind == "test" {
 		argv := []string{"node", "--test"}
 		if run != "" {
@@ -155,6 +171,10 @@ func (args Request) Argv(root string) ([]string, error) {
 	}
 	if selected == nil {
 		return nil, fmt.Errorf("no matching %s "+checkForRunner+" %q. %s", kind, runner, List(root))
+	}
+	if selected[0] == "node" {
+		args.Runner = "node"
+		return args.Argv(root)
 	}
 	if selected[0] == "go" {
 		return args.goArgv(root)
