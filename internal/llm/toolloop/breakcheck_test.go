@@ -47,9 +47,9 @@ func assertRestored(t *testing.T, dir string, want []byte) {
 
 func TestBreakCheckReportsABreakTheTestCatches(t *testing.T) {
 	dir, original := breakModule(t)
-	out, err := runBreakCheck(t, dir, `{"path":"calc.go","old":"return a + b","new":"return a - b","run":"TestAdd"}`)
-	if err != nil {
-		t.Fatal(err)
+	got, out := recordBreakCheck(t, dir, breakAdd)
+	if got.Baseline != MutationPassed || got.Mutated != MutationFailed || got.Restoration != RestorationDone || got.Final != MutationPassed {
+		t.Fatalf("mutation = %+v, want a passing baseline, a failing break, a restored file and a passing rerun", got)
 	}
 	if !strings.HasPrefix(out, "caught") || !strings.Contains(out, "Add(2, 3) != 5") {
 		t.Fatalf("break_check on a guarded line = %q, want caught with the failing assertion", out)
@@ -111,6 +111,9 @@ func TestBreakCheckWithNativeRunners(t *testing.T) {
 			if _, err := exec.LookPath(tc.runner); err != nil {
 				t.Skip("native runner not installed")
 			}
+			if tc.runner == "pytest" {
+				t.Setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+			}
 			dir := t.TempDir()
 			for path, body := range map[string]string{tc.path: tc.source, tc.testPath: tc.test} {
 				full := filepath.Join(dir, path)
@@ -142,9 +145,12 @@ func TestBreakCheckDoesNotCreditPreexistingFailures(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "calc.go"), []byte(bad), 0600); err != nil {
 		t.Fatal(err)
 	}
-	out, err := runBreakCheck(t, dir, `{"path":"calc.go","old":"n * 2","new":"n * 3","run":"TestAdd"}`)
-	if err != nil || !strings.HasPrefix(out, "inconclusive: baseline") {
-		t.Fatalf("already failing test credited as a catch: %q %v", out, err)
+	got, out := recordBreakCheck(t, dir, `{"path":"calc.go","old":"n * 2","new":"n * 3","run":"TestAdd"}`)
+	if got.Baseline != MutationFailed || got.Mutated != MutationNotRun || got.Restoration != RestorationNotNeeded || got.Final != MutationNotRun {
+		t.Fatalf("mutation = %+v, want only the failed baseline since no break was applied", got)
+	}
+	if !strings.HasPrefix(out, "inconclusive: baseline") {
+		t.Fatalf("already failing test credited as a catch: %q", out)
 	}
 	assertRestored(t, dir, []byte(bad))
 }
@@ -156,6 +162,9 @@ func recordBreakCheck(t *testing.T, dir, args string) (MutationResult, string) {
 	out, err := tool.Run(t.Context(), json.RawMessage(args))
 	if len(recorded) != 1 {
 		t.Fatalf("recorded %d mutations (%q, %v), want one for one break_check", len(recorded), out, err)
+	}
+	if (err != nil) != (recorded[0].Restoration == RestorationFailed) {
+		t.Fatalf("restoration = %v, error = %v", recorded[0].Restoration, err)
 	}
 	return recorded[0], out
 }
@@ -169,26 +178,6 @@ func replaceBreakTest(t *testing.T, dir, onFailure string) {
 }
 
 const breakAdd = `{"path":"calc.go","old":"return a + b","new":"return a - b","run":"TestAdd"}`
-
-func TestBreakCheckRecordsACaughtBreakWithItsFinalRerun(t *testing.T) {
-	dir, _ := breakModule(t)
-	got, _ := recordBreakCheck(t, dir, breakAdd)
-	if got.Baseline != MutationPassed || got.Mutated != MutationFailed || got.Restoration != RestorationDone || got.Final != MutationPassed {
-		t.Fatalf("mutation = %+v, want a passing baseline, a failing break, a restored file and a passing rerun", got)
-	}
-}
-
-func TestBreakCheckRecordsThatABaselineFailureAppliedNoBreak(t *testing.T) {
-	dir, _ := breakModule(t)
-	if err := os.WriteFile(filepath.Join(dir, "tripped"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	replaceBreakTest(t, dir, "")
-	got, _ := recordBreakCheck(t, dir, breakAdd)
-	if got.Baseline != MutationFailed || got.Mutated != MutationNotRun || got.Restoration != RestorationNotNeeded || got.Final != MutationNotRun {
-		t.Fatalf("mutation = %+v, want only the failed baseline since no break was applied", got)
-	}
-}
 
 func TestBreakCheckReportsAFinalRerunThatFails(t *testing.T) {
 	dir, _ := breakModule(t)
