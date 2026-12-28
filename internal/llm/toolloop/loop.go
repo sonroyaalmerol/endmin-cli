@@ -143,6 +143,7 @@ type Loop struct {
 	// which a full check of the workspace runs too.
 	TouchedProjects func(context.Context) []projectcheck.Command
 	OnMutation      func(MutationResult)
+	OnDelivered     func(llm.ToolCall, string)
 	// OnEvent receives each step of the run as it happens, for live display.
 	OnEvent   func(LoopEvent)
 	OnAccount func(provider, from, to, reason string)
@@ -447,6 +448,13 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 			return output, nil
 		}
 		clipTurnToolResults(results, rawTexts)
+		if l.OnDelivered != nil {
+			for i, result := range results {
+				if !result.Failed && result.Content == rawTexts[i] {
+					l.OnDelivered(calls[i], result.Content)
+				}
+			}
+		}
 		if prior := l.contextPolicy(ctx).AfterEdits(messages[:from], calls, results); len(prior) > 0 && &prior[0] != &messages[0] {
 			messages = append(prior, results...)
 			l.calibration = l.calibration.Rescaled(contextbudget.PromptTokens(messages, specs))

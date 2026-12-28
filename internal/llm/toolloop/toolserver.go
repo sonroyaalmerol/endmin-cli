@@ -90,6 +90,9 @@ func (s *ToolServer) Call(ctx context.Context, name string, args json.RawMessage
 		s.finish(&out.output, nil)
 		return mcp.Result{Text: "Report accepted. End your turn."}, nil
 	}
+	if s.loop.OnDelivered != nil && !out.failed && out.text == out.raw {
+		s.loop.OnDelivered(call, out.text)
+	}
 	return mcp.Result{Text: out.text, Images: out.images}, nil
 }
 
