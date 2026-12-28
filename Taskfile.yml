@@ -45,18 +45,19 @@ tasks:
     cmds: [go test -count=1 -tags acpcheck ./...]
 
   test:go-git:
-    desc: Test all with go-git alone, then the Git packages with the git program
+    desc: Run ACP checks with go-git, then check default and CLI behavior
     cmds:
-      - ENDMIN_GIT=go go test -count=1 ./...
+      - ENDMIN_GIT=go go test -count=1 -tags acpcheck ./...
+      - go test -count=1 ./internal/base/borrow
+      - ENDMIN_GIT= go test -count=1 -run '^TestTidyPacksWhatNoEditNeedsAndGoneProjects$' ./internal/git/snapshots
       - ENDMIN_GIT=cli go test -count=1 ./internal/git/...
 
   ci:
     desc: Run the host build and CI checks
     cmds:
-      - task: build
       - task: spec
+      - go build -ldflags="-s -w" ./cmd/endmin
       - task: vet
-      - task: test
       - task: test:go-git
 
   snapshot:

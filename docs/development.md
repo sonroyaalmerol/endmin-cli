@@ -150,7 +150,7 @@ One limit: a random string with nothing around it to say what it is, such as a b
 
 ## Testing
 
-With Task v3 installed, run `task ci` for the same build, vet and test commands as the Linux and Windows jobs. Run `task --list` for individual checks.
+With Task v3 installed, run `task ci` for the same build, vet and test commands as the Linux and Windows jobs. The CI host build uses the same build tags and paths as vet so Go can reuse compiled dependencies. CI runs the full suite once with ACP checks and `ENDMIN_GIT=go`. Focused runs cover the disabled borrow guard, default snapshot packing and the Git CLI. The full suite checks sandbox boundaries on Linux and Windows. A separate job checks them on macOS. Run `task --list` for individual checks.
 
 Use `task compact` with GoReleaser v2 for a smaller local binary. It clears `dist/`, uses the release settings and writes a snapshot version. Release builds strip debug information and disable inlining in third-party packages to save space. The standard library and endmin keep inlining. Use `task build` for a stripped local binary with normal inlining and `task debug` for debugging.
 
