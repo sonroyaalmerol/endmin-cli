@@ -11,7 +11,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 var (
@@ -53,6 +55,15 @@ func TestLiveEvaluations(t *testing.T) {
 	if price, known := modelsdev.Default().Info(ref.Provider, ref.ID); !known || price.CostIn <= 0 {
 		t.Logf("%s has no known price, so only -turn-cap bounds its runs", *liveModel)
 	}
+	keys := llm.KeyResolver{AgentDir: *liveAgentDir}
+	if *liveAgentDir != "" {
+		saved, err := settings.Open(*liveAgentDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { testkit.Must(t, saved.Close()) })
+		keys.Secrets = saved
+	}
 	offlineGo(t)
 	t.Setenv("ENDMIN_DIR", t.TempDir())
 	passed, ran := 0, []string{}
@@ -72,7 +83,7 @@ func TestLiveEvaluations(t *testing.T) {
 				if scenario.window > 0 {
 					models.ContextWindows = map[string]int{*liveModel: scenario.window}
 				}
-				in := implementation{model: *liveModel, dir: repository(t, scenario.task.files), models: models, keys: llm.KeyResolver{AgentDir: *liveAgentDir}}
+				in := implementation{model: *liveModel, dir: repository(t, scenario.task.files), models: models, keys: keys}
 				used, err := evaluate(t, in, scenario.task, caps{turns: *liveTurnCap, dollars: *liveCostCap, pricing: modelsdev.Live{}})
 				ran = append(ran, scenario.task.name)
 				totals := used.tally
