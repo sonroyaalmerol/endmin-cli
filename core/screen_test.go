@@ -289,11 +289,14 @@ func TestNoAnswerMeansHidden(t *testing.T) {
 		if got := f.callTool(t, "read_file", map[string]any{"path": ".env"}); strings.Contains(got, "tr0ub4dor") {
 			t.Fatalf("the model got:\n%s", got)
 		}
-		f.host.ui.mu.Lock()
 		var id string
-		for id = range f.host.ui.wait {
-		}
-		f.host.ui.mu.Unlock()
+		testkit.WaitFor(t, 5*time.Second, func() bool {
+			f.host.ui.mu.Lock()
+			defer f.host.ui.mu.Unlock()
+			for id = range f.host.ui.wait {
+			}
+			return id != ""
+		}, "the question to be asked")
 		if err := f.host.RespondUI(id, allowOne, true); err != nil {
 			t.Fatal(err)
 		}
