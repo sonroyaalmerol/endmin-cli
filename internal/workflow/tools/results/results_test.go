@@ -70,3 +70,21 @@ func TestLongLineQueryKeepsMatch(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestCompareLogs(t *testing.T) {
+	var h results.History
+	scope := results.Scope{Run: "a", Allowed: func(tool string) bool { return tool == "logs" }}
+	h.Add(scope, "logs", "api 502 request=1234\nqueue stopped", false)
+	h.Add(scope, "logs", "2026-12-27T12:34:00Z api 502 request=1235\napi 503\n2026-12-27T12:35:00Z api 502 request=1236", false)
+	h.Add(scope, "other", "hidden", false)
+	read := h.Tools(func() results.Scope { return scope })[1].Run
+	got, err := read(t.Context(), []byte(`{"id":"obs2","logs":true,"compare":"obs1"}`))
+	for _, want := range []string{"3 patterns", "count=2 before=1 lines=1..3 time=2026-12-27T12:34:00Z..2026-12-27T12:35:00Z", "count=0 before=1 queue stopped", "count=1 before=0 lines=2..2 api 503"} {
+		if err != nil || !strings.Contains(got, want) {
+			t.Errorf("want %q in %q (%v)", want, got, err)
+		}
+	}
+	if got, err = read(t.Context(), []byte(`{"id":"obs2","logs":true,"compare":"obs3"}`)); err == nil {
+		t.Fatal(got)
+	}
+}

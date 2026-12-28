@@ -75,8 +75,9 @@ func (h *History) visible(scope Scope) []record {
 }
 
 var (
+	errUnavailable    = errors.New("observation unavailable in this run")
 	searchDescription = prompt.New("results/search", "Search recent tool output in this run before repeating an investigation. Filter by literal query, tool or failed status. Newest first. Pass an observation id to {{tool \"read_result\"}}. Earlier results may be stale.")
-	readDescription   = prompt.New("results/read", "Read historical output by id from {{tool \"history_search\"}}. Use a start line, numbered as that search reports it, or tail, a literal query with surrounding context lines, or a top-level JSON field. This does not refresh evidence.")
+	readDescription   = prompt.New("results/read", "Read historical output by id from {{tool \"history_search\"}}. Use a start line, numbered as that search reports it, or tail, a literal query with surrounding context lines, or a top-level JSON field. Set logs to group repeated lines with counts and first and last occurrences. Optionally compare against an earlier observation id. This does not refresh evidence.")
 )
 
 func (h *History) Tools(scope func() Scope) []toolloop.Tool {
@@ -119,22 +120,31 @@ func (h *History) Tools(scope func() Scope) []toolloop.Tool {
 			}
 			return base.ClipBytes(out.String(), response), nil
 		}},
-		{ToolSpec: llm.ToolSpec{Name: Read, Description: readDescription.Text(), Parameters: json.RawMessage(`{"type":"object","required":["id"],"additionalProperties":false,"properties":{"id":{"type":"string"},"start":{"type":"integer","minimum":1},"tail":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":200},"query":{"type":"string"},"context":{"type":"integer","minimum":0,"maximum":10},"field":{"type":"string"}}}`)}, Parallel: true, Run: func(_ context.Context, args json.RawMessage) (string, error) {
+		{ToolSpec: llm.ToolSpec{Name: Read, Description: readDescription.Text(), Parameters: json.RawMessage(`{"type":"object","required":["id"],"additionalProperties":false,"properties":{"id":{"type":"string"},"start":{"type":"integer","minimum":1},"tail":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":200},"query":{"type":"string"},"context":{"type":"integer","minimum":0,"maximum":10},"field":{"type":"string"},"logs":{"type":"boolean"},"compare":{"type":"string"}}}`)}, Parallel: true, Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			p := selection{Limit: 50}
 			if err := toolloop.DecodeArgs(args, &p); err != nil {
 				return "", err
 			}
-			for _, r := range h.visible(scope()) {
+			items := h.visible(scope())
+			if p.Logs && p.ID != "" && p.ID != p.Compare {
+				return p.logs(ctx, items)
+			}
+			if p.Compare != "" || p.ID == "" {
+				return "", errors.New("supply an id and use compare only with logs and a different id")
+			}
+			for _, r := range items {
 				if r.id == p.ID {
 					return p.read(r.text)
 				}
 			}
-			return "", errors.New("observation unavailable in this run")
+			return "", errUnavailable
 		}},
 	}
 }
 
 type selection struct {
+	Logs    bool   `json:"logs"`
+	Compare string `json:"compare"`
 	ID      string `json:"id"`
 	Start   *int   `json:"start"`
 	Tail    bool   `json:"tail"`
