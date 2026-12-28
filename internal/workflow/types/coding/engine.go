@@ -407,10 +407,13 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		if lines, small := e.smallChange(ctx, p.RunID); small {
 			return adapter.ToolResult{Text: fmt.Sprintf(RefineSkippedFmt, lines)}, nil
 		}
-		pass := e.watchPass(ctx, p.RunID)
-		res, err := e.impl.Refine(ctx, p, onUpdate)
-		changed := pass.Done(ctx)
 		assignment := RefineInstructions + "\n" + p.Focus
+		pass, err := e.startPass(ctx, p.RunID, assignment)
+		if err != nil {
+			return adapter.ToolResult{}, err
+		}
+		res, err := e.impl.Refine(ctx, p, onUpdate)
+		changed, err := e.finishPass(ctx, p.RunID, pass, &res, err)
 		if err == nil && !res.IsError {
 			err = e.reviewPass(ctx, p.RunID, assignment, changed, &res, onUpdate)
 			res.Text += passChanged(changed) + e.builtLeft(ctx, changed)
@@ -456,23 +459,17 @@ func (e *Engine) implementPass(ctx context.Context, p ImplementParams, onUpdate 
 		p.Prompt += e.preparePrograms(ctx)
 		baseline = e.beginRun(ctx, p.RunID)
 	}
-	pass := e.watchPass(ctx, p.RunID)
+	pass, err := e.startPass(ctx, p.RunID, p.Prompt)
+	if err != nil {
+		return adapter.ToolResult{}, nil, err
+	}
 	res, err := e.impl.Execute(ctx, p, onUpdate)
-	changed := pass.Done(ctx)
+	changed, err := e.finishPass(ctx, p.RunID, pass, &res, err)
 	if err == nil && baseline != nil {
 		res.Text += fmt.Sprintf(baselineFailedFmt, baseline)
 	}
 	if err == nil && p.RunID != "" {
 		res.Text += e.checkPlanned(ctx, p.RunID)
-	}
-	if p.RunID != "" && len(changed) > 0 && (err != nil || res.IsError) {
-		_, saveErr := e.store.UpdateState(p.RunID, func(s *workflow.State) {
-			s.PassReviewFiles = mergeSorted(s.PassReviewFiles, changed)
-			if s.PassReviewPending == "" {
-				s.PassReviewPending = PassReviewWaiting
-			}
-		})
-		err = errors.Join(err, saveErr)
 	}
 	if err == nil && !res.IsError {
 		err = e.reviewPass(ctx, p.RunID, p.Prompt, changed, &res, onUpdate)
@@ -618,6 +615,13 @@ func (e *Engine) OnResume(ctx context.Context, ev adapter.ResumeEvent) bool {
 			e.host.SetStatus(workflow.StatusKey, workflow.StatusEscalated(marker.ID))
 		}
 		return false
+	}
+	if saved.Stage == workflow.StageExecute && !ev.Reattached {
+		saved, err = e.reconcileWorker(ctx, marker.ID, saved)
+		if err != nil {
+			e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyResumeReadFmt, err))
+			return false
+		}
 	}
 	m2 := marker
 	m2.Stage = saved.Stage

@@ -28,6 +28,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/migrate"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/changes"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/legacyimport"
 )
 
@@ -360,7 +361,17 @@ func (s Store) createRunDir() (string, string, error) {
 	return "", "", errors.New("could not allocate unique run directory")
 }
 
+type WorkerPass struct {
+	Assignment   string           `json:"assignment"`
+	Before       changes.Snapshot `json:"before"`
+	Stop         string           `json:"stop,omitempty"`
+	Changed      []string         `json:"changed,omitempty"`
+	RecentTools  string           `json:"recentTools,omitempty"`
+	Verification string           `json:"verification,omitempty"`
+}
+
 type State struct {
+	Worker            *WorkerPass               `json:"worker,omitempty"`
 	SessionID         string                    `json:"sessionId"`
 	Stage             int                       `json:"stage"`
 	Attempt           int                       `json:"attempt,omitempty"`
@@ -475,6 +486,12 @@ func (st State) clone() State {
 	if st.Jump != nil {
 		jump := *st.Jump
 		st.Jump = &jump
+	}
+	if st.Worker != nil {
+		worker := *st.Worker
+		worker.Before.Prints = maps.Clone(worker.Before.Prints)
+		worker.Changed = slices.Clone(worker.Changed)
+		st.Worker = &worker
 	}
 	st.FastTouched = slices.Clone(st.FastTouched)
 	st.PassReviewFiles = slices.Clone(st.PassReviewFiles)

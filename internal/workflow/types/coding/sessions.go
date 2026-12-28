@@ -3,19 +3,24 @@ package coding
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	projectfiles "github.com/sonroyaalmerol/endmin-cli/internal/workflow/changes"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/kept"
 )
 
 func (e *Engine) presetFor(cur *specpkg.Current) specpkg.Preset {
@@ -748,4 +753,119 @@ func (e *Engine) nextAttempt(id string) (int, error) {
 		return 0, err
 	}
 	return saved.Attempt + 1, nil
+}
+
+func (e *Engine) startPass(ctx context.Context, run, assignment string) (kept.Pass, error) {
+	pass := e.watchPass(ctx, run)
+	if run == "" {
+		return pass, nil
+	}
+	before := pass.Snapshot(ctx)
+	_, err := e.store.UpdateState(run, func(s *workflow.State) {
+		s.Worker = &workflow.WorkerPass{Assignment: assignment, Before: before}
+	})
+	return pass, err
+}
+
+func (e *Engine) finishPass(ctx context.Context, run string, pass kept.Pass, res *adapter.ToolResult, callErr error) ([]string, error) {
+	if run == "" {
+		return nil, callErr
+	}
+	inspect, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	changed, err := pass.Finish(inspect)
+	if err != nil {
+		return changed, errors.Join(callErr, err)
+	}
+	stop := workerStop(*res, callErr)
+	var check string
+	if stop != "submitted" {
+		if summary := e.evidence.Verification(inspect, run); len(summary) > 0 {
+			check = summary[0]
+		}
+	}
+	_, err = e.store.UpdateState(run, func(s *workflow.State) {
+		if s.Worker == nil {
+			return
+		}
+		s.Worker.Stop = stop
+		s.Worker.Verification = check
+		s.Worker.RecentTools, _ = res.Details[detailRecentTools].(string)
+		s.Worker.Changed = changed
+		if len(changed) > 0 {
+			holdChanges(s, res.Details[detailUnsubmitted] != true)
+		}
+	})
+	if stop != "submitted" && len(changed) > 0 {
+		res.Text += passChanged(changed) + "\nThese edits still require review. Recheck the current files and continue only unfinished work."
+		if check != "" {
+			res.Text += "\n" + check
+		}
+	}
+	return changed, errors.Join(callErr, err)
+}
+
+func holdChanges(s *workflow.State, retry bool) {
+	s.PassReviewFiles = mergeSorted(s.PassReviewFiles, s.Worker.Changed)
+	if retry {
+		s.PassReviewMissed = s.Worker.Assignment
+	}
+	if s.PassReviewPending == "" {
+		s.PassReviewPending = PassReviewWaiting
+	}
+}
+
+func workerStop(res adapter.ToolResult, err error) string {
+	switch {
+	case err == nil && !res.IsError:
+		return "submitted"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.Is(err, context.DeadlineExceeded) || res.Details["killed"] == true:
+		return "execution timeout"
+	case errors.Is(err, toolloop.ErrMaxTurns):
+		return "turn budget exhausted"
+	case res.Details[detailUnsubmitted] == true:
+		return "missing report"
+	case res.Details[DetailNoModel] == true:
+		return "model unavailable"
+	case err == nil && strings.Contains(res.Text, "Implementation blocked:"):
+		return "blocked"
+	}
+	if err == nil {
+		err = errors.New(res.Text)
+	}
+	if failover.IsContextOverflow(err) {
+		return "context overflow"
+	}
+	if kind := failover.Classify(err); kind != failover.None {
+		return failover.Label(kind)
+	}
+	return "failed"
+}
+
+func (e *Engine) reconcileWorker(ctx context.Context, run string, saved workflow.State) (workflow.State, error) {
+	worker := saved.Worker
+	if worker == nil || worker.Stop != "" {
+		return saved, nil
+	}
+	var files []string
+	if worker.Before.Prints != nil {
+		var err error
+		files, err = projectfiles.Since(ctx, e.host.Cwd(), worker.Before)
+		if err != nil {
+			return saved, err
+		}
+	}
+	return e.store.UpdateState(run, func(s *workflow.State) {
+		if s.Worker == nil || s.Worker.Stop != "" {
+			return
+		}
+		s.Worker.Stop = "interrupted"
+		s.Worker.Changed = files
+		if len(files) > 0 {
+			holdChanges(s, true)
+			s.PassReviewPending += "\nThe daemon stopped during the pass. Verify which changes belong to the task before committing."
+		}
+	})
 }

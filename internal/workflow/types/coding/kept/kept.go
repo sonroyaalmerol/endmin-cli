@@ -169,7 +169,26 @@ func (k Keeper) Watch(ctx context.Context, run string) Pass {
 }
 
 // Done adds the files the pass changed to the run's touched note.
-func (w Pass) Done(ctx context.Context) (changed []string) {
+func (w Pass) Done(ctx context.Context) []string {
+	changed, err := w.Finish(ctx)
+	if err != nil {
+		w.k.Host.Notify(spec.LevelWarning, strings.TrimSpace(fmt.Sprintf(touchedFailedFmt, err)))
+	}
+	return changed
+}
+
+func (w Pass) Snapshot(ctx context.Context) projectfiles.Snapshot {
+	if w.run == "" {
+		return projectfiles.Snapshot{}
+	}
+	head, err := git.Open(w.k.Host.Cwd()).Head(ctx)
+	if err != nil {
+		return projectfiles.Snapshot{Prints: w.before}
+	}
+	return projectfiles.Snapshot{Head: head, Prints: w.before}
+}
+
+func (w Pass) Finish(ctx context.Context) (changed []string, err error) {
 	if w.run == "" {
 		return
 	}
@@ -193,10 +212,7 @@ func (w Pass) Done(ctx context.Context) (changed []string) {
 		}
 	}
 	slices.Sort(changed)
-	if err := w.k.writeTouched(w.run, touched); err != nil {
-		w.k.Host.Notify(spec.LevelWarning, strings.TrimSpace(fmt.Sprintf(touchedFailedFmt, err)))
-	}
-	return changed
+	return changed, w.k.writeTouched(w.run, touched)
 }
 
 // Touched are the files the run's passes changed, or nil when it has no note.

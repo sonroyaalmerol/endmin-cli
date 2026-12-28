@@ -176,7 +176,7 @@ type passInput struct {
 	deadline        time.Duration
 }
 
-func (w *Worker) pass(ctx context.Context, in passInput, onUpdate adapter.Update) (adapter.ToolResult, error) {
+func (w *Worker) pass(ctx context.Context, in passInput, onUpdate adapter.Update) (out adapter.ToolResult, err error) {
 	host, store, runner := w.deps.Host, w.deps.Store, w.deps.Runner
 	var addDirs []string
 	if host != nil {
@@ -202,6 +202,17 @@ func (w *Worker) pass(ctx context.Context, in passInput, onUpdate adapter.Update
 		result     ImplementResult
 		lastRunErr error
 	)
+	defer func() {
+		if feed != nil {
+			if out.Details == nil {
+				out.Details = map[string]any{}
+			}
+			out.Details[DetailRecentTools] = feed.RecentTools()
+			if result.Killed {
+				out.Details["killed"] = true
+			}
+		}
+	}()
 	pass := w.deps.Rules.Begin(ctx, rulesID, cwd, in.said...)
 	checked := NewProjectChecked(ctx, cwd)
 	if w.PriorFailures != nil {
