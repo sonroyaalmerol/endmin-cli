@@ -93,7 +93,9 @@ func (h *Host) gitInit(ctx context.Context) error {
 		question += "\n\nThese files may hold secrets, which would stay in the history for good:\n" + undo.Listed(private)
 		options = []string{gitInitWithout, gitInitWith, gitInitNo}
 	}
-	answer, ok := h.Select(ctx, question, options)
+	var answer string
+	var ok bool
+	h.changes.AskOpen(func() { answer, ok = h.Select(ctx, question, options) })
 	if !ok || answer == gitInitNo || !slices.Contains(options, answer) {
 		return nil
 	}

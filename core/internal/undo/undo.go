@@ -94,11 +94,13 @@ type ChangeLog struct {
 	workspace *snapshots.Workspace
 	prepare   sync.Once
 	prepared  atomic.Pointer[chan struct{}]
-	asking    sync.Mutex
+	asking    asking
 }
 
 func NewChangeLog(host Host) *ChangeLog {
-	return &ChangeLog{host: host}
+	c := &ChangeLog{host: host}
+	c.asking.changed.L = &c.asking.mu
+	return c
 }
 
 func (c *ChangeLog) Recorded(ctx context.Context) *snapshots.Workspace {
@@ -221,10 +223,10 @@ func (c *ChangeLog) recordChanges(ctx context.Context, tool string, args json.Ra
 
 func (c *ChangeLog) RequestChange(name string) {
 	c.host.Spawn(func() {
-		if !c.asking.TryLock() {
+		if !c.BeginAsk() {
 			return
 		}
-		defer c.asking.Unlock()
+		defer c.EndAsk()
 		ctx := c.host.UserContext()
 		if err := c.answerChange(ctx, name); err != nil && ctx.Err() == nil {
 			c.host.EmitError(c.host.SessionID(), err.Error())
@@ -232,15 +234,15 @@ func (c *ChangeLog) RequestChange(name string) {
 	})
 }
 
-func (c *ChangeLog) BeginAsk() bool { return c.asking.TryLock() }
-func (c *ChangeLog) EndAsk()        { c.asking.Unlock() }
+func (c *ChangeLog) BeginAsk() bool { return c.asking.begin() }
+func (c *ChangeLog) EndAsk()        { c.asking.set(askIdle) }
+func (c *ChangeLog) Idle() bool     { return c.asking.idle() }
 
-func (c *ChangeLog) Idle() bool {
-	if !c.asking.TryLock() {
-		return false
-	}
-	c.asking.Unlock()
-	return true
+// AskOpen runs show, which has a question open until it returns.
+func (c *ChangeLog) AskOpen(show func()) {
+	c.asking.set(askOpen)
+	defer c.asking.set(askWorking)
+	show()
 }
 
 func (c *ChangeLog) answerChange(ctx context.Context, name string) error {
@@ -257,7 +259,7 @@ func (c *ChangeLog) answerChange(ctx context.Context, name string) error {
 		if err != nil {
 			return err
 		}
-		c.host.Editor(ctx, "Changes for "+requestName(edit), diff)
+		c.AskOpen(func() { c.host.Editor(ctx, "Changes for "+requestName(edit), diff) })
 		return nil
 	}
 	if c.host.Busy() {
@@ -322,7 +324,9 @@ func (c *ChangeLog) askChange(ctx context.Context, workspace *snapshots.Workspac
 		about = append(about, "Note: "+note+".")
 	}
 	title := fmt.Sprintf(words.title, requestName(made.Edit), Ago(time.Since(made.Edit.At))) + "\n\n" + strings.Join(about, "\n\n")
-	answer, ok := c.host.Select(ctx, title, options)
+	var answer string
+	var ok bool
+	c.AskOpen(func() { answer, ok = c.host.Select(ctx, title, options) })
 	if !ok || answer == changesNo || !slices.Contains(options, answer) {
 		return nil, false, nil
 	}
