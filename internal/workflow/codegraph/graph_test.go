@@ -884,3 +884,25 @@ func TestBuildStopsWhenItsContextIsCancelled(t *testing.T) {
 		t.Fatalf("err = %v, want context.Canceled from the package walk", err)
 	}
 }
+
+func TestPathFollowsCallsToADistantSymbol(t *testing.T) {
+	t.Parallel()
+	graph := buildFixture(t)
+	steps, err := graph.Path("fixmod/a.TestRun", "fixmod/b.Scale")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, len(steps))
+	for i, step := range steps {
+		got[i] = step.Edge + ":" + step.Decl.Name
+	}
+	if want := []string{":TestRun", "exact:Run", "exact:Scale"}; !slices.Equal(got, want) {
+		t.Fatalf("path = %v, want %v", got, want)
+	}
+	if back, err := graph.Path("fixmod/b.Scale", "fixmod/a.TestRun"); err != nil || back != nil {
+		t.Fatalf("reverse path = %v (%v), want none", back, err)
+	}
+	if _, err := graph.Path("fixmod/a.Run", "missingSymbol"); !errors.Is(err, ErrNoCodeMatch) {
+		t.Fatalf("unknown target answered %v", err)
+	}
+}

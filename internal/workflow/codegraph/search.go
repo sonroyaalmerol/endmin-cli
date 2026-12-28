@@ -1,11 +1,13 @@
 package codegraph
 
 import (
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -80,6 +82,71 @@ func (g *Graph) Callers(sym string, depth int) ([]Decl, error) {
 
 func (g *Graph) Callees(sym string, depth int) ([]Decl, error) {
 	return g.walk(sym, depth, func(id string) []int { return g.out[id] })
+}
+
+type Step struct {
+	Decl Decl
+	Edge string
+}
+
+// Path is a shortest chain of calls from one symbol to another, or nil.
+func (g *Graph) Path(from, to string) ([]Step, error) {
+	starts, ends := g.resolve(from), g.resolve(to)
+	for sym, found := range map[string][]int{from: starts, to: ends} {
+		if len(found) == 0 {
+			return nil, fmt.Errorf("%w: %s", ErrNoCodeMatch, sym)
+		}
+	}
+	const start = -1
+	before := make(map[int]int, len(starts))
+	queue := slices.Clone(starts)
+	for _, idx := range starts {
+		before[idx] = start
+	}
+	for len(queue) > 0 {
+		at := queue[0]
+		queue = queue[1:]
+		if slices.Contains(ends, at) {
+			var steps []Step
+			for ; at != start; at = before[at] {
+				step := Step{Decl: g.Decls[at]}
+				if prev := before[at]; prev != start {
+					step.Edge = g.edgeLabel(g.Decls[prev].ID, step.Decl.ID)
+				}
+				steps = append(steps, step)
+			}
+			slices.Reverse(steps)
+			return steps, nil
+		}
+		for _, next := range g.out[g.Decls[at].ID] {
+			if _, seen := before[next]; !seen {
+				before[next] = at
+				queue = append(queue, next)
+			}
+		}
+	}
+	return nil, nil
+}
+
+func (g *Graph) edgeLabel(from, to string) string {
+	i, _ := slices.BinarySearchFunc(g.Edges, Edge{From: from, To: to}, func(a, b Edge) int {
+		return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To))
+	})
+	if i < len(g.Edges) && g.Edges[i].From == from && g.Edges[i].To == to {
+		return g.Edges[i].Label
+	}
+	return EdgeHeuristic
+}
+
+func FormatPath(steps []Step) string {
+	lines := make([]string, len(steps))
+	for i, step := range steps {
+		lines[i] = FormatDecl(step.Decl)
+		if step.Edge != "" {
+			lines[i] = "calls (" + step.Edge + ") " + lines[i]
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (g *Graph) walk(sym string, depth int, neighbors func(string) []int) ([]Decl, error) {

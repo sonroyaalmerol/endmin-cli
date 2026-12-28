@@ -41,6 +41,7 @@ const (
 	CodeSymbolsSchema    = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":200},"limit":{"type":"integer","minimum":1,"maximum":100}}}`
 	CodeDefinitionSchema = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"body":{"type":"boolean"}}}`
 	CodeGraphSchema      = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"depth":{"type":"integer","minimum":1,"maximum":5}}}`
+	CodeCalleesSchema    = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"depth":{"type":"integer","minimum":1,"maximum":5},"to":{"type":"string","minLength":1,"maxLength":300}}}`
 	CodeImpactSchema     = `{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"symbols":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"diff":{"type":"boolean"}}}`
 
 	ErrCodeNoStage      = "The code graph tools need an active workflow run for their working directory."
@@ -57,6 +58,7 @@ const (
 	ErrGetSymbolsKinds  = "get_symbols kinds must be func, method or type"
 	ErrGetSymbolsHidden = "Hidden paths such as .git are out of scope."
 
+	noCallPathFmt          = "The graph has no chain of calls from %s to %s. Calls through interfaces or reflection may be missing."
 	sourcePrefix           = "tools/codegraph/"
 	defaultHits            = 20
 	maxDiffBytes           = 2 << 20
@@ -81,7 +83,7 @@ var definitions = []definition{
 	{name: CodeSymbolsTool, label: CodeSymbolsLabel, description: prompt.New(sourcePrefix+CodeSymbolsTool, "Search the static code graph for declarations whose name or id starts with, or contains, the query. Returns file, line span, kind and symbol id."), schema: CodeSymbolsSchema, run: CodeSymbols},
 	{name: CodeDefinitionTool, label: CodeDefinitionLabel, description: prompt.New(sourcePrefix+CodeDefinitionTool, "Resolve a symbol to its declaration with file and line span from the static code graph. Accepts a bare name, pkg.Func, pkg.Type.Method, file.go:Type.Method or a full declaration id. With body true it also returns the declaration's source lines: read one function this way instead of its whole file."), schema: CodeDefinitionSchema, run: CodeDefinition},
 	{name: CodeCallersTool, label: CodeCallersLabel, description: prompt.New(sourcePrefix+CodeCallersTool, "List the transitive callers of a symbol from the static code graph, up to depth {{.MaxGraphDepth}}. Every edge is labelled exact or heuristic."), schema: CodeGraphSchema, run: CodeCallers},
-	{name: CodeCalleesTool, label: CodeCalleesLabel, description: prompt.New(sourcePrefix+CodeCalleesTool, "List the transitive callees of a symbol from the static code graph, up to depth {{.MaxGraphDepth}}. Every edge is labelled exact or heuristic."), schema: CodeGraphSchema, run: CodeCallees},
+	{name: CodeCalleesTool, label: CodeCalleesLabel, description: prompt.New(sourcePrefix+CodeCalleesTool, "List the transitive callees of a symbol from the static code graph, up to depth {{.MaxGraphDepth}}. Give to, another symbol, for a shortest chain of calls that reaches it at any depth instead. Every edge is labelled exact or heuristic."), schema: CodeCalleesSchema, run: CodeCallees},
 	{name: CodeImpactTool, label: CodeImpactLabel, description: prompt.New(sourcePrefix+CodeImpactTool, "Estimate the declarations, packages and tests affected by files, symbols or the pending diff (git diff HEAD). Uses reverse call edges and labels the graph precision."), schema: CodeImpactSchema, run: CodeImpact},
 }
 
@@ -170,6 +172,7 @@ type codeSymbolParams struct {
 type codeGraphParams struct {
 	Symbol string `json:"symbol"`
 	Depth  int    `json:"depth,omitempty"`
+	To     string `json:"to,omitempty"`
 }
 
 type codeImpactParams struct {
@@ -282,6 +285,18 @@ func codeWalk(ctx context.Context, cwd string, opts graph.Options, raw json.RawM
 	g, err := graph.Build(ctx, cwd, opts)
 	if err != nil {
 		return "", err
+	}
+	if to := strings.TrimSpace(params.To); to != "" && direction.label == calleesWalk.label {
+		steps, err := g.Path(symbol, to)
+		switch {
+		case errors.Is(err, graph.ErrNoCodeMatch):
+			return withSummary(err.Error(), g), nil
+		case err != nil:
+			return "", err
+		case steps == nil:
+			return withSummary(fmt.Sprintf(noCallPathFmt, symbol, to), g), nil
+		}
+		return withSummary(graph.FormatPath(steps), g), nil
 	}
 	decls, err := direction.decls(g, symbol, depth)
 	if err != nil {
