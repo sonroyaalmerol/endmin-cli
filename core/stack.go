@@ -391,9 +391,6 @@ func (h *Host) callFailed(ctx context.Context, caller frame, call adapter.Call, 
 // workflowFinished is the run in front handing back. It may be called in
 // the middle of a turn, so its caller carries on once the queue gets to it.
 func (h *Host) workflowFinished(f adapter.Finished) {
-	if f.RunID != "" {
-		h.insights.RecordRunFinished(f.RunID, string(f.Outcome))
-	}
 	h.handBack(f, func(frame) bool { return true })
 }
 
@@ -447,6 +444,7 @@ func (h *Host) ended(ctx context.Context, done frame, by string, f adapter.Finis
 	}
 	h.stack.log.Add(transcript.Item{Kind: transcript.Ended, Workflow: f.Workflow, RunID: f.RunID, By: by, Outcome: string(f.Outcome), Changed: f.Changed, Text: strings.TrimSpace(f.Report), Value: f.Value, Checks: f.Checks})
 	if f.RunID != "" {
+		h.insights.RecordRunFinished(f.RunID, string(f.Outcome))
 		h.leases.Event(ctx, lease.Event{Kind: lease.RunEnds, Run: f.RunID})
 	}
 	return f

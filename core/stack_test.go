@@ -15,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -135,6 +136,11 @@ func TestAWorkflowCallsAnotherAndCarriesOnWithItsReport(t *testing.T) {
 	}
 	if len(ended) != 1 || string(ended[0].Value) != `{"remaining":["retry the push"]}` || len(ended[0].Checks) != 1 || ended[0].Checks[0].Command != "go test ./..." {
 		t.Fatalf("ended item = %+v; want the called run's value and checks logged with it", ended)
+	}
+	if row := f.host.metrics.Events(metrics.CallScope{RunID: ended[0].RunID}); !slices.ContainsFunc(row, func(env metrics.Envelope) bool {
+		return env.Kind == "event" && strings.Contains(string(env.Data), `"kind":"run_finished","subject":"done"`)
+	}) {
+		t.Fatalf("metrics of run %s = %+v; want its end recorded", ended[0].RunID, row)
 	}
 	if kinds := strings.Join(f.kinds(), ","); kinds != "asked,started,paused,started,ended" {
 		t.Fatalf("transcript = %s", kinds)
