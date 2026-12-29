@@ -109,6 +109,9 @@ func runPipeline(t *testing.T, p pipeline) (pipelineResult, error) {
 		return pipelineResult{}, err
 	}
 	outcome, err := awaitRun(run, collector, p.limit, started.Add(p.elapsed))
+	if err != nil {
+		logLastEvents(t, run)
+	}
 	insights := metrics.BuildInsights(collector.Events(metrics.CallScope{}))
 	result := pipelineResult{outcome: outcome, tally: insights.Total, reviews: map[string]int64{}, elapsed: time.Since(started)}
 	for _, event := range insights.Events {
@@ -160,6 +163,22 @@ func finishedAs(events []metrics.Envelope) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// lastEvents is how much of a run that did not finish the log shows.
+const lastEvents = 40
+
+func logLastEvents(t *testing.T, run *core.Run) {
+	t.Helper()
+	events, sub := run.Attach()
+	sub.Unsubscribe()
+	for _, event := range events[max(0, len(events)-lastEvents):] {
+		data, err := json.Marshal(event.Data)
+		if err != nil {
+			data = []byte(err.Error())
+		}
+		t.Logf("%s %.600s", event.Type, data)
+	}
 }
 
 type testLog struct{ t *testing.T }
