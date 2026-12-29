@@ -42,18 +42,27 @@ func restrictWrites(root string, write bool) error {
 	if errno != 0 {
 		return errno
 	}
-	// Both descriptors are close-on-exec. The helper exits on any error.
+	if err := allowBeneath(fd, os.DevNull, 0, unix.LANDLOCK_ACCESS_FS_WRITE_FILE|unix.LANDLOCK_ACCESS_FS_TRUNCATE); err != nil {
+		return err
+	}
 	if write {
-		dir, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
-		if err != nil {
+		if err := allowBeneath(fd, root, unix.O_DIRECTORY, writes); err != nil {
 			return err
-		}
-		rule := unix.LandlockPathBeneathAttr{Allowed_access: writes, Parent_fd: int32(dir)}
-		if _, _, e := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, fd, unix.LANDLOCK_RULE_PATH_BENEATH, uintptr(unsafe.Pointer(&rule)), 0, 0, 0); e != 0 {
-			return e
 		}
 	}
 	if _, _, e := unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, fd, 0, 0); e != 0 {
+		return e
+	}
+	return nil
+}
+
+func allowBeneath(ruleset uintptr, path string, flags int, access uint64) error {
+	parent, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC|unix.O_NOFOLLOW|flags, 0)
+	if err != nil {
+		return err
+	}
+	rule := unix.LandlockPathBeneathAttr{Allowed_access: access, Parent_fd: int32(parent)}
+	if _, _, e := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, ruleset, unix.LANDLOCK_RULE_PATH_BENEATH, uintptr(unsafe.Pointer(&rule)), 0, 0, 0); e != 0 {
 		return e
 	}
 	return nil

@@ -138,6 +138,24 @@ func TestReadOnlyWithoutSandboxLeavesCommandUnchanged(t *testing.T) {
 	}
 }
 
+func TestReadOnlySandboxAllowsWritesToTheNullDevice(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("the null device is not a file here")
+	}
+	root := t.TempDir()
+	ctx, err := sandbox.WithMode(t.Context(), root, "read-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := process.RunCommand(ctx, root, []string{sandboxHelperPath(t, root), helperCommand, "write", os.DevNull, "value"}, nil, 30*time.Second, 8192)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Code != 0 {
+		t.Fatalf("write to the null device: %+v, want it allowed", result)
+	}
+}
+
 func TestReadOnlyDowngradesWorkspaceWrite(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
 		t.Skip("unsupported OS")

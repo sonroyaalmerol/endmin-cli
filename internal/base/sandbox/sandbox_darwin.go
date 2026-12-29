@@ -24,7 +24,7 @@ func runRestricted(path string, argv []string, root string, write bool) (int, er
 	if strings.IndexFunc(root, func(r rune) bool { return r < 32 }) >= 0 {
 		return 0, errors.New("unsupported control character in workspace")
 	}
-	profile := "(version 1)(allow default)(deny file-write*)(deny network*) "
+	profile := "(version 1)(allow default)(deny file-write*)(deny network*) (allow file-write* (literal " + strconv.Quote(os.DevNull) + ")) "
 	if write {
 		profile += "(allow file-write* (subpath " + strconv.Quote(root) + "))"
 	}
