@@ -71,10 +71,13 @@ func TestScoutToolsWithGit(t *testing.T) {
 			t.Fatalf("glob_files missing %q: %q", want, files)
 		}
 	}
-	for _, banned := range []string{"secret.txt", "node_modules", ".hidden.go", "binary.bin"} {
+	for _, banned := range []string{"secret.txt", "node_modules", ".hidden.go"} {
 		if strings.Contains(files, banned) {
 			t.Fatalf("glob_files leaked %q: %q", banned, files)
 		}
+	}
+	if !strings.Contains(files, `does not read: "`) || !strings.Contains(files, `"binary.bin"`) || slices.Contains(strings.Split(files, "\n"), "binary.bin") {
+		t.Fatalf("glob_files = %q, want binary.bin named as a file it does not read", files)
 	}
 	if files, err = coding.ScoutFiles(ctx, repo, "zzz"); err != nil || files != "No matching source paths." {
 		t.Fatalf("glob_files no match = %q (%v)", files, err)
@@ -97,10 +100,10 @@ func TestScoutToolsWithGit(t *testing.T) {
 	if matches, err = coding.ScoutSearch(ctx, repo, "readme", "README.md"); err != nil || matches != "README.md:1: # readme" {
 		t.Fatalf("file grep_search = %q (%v)", matches, err)
 	}
-	if matches, err = coding.ScoutSearch(ctx, repo, "nothing-here-xyz", ""); err != nil || matches != "No matching source lines." {
+	if matches, err = coding.ScoutSearch(ctx, repo, "nothing-here-xyz", ""); err != nil || matches != coding.NoMatchingLines {
 		t.Fatalf("grep_search no match = %q (%v)", matches, err)
 	}
-	if matches, err = coding.ScoutSearch(ctx, repo, "token", ""); err != nil || matches != "No matching source lines." {
+	if matches, err = coding.ScoutSearch(ctx, repo, "token", ""); err != nil || matches != coding.NoMatchingLines {
 		t.Fatalf("grep_search skips private files = %q (%v)", matches, err)
 	}
 	if _, err = coding.ScoutSearch(ctx, repo, "x", "../etc"); err == nil || err.Error() != "Use a working-tree-relative source scope." {

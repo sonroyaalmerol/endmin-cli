@@ -16,10 +16,10 @@ import (
 
 func TestGitInspectRejectsOptionInjection(t *testing.T) {
 	g := git.Open(t.TempDir())
-	if _, err := gitInspect(t.Context(), g, gitInspectArgs{Action: "diff", Ref: "--output=/tmp/x"}, nil); !errors.Is(err, errGitInspectRef) {
+	if _, err := gitInspect(t.Context(), g, gitInspectArgs{Action: "diff", Ref: "--output=/tmp/x"}, nil, nil); !errors.Is(err, errGitInspectRef) {
 		t.Fatalf("a ref that is an option = %v, want %v", err, errGitInspectRef)
 	}
-	if _, err := gitInspect(t.Context(), g, gitInspectArgs{Action: "push"}, nil); !errors.Is(err, errGitInspectAction) {
+	if _, err := gitInspect(t.Context(), g, gitInspectArgs{Action: "push"}, nil, nil); !errors.Is(err, errGitInspectAction) {
 		t.Fatalf("an unknown action = %v, want %v", err, errGitInspectAction)
 	}
 	if _, err := (projectcheck.Request{Runner: "go", Kind: "test", Packages: []string{"-exec=sh"}}).Argv(t.TempDir()); err == nil {
@@ -91,7 +91,7 @@ func TestFilterGitPatchKeepsAllowedPathsWithSpacesAndQuotes(t *testing.T) {
 		}
 	}
 	allow := func(path string) bool { return slices.Contains(paths, path) }
-	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff"}, allow)
+	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff"}, allow, nil)
 	if err != nil || strings.Count(out, "+two\n") != len(paths) {
 		t.Fatalf("filtered diff = %q, %v; want both quoted paths kept", out, err)
 	}
@@ -151,7 +151,7 @@ func TestFilteredGitInspectShowKeepsDeepPath(t *testing.T) {
 	testkit.Git(t, dir, "add", "-A")
 	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "deep")
 	allow := func(path string) bool { return path == deep }
-	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "show"}, allow)
+	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "show"}, allow, nil)
 	if err != nil || !strings.Contains(out, deep) || strings.Contains(out, "...") {
 		t.Fatalf("filtered show = %q, %v; want the full deep path shown", out, err)
 	}
@@ -170,7 +170,7 @@ func TestFilteredGitInspectShowOnAnnotatedTagKeepsAllowedFiles(t *testing.T) {
 	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
 	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "tag", "-a", "v1", "-m", "release\twith tab")
 	allow := func(path string) bool { return path == "keep.go" }
-	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "show", Ref: "v1"}, allow)
+	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "show", Ref: "v1"}, allow, nil)
 	if err != nil || !strings.Contains(out, "keep.go") || strings.Contains(out, "secret.json") {
 		t.Fatalf("filtered show of an annotated tag = %q, %v; want keep.go kept and secret.json dropped", out, err)
 	}
@@ -185,7 +185,7 @@ func TestFilteredGitInspectDiffStagedBeforeFirstCommit(t *testing.T) {
 	}
 	testkit.Git(t, dir, "add", "-A")
 	allow := func(path string) bool { return path == "main.go" }
-	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff", Staged: true}, allow)
+	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff", Staged: true}, allow, nil)
 	if err != nil || !strings.Contains(out, "+package main") {
 		t.Fatalf("staged diff before first commit = %q, %v; want main.go kept", out, err)
 	}
@@ -216,7 +216,7 @@ func TestFilteredGitInspectDiffIgnoresRepositoryDiffPrefixConfig(t *testing.T) {
 			}
 			testkit.Git(t, dir, "config", cfg.key, cfg.value)
 			allow := func(path string) bool { return path == "keep.go" }
-			out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff"}, allow)
+			out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff"}, allow, nil)
 			if err != nil || !strings.Contains(out, "+two") || strings.Contains(out, "secret.json") {
 				t.Fatalf("%s=%s filtered diff = %q, %v; want keep.go kept and secret.json dropped", cfg.key, cfg.value, out, err)
 			}
@@ -240,12 +240,12 @@ func TestFilteredGitInspectDiffChecksBothEndsOfARange(t *testing.T) {
 	testkit.Git(t, dir, "add", "-A")
 	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "second")
 	allow := func(path string) bool { return path == "main.go" }
-	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff", Ref: "HEAD~1..HEAD"}, allow)
+	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff", Ref: "HEAD~1..HEAD"}, allow, nil)
 	if err != nil || !strings.Contains(out, "+package two") {
 		t.Fatalf("filtered diff HEAD~1..HEAD = %q, %v; want main.go kept", out, err)
 	}
 	blob := strings.TrimSpace(testkit.Git(t, dir, "rev-parse", "HEAD:main.go"))
-	if _, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff", Ref: "HEAD.." + blob}, allow); !errors.Is(err, ErrPath) {
+	if _, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff", Ref: "HEAD.." + blob}, allow, nil); !errors.Is(err, ErrPath) {
 		t.Fatalf("filtered diff HEAD..blob = %v, want %v", err, ErrPath)
 	}
 }

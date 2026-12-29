@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,7 +31,7 @@ import (
 
 const (
 	NoMatchingPaths  = "No matching source paths."
-	NoMatchingLines  = "No matching source lines."
+	NoMatchingLines  = "No matching lines in source files. Files of other kinds are not searched."
 	ScoutMoreMatches = "[More lines match. Narrow the query or the path to see them.]"
 	ScoutReadMoreFmt = "[The rest is not shown yet. Read again from line %d.]"
 	NoLinesInRange   = "No lines in that range."
@@ -115,13 +116,17 @@ func scoutPaths(ctx context.Context, cwd, path string, match func(string) string
 		return "", err
 	}
 	seen := map[string]bool{}
-	var paths []string
-	walkErr := walkSourceScope(ctx, root, scope, func(rel string) error {
+	var paths, others []string
+	walkErr := walkFiles(ctx, root, scope, func(rel string, source bool) error {
 		if scope != "" {
 			rel = strings.TrimPrefix(rel, scope+"/")
 		}
 		rel = match(rel)
 		if rel == "" || seen[rel] {
+			return nil
+		}
+		if !source {
+			others = append(others, rel)
 			return nil
 		}
 		seen[rel] = true
@@ -136,9 +141,10 @@ func scoutPaths(ctx context.Context, cwd, path string, match func(string) string
 	}
 	joined := strings.Join(paths, "\n")
 	if joined == "" {
-		return NoMatchingPaths, nil
+		joined = NoMatchingPaths
 	}
-	return joined, nil
+	others = slices.DeleteFunc(others, func(name string) bool { return seen[name] })
+	return joined + toolloop.UnreadNote(others), nil
 }
 
 func ScoutSearch(ctx context.Context, cwd, query, path string) (string, error) {
@@ -248,24 +254,23 @@ func scoutRead(cwd, path string, line, limit int, inputs ScoutInputs) (string, e
 	return scoutLines(path, data, line, limit), nil
 }
 
-func scoutGitAllow(cwd string, inputs ScoutInputs) func(string) bool {
+// scoutGitPaths says which paths git may show to a read-only role, and which
+// of the others it may name: those neither private nor ignored.
+func scoutGitPaths(cwd string, inputs ScoutInputs) (allow, named func(string) bool) {
 	root, err := filepath.Abs(cwd)
 	if err != nil {
 		root = cwd
 	}
 	ignored := ignore.New(root)
 	var mu sync.Mutex
-	return func(path string) bool {
-		if !inputs.allows(path) {
-			return false
-		}
-		if inputs.Changed[path] {
-			return true
-		}
+	kept := func(path string) bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return !ignored.Ignored(path, false)
 	}
+	allow = func(path string) bool { return inputs.Changed[path] || SourcePath(path) && kept(path) }
+	named = func(path string) bool { return !fspath.SkipPath(path) && kept(path) }
+	return allow, named
 }
 
 func scoutLines(path string, data []byte, line, limit int) string {
@@ -480,7 +485,8 @@ func ScoutTools(cwd string, evidence map[string]bool, env []string, inputs Scout
 			},
 		},
 	}
-	tools = append(tools, toolloop.GitInspectTool(cwd, env, scoutGitAllow(cwd, inputs)))
+	allow, named := scoutGitPaths(cwd, inputs)
+	tools = append(tools, toolloop.GitInspectTool(cwd, env, allow, named))
 	// A line the code tools show is as confirmed as one read_file shows.
 	for _, tool := range codegraphtools.LoopTools(cwd, env) {
 		run := inputs.Seen.Tool(cwd, tool).Run

@@ -45,6 +45,17 @@ func walkSources(ctx context.Context, root string, fn func(rel string) error) er
 }
 
 func walkSourceScope(ctx context.Context, root, scope string, fn func(rel string) error) error {
+	return walkFiles(ctx, root, scope, func(rel string, source bool) error {
+		if !source {
+			return nil
+		}
+		return fn(rel)
+	})
+}
+
+// walkFiles visits every file that is neither private nor ignored, and says
+// whether it is source, which is all the read-only roles may read.
+func walkFiles(ctx context.Context, root, scope string, fn func(rel string, source bool) error) error {
 	matcher := ignore.New(root)
 	visited := 0
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -91,10 +102,7 @@ func walkSourceScope(ctx context.Context, root, scope string, fn func(rel string
 		if fspath.SkipPathPart(entry.Name()) || matcher.Ignored(rel, false) {
 			return nil
 		}
-		if !SourcePath(rel) {
-			return nil
-		}
-		return fn(rel)
+		return fn(rel, SourcePath(rel))
 	})
 	if errors.Is(err, errWalkLimitReached) {
 		return nil

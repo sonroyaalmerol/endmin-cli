@@ -31,7 +31,7 @@ const (
 )
 
 var (
-	ErrPath             = errors.New("toolloop: that path is outside the paths git_inspect can read")
+	ErrPath             = errors.New("toolloop: git_inspect does not read that path here, which does not say that it is missing")
 	errGitInspectRef    = errors.New("ref must name a commit, not an option")
 	errGitInspectAction = errors.New("unknown action")
 )
@@ -49,7 +49,9 @@ var gitInspectText = gitInspectDescription.With(map[string]any{"LogLimit": defau
 
 var gitInspectDescription = prompt.New("toolloop/git_inspect", `Inspect the repository with git, read-only. status: short status with branch. diff: working tree changes (staged for the index, ref to compare against a commit, stat for a summary). log: one line per commit, newest first (limit, default {{.LogLimit}}). show: one commit (ref, default {{.Ref}}), as a stat summary unless paths narrow it. file: exact text at ref (default {{.Ref}}) for one path. tree: list paths at ref, including files deleted locally. Use relative slash paths.`, "LogLimit", "Ref")
 
-func Tool(root string, env []string, allow func(string) bool) tooldef.Tool {
+// Tool looks at the paths allow accepts, or all without it. A listing tells of
+// the others only those named accepts.
+func Tool(root string, env []string, allow, named func(string) bool) tooldef.Tool {
 	return tooldef.Tool{
 		ToolSpec: llm.ToolSpec{
 			Name:        guard.GitInspect,
@@ -62,7 +64,7 @@ func Tool(root string, env []string, allow func(string) bool) tooldef.Tool {
 			if err := tooldef.DecodeArgs(raw, &args); err != nil {
 				return "", err
 			}
-			out, err := gitInspect(ctx, git.Open(root, git.WithEnv(env)), args, allow)
+			out, err := gitInspect(ctx, git.Open(root, git.WithEnv(env)), args, allow, named)
 			if err != nil {
 				return "", err
 			}
@@ -78,7 +80,7 @@ func Tool(root string, env []string, allow func(string) bool) tooldef.Tool {
 	}
 }
 
-func gitInspect(ctx context.Context, g *git.Git, args gitInspectArgs, allow func(string) bool) (string, error) {
+func gitInspect(ctx context.Context, g *git.Git, args gitInspectArgs, allow, named func(string) bool) (string, error) {
 	ref := strings.TrimSpace(args.Ref)
 	if strings.HasPrefix(ref, "-") {
 		return "", errGitInspectRef
@@ -135,16 +137,20 @@ func gitInspect(ctx context.Context, g *git.Git, args gitInspectArgs, allow func
 			}
 			names = filtered
 		}
+		var others []string
 		if allow != nil {
 			filtered := names[:0]
 			for _, name := range names {
-				if allow(name) {
+				switch {
+				case allow(name):
 					filtered = append(filtered, name)
+				case named != nil && named(name):
+					others = append(others, name)
 				}
 			}
 			names = filtered
 		}
-		return strings.Join(names, "\n"), nil
+		return strings.Join(names, "\n") + tooldef.UnreadNote(others), nil
 	case "status":
 		if allow != nil {
 			if err := checkGitPathAllow(ctx, g, "", args.Paths, allow); err != nil {
@@ -156,16 +162,20 @@ func gitInspect(ctx context.Context, g *git.Git, args gitInspectArgs, allow func
 			branch = "HEAD (no commits yet)"
 		}
 		entries, err := g.Status(ctx, args.Paths...)
+		var others []string
 		if allow != nil {
 			filtered := entries[:0]
 			for _, entry := range entries {
-				if allow(entry.Path) && (entry.From == "" || allow(entry.From)) {
+				switch {
+				case allow(entry.Path) && (entry.From == "" || allow(entry.From)):
 					filtered = append(filtered, entry)
+				case named != nil && named(entry.Path):
+					others = append(others, entry.Path)
 				}
 			}
 			entries = filtered
 		}
-		return git.StatusText(branch, entries), err
+		return strings.TrimRight(git.StatusText(branch, entries), "\n") + tooldef.UnreadNote(others), err
 	case "diff":
 		if allow != nil {
 			if ref != "" {

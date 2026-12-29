@@ -608,11 +608,13 @@ type checkSlotKey = projcheck.SlotKey
 
 type checkSlot = projcheck.Slot
 
-func gitInspectTool(w workspace) Tool { return GitInspectTool(w.root, w.env, nil) }
+func gitInspectTool(w workspace) Tool { return GitInspectTool(w.root, w.env, nil, nil) }
 
-func GitInspectTool(root string, env []string, allow func(string) bool) Tool {
-	return gitinspect.Tool(root, env, allow)
+func GitInspectTool(root string, env []string, allow, named func(string) bool) Tool {
+	return gitinspect.Tool(root, env, allow, named)
 }
+
+func UnreadNote(names []string) string { return tooldef.UnreadNote(names) }
 
 func projectCheckTool(w workspace) Tool {
 	return projcheck.Tool(projcheck.Workspace{Focus: w.focus, Root: w.root, Env: w.env, Selector: w.checkSelector, TouchedProjects: w.touchedProjects})

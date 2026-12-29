@@ -438,7 +438,7 @@ func TestScoutGitAllowIsSafeForConcurrentCalls(t *testing.T) {
 	root := t.TempDir()
 	wtWrite(t, root, ".gitignore", "ignored.go\n")
 	wtWrite(t, root, "main.go", "package main\n")
-	allow := scoutGitAllow(root, ScoutInputs{})
+	allow, _ := scoutGitPaths(root, ScoutInputs{})
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)
@@ -493,12 +493,12 @@ func TestReviewerGitInspectAllowsChangedFiles(t *testing.T) {
 		t.Fatalf("show = %q, %v; want config.json only", show, err)
 	}
 	tree, err := tool.Run(t.Context(), json.RawMessage(`{"action":"tree"}`))
-	if err != nil || !strings.Contains(tree, "config.json") || strings.Contains(tree, "other_secret.json") {
-		t.Fatalf("tree = %q, %v; want config.json only", tree, err)
+	if err != nil || !strings.Contains(tree, "config.json") || slices.Contains(strings.Split(tree, "\n"), "other_secret.json") {
+		t.Fatalf("tree = %q, %v; want only config.json listed as readable", tree, err)
 	}
 	status, err := tool.Run(t.Context(), json.RawMessage(`{"action":"status"}`))
-	if err != nil || !strings.Contains(status, "M config.json") || strings.Contains(status, "other_secret.json") {
-		t.Fatalf("status = %q, %v; want config.json only", status, err)
+	if err != nil || !strings.Contains(status, "M config.json") || strings.Contains(status, "M other_secret.json") || !strings.Contains(status, `"other_secret.json"`) {
+		t.Fatalf("status = %q, %v; want config.json, and the other only named as unread", status, err)
 	}
 }
 
