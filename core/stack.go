@@ -706,7 +706,11 @@ func (h *Host) startTask(ctx context.Context, text string, images []llm.Image) e
 		}
 		if !skill && len(images) == 0 {
 			h.stack.log.Add(transcript.Item{Kind: transcript.Asked, Text: text})
-			return h.launch(ctx, wt, adapter.Call{Workflow: wt.Name, Why: whyUser, Brief: adapter.Brief{Task: text}})
+			brief := adapter.Brief{Task: text, Entry: h.opts.Entry}
+			if brief.Entry != "" {
+				brief.Context = text
+			}
+			return h.launch(ctx, wt, adapter.Call{Workflow: wt.Name, Why: whyUser, Brief: brief})
 		}
 		h.stack.mu.Lock()
 		h.stack.frames = h.stack.frames[:1]

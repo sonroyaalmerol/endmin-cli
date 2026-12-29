@@ -78,6 +78,9 @@ type Task struct {
 	Effort       string   `json:"effort,omitempty"`
 	Resume       *Resume  `json:"resume,omitempty"`
 	WorkflowType string   `json:"workflowType,omitempty"`
+	// Entry is the stage a run of WorkflowType begins at, with Text as all
+	// that is settled before it; empty is the first.
+	Entry string `json:"entry,omitempty"`
 	// Interactive says someone is there to answer questions: the frontend
 	// shows ui_request events and answers them with RespondUI. Without it
 	// every question, approval and secret prompt is refused at once.
@@ -508,6 +511,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		Registry:       reg,
 		WorkflowType:   defaults.workflowType,
 		TypeChosen:     task.WorkflowType != "",
+		Entry:          task.Entry,
 		HasUI:          task.Interactive,
 		AwayRisk:       c.awayRisk,
 		Setting:        c.setting,

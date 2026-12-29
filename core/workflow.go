@@ -162,6 +162,8 @@ type Options struct {
 	// TypeChosen says the caller picked WorkflowType for this session, so the
 	// first message must not move it to another type.
 	TypeChosen bool
+	// Entry is the stage the chosen type begins the first message at.
+	Entry string
 	// ToModel is further middleware for what the models read; it sees text
 	// after the secret filter.
 	ToModel         []modelio.Middleware
