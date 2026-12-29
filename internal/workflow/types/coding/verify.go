@@ -12,12 +12,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/principles"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -41,6 +43,12 @@ const (
 	notifyVerifyOpen       = "An independent review found work left; its findings are in the handoff."
 	verifyIncompleteFmt    = "The pass review did not complete: %s"
 	notifyVerifyIncomplete = "A pass review did not complete; its reason is in the handoff."
+
+	unverifiedReasonBytes  = 600
+	askCommitUnverifiedFmt = "No reviewer approved this change. Commit it anyway?\n\n%s"
+	commitUnverifiedYes    = "Commit it"
+	commitUnverifiedNo     = "Leave it uncommitted"
+	notifyLeftUncommitted  = "The run's changes were not verified, so they are left uncommitted in the working tree."
 )
 
 // verifier asks a reviewer, in a session of its own, whether a finished change
@@ -304,6 +312,21 @@ func newFileDiff(file string, data []byte) string {
 }
 
 // withVerification adds what verification left open to a handoff.
+// commitUnverified asks whether to commit a change no reviewer approved. Only
+// a yes commits it; without one the change stays in the working tree.
+func (e *Engine) commitUnverified(ctx context.Context, markdown string) bool {
+	if !e.committer().Enabled() || !e.inRepository(ctx) {
+		return false
+	}
+	reason := section(markdown, strings.TrimPrefix(verificationHead, "## "))
+	title := fmt.Sprintf(askCommitUnverifiedFmt, base.Clip(strings.TrimSpace(reason), unverifiedReasonBytes))
+	if answer, ok := e.host.Select(risk.With(ctx, risk.High), title, []string{commitUnverifiedYes, commitUnverifiedNo}); ok && answer == commitUnverifiedYes {
+		return true
+	}
+	e.host.Notify(spec.LevelWarning, notifyLeftUncommitted)
+	return false
+}
+
 func withVerification(markdown, text string) string {
 	return strings.TrimSpace(markdown) + "\n\n" + verificationHead + "\n" + nested(strings.TrimSpace(text))
 }

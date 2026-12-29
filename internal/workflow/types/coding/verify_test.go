@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
@@ -236,5 +238,45 @@ func TestFinalReviewRejectsEditDuringInspection(t *testing.T) {
 	}
 	if saved := savedHandoff(t, e, marker); saved != "" {
 		t.Fatal(saved)
+	}
+}
+
+func TestAnUnverifiedChangeIsCommittedOnlyWhenTheUserAgrees(t *testing.T) {
+	const handoff = doneHandoff + "\n\n## Commits\n- feat(cache): add a cache | README, cache/cache.go"
+	for name, tc := range map[string]struct {
+		outcomes  []spec.Outcome
+		answer    string
+		asked     bool
+		committed bool
+	}{
+		"verified":        {outcomes: []spec.Outcome{spec.OutcomeApprove}, committed: true},
+		"agreed":          {outcomes: []spec.Outcome{spec.OutcomeBlocked}, answer: commitUnverifiedYes, asked: true, committed: true},
+		"refused":         {outcomes: []spec.Outcome{spec.OutcomeBlocked}, answer: commitUnverifiedNo, asked: true},
+		"nobody answered": {outcomes: []spec.Outcome{spec.OutcomeBlocked}, asked: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, marker, _ := verifying(t, tc.outcomes...)
+			e.cfg.Setting = nil
+			ports := e.host.(*testkit.FakePorts)
+			asked := false
+			ports.SelectFn = func(ctx context.Context, title string, _ []string) (string, bool) {
+				asked = true
+				if !strings.Contains(title, "gave no verdict") || risk.Of(ctx) != risk.High {
+					t.Errorf("asked %q at risk %v", title, risk.Of(ctx))
+				}
+				return tc.answer, tc.answer != ""
+			}
+			if res := handOff(t, e, handoff); res.IsError {
+				t.Fatal(res.Text)
+			}
+			e.transition(t.Context(), marker, true)
+			status := uncommitted(t, e.host.Cwd())
+			if committed := !strings.Contains(status, "cache"); asked != tc.asked || committed != tc.committed {
+				t.Fatalf("asked %v, committed %v, want %v, %v; status:\n%s", asked, committed, tc.asked, tc.committed, status)
+			}
+			if st, err := e.store.ReadState(marker.ID); err != nil || !st.Completed {
+				t.Fatalf("the run should complete either way: %+v, %v", st, err)
+			}
+		})
 	}
 }

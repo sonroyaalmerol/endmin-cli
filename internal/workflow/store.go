@@ -384,6 +384,7 @@ type State struct {
 	PassReviewPending string                    `json:"passReviewPending,omitempty"`
 	PassReviewFiles   []string                  `json:"passReviewFiles,omitempty"`
 	Completed         bool                      `json:"completed,omitempty"`
+	Unverified        bool                      `json:"unverified,omitempty"`
 	Paused            bool                      `json:"paused,omitempty"`
 	Recoveries        int                       `json:"recoveries,omitempty"`
 	Escalated         bool                      `json:"escalated,omitempty"`

@@ -100,7 +100,7 @@ type Committer struct {
 // Problem says what keeps a done Execute handoff's commits from being
 // made as they are, and what to do better next time without refusing them.
 func (r Committer) Problem(ctx context.Context, marker specpkg.Marker, outcome workflow.Outcome, markdown string) (problem, note string) {
-	if marker.Stage != workflow.StageExecute || outcome != workflow.OutcomeDone || !r.enabled() || !r.InRepository(ctx) {
+	if marker.Stage != workflow.StageExecute || outcome != workflow.OutcomeDone || !r.Enabled() || !r.InRepository(ctx) {
 		return "", ""
 	}
 	changed, err := r.OwnFiles(ctx, marker.ID)
@@ -266,7 +266,7 @@ func (r Committer) changedLines(ctx context.Context, files []string) map[string]
 	return sizes
 }
 
-func (r Committer) enabled() bool {
+func (r Committer) Enabled() bool {
 	return r.Setting == nil || r.Setting(SettingKey) != "false"
 }
 
@@ -358,7 +358,7 @@ func (r Committer) OwnFiles(ctx context.Context, run string) ([]string, error) {
 // Run makes the commits a done run's Execute handoff gives, in order,
 // and says how it went.
 func (r Committer) Run(ctx context.Context, marker specpkg.Marker) {
-	if !r.enabled() || !r.InRepository(ctx) {
+	if !r.Enabled() || !r.InRepository(ctx) {
 		return
 	}
 	_, markdown, err := r.Store.ReadHandoff(marker.ID, workflow.StageExecute)

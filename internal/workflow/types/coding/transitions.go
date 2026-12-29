@@ -326,7 +326,7 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 		e.endTransition()
 		host.SetStatus(workflow.StatusKey, workflow.StatusComplete(marker.ID))
 		host.Notify(specpkg.LevelInfo, fmt.Sprintf(NotifyCompleteFmt, path))
-		if marker.Stage == workflow.StageExecute && saved.Outcome == workflow.OutcomeDone {
+		if marker.Stage == workflow.StageExecute && saved.Outcome == workflow.OutcomeDone && (!saved.Unverified || e.commitUnverified(ctx, output.Markdown)) {
 			e.commitRun(ctx, marker)
 		}
 		e.finish(marker.ID, adapter.OutcomeDone)
@@ -712,6 +712,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 		return adapter.ToolResult{}, err
 	}
 	path := ""
+	unverified := false
 	if len(violations) == 0 {
 		refusal, markdown, err := e.verifyHandoff(ctx, marker, outcome, p.Markdown, prior, incomplete, onUpdate)
 		if err != nil {
@@ -720,6 +721,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 		if refusal != "" {
 			return adapter.ToolResult{Text: refusal, IsError: true}, nil
 		}
+		unverified = markdown != p.Markdown
 		p.Markdown = markdown
 		if path, violations, err = e.saveHandoff(ctx, marker, outcome, p.Markdown); err != nil {
 			return adapter.ToolResult{}, err
@@ -735,6 +737,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 	}
 	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
 		st.Outcome = outcome
+		st.Unverified = unverified
 		delete(st.Trails, trailHandoff)
 		if settleReview {
 			st.PassReviewPending = ""

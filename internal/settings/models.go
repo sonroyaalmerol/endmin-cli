@@ -627,7 +627,7 @@ var defs = []Def{
 		Key:            "workflow.commit",
 		Label:          "Commit after Execute",
 		Section:        SectionWorkflow,
-		Doc:            "Commit what a coding run changed once its Execute stage is done, with the one-line message the stage wrote in the style of the repository's commits. Files that were already uncommitted before the run are left as they were.",
+		Doc:            "Commit what a coding run changed once its Execute stage is done, with the one-line message the stage wrote in the style of the repository's commits. Files that were already uncommitted before the run are left as they were. A change that no reviewer approved is committed only when you say so.",
 		Kind:           KindBool,
 		Default:        "true",
 		RemoteWritable: true,
