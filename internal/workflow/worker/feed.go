@@ -299,6 +299,8 @@ type Activity struct {
 // full diff preview, small enough to keep the event stream light.
 const workerEventTextMax = 16 << 10
 
+const refusalLogChars = 300
+
 // Event records one loop step: tool calls go to the activity log, and every
 // step reaches a UI that shows worker output live. A nil feed ignores it.
 func (f *Feed) Event(event toolloop.LoopEvent) {
@@ -307,6 +309,12 @@ func (f *Feed) Event(event toolloop.LoopEvent) {
 	}
 	if event.Kind == toolloop.LoopToolStart {
 		f.Add("→ " + event.Name + " " + base.Clip(event.Text, 120))
+	}
+	if event.Failed {
+		f.Add("✗ " + event.Name + " " + base.Clip(event.Text, refusalLogChars))
+	}
+	if event.Kind == toolloop.LoopRefused {
+		return
 	}
 	if len(event.Text) > workerEventTextMax {
 		cut := strings.LastIndexByte(event.Text[:workerEventTextMax], '\n')

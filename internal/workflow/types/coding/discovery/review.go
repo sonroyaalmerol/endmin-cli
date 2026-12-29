@@ -12,6 +12,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
@@ -142,7 +143,7 @@ func (r *review) check(output spec.StageOutput) error {
 	inspected, explained := false, false
 	for _, f := range r.files {
 		if line := r.outstanding(f); line != 0 {
-			return fmt.Errorf("unread changes in %s at patch line %d. Call %s for the next page or report blocked", f.path, line, ReviewDiff)
+			return metrics.Because(metrics.RefusedUnread, fmt.Errorf("unread changes in %s at patch line %d. Call %s for the next page or report blocked", f.path, line, ReviewDiff))
 		}
 		if slices.ContainsFunc(r.lines[f.first:f.end], func(l patchLine) bool { return l.change && l.seen }) {
 			inspected = true
@@ -150,10 +151,10 @@ func (r *review) check(output spec.StageOutput) error {
 		}
 	}
 	if !inspected {
-		return errors.New("inspect a changed file with review_diff before approving, even if every pass was approved")
+		return metrics.Because(metrics.RefusedUnread, errors.New("inspect a changed file with review_diff before approving, even if every pass was approved"))
 	}
 	if !explained {
-		return errors.New("explain the behavior verified in an inspected file and name its exact path in Findings")
+		return metrics.Because(metrics.RefusedUnexplained, errors.New("explain the behavior verified in an inspected file and name its exact path in Findings"))
 	}
 	return nil
 }

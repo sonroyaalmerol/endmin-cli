@@ -1669,6 +1669,55 @@ func TestAReviewDoesNotLoseTheReportOfAWorkerOutOfTurns(t *testing.T) {
 	}
 }
 
+func TestARefusedCallIsRecordedWithItsReason(t *testing.T) {
+	_, hts := newScript(t, func(index int, _ wireRequest) string {
+		switch index {
+		case 0:
+			return toolReply("edit", toolloop.EditFileToolName, `{"path":"a.txt","old":"absent text","new":"b"}`)
+		case 1:
+			return toolReply("none", "no_such_tool", `{}`)
+		}
+		return submitReply("## Changes\nFinished.\n\n## Checks\nRan tests.", "done")
+	})
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recorder := &testkit.MetricsRecorder{}
+	var refused []string
+	loop := testLoop(t, hts.URL, workspace, spec.StageImplement, func(l *toolloop.Loop) {
+		l.Metrics = recorder
+		l.Gate = toolloop.AllowAll
+		l.OnEvent = func(e toolloop.LoopEvent) {
+			if e.Kind == toolloop.LoopRefused {
+				refused = append(refused, e.Text)
+			}
+		}
+		sent := false
+		l.Review = func(spec.StageOutput) error {
+			if sent {
+				return nil
+			}
+			sent = true
+			return metrics.Because(metrics.RefusedUnchecked, errors.New("run project_check first"))
+		}
+	})
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range recorder.ToolRecords() {
+		got = append(got, r.Name+" "+r.Reason)
+	}
+	want := []string{"edit_file no_match", "no_such_tool unknown_tool", "submit_output unchecked", "submit_output "}
+	if !slices.Equal(got, want) {
+		t.Fatalf("tool records = %q, want %q", got, want)
+	}
+	if !slices.Equal(refused, []string{"run project_check first"}) {
+		t.Fatalf("refused submissions = %q, want the full text for the worker log", refused)
+	}
+}
+
 func TestAMissingPathSaysWhatIsThere(t *testing.T) {
 	workspace := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(workspace, "web", "auth"), 0o755); err != nil {

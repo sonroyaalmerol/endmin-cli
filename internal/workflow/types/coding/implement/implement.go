@@ -67,7 +67,7 @@ var (
 	implementerOverloadRe      = regexp.MustCompile(`(?i)\b(?:500|502|503|504|529)\b|\boverloaded\b|\boverload\b|\bserver[_ ]overloaded\b|\btemporarily unavailable\b|\bservice unavailable\b|\btry again later\b|\bcapacity\b`)
 	implementerOverloadBackoff = []time.Duration{overloadRetryFirst, overloadRetryNext}
 	errImplementerCommit       = errors.New("implementer must not run git commit; leave changes uncommitted so endmin can review and commit them")
-	errUnchecked               = errors.New(uncheckedText)
+	errUnchecked               = metrics.Because(metrics.RefusedUnchecked, errors.New(uncheckedText))
 )
 
 type Config struct {
@@ -320,12 +320,12 @@ func runLoopImplementer(ctx context.Context, cfg Config, client *llm.Client, ref
 		}
 		var ruleErr error
 		if keepsRules != nil {
-			ruleErr = keepsRules(report)
+			ruleErr = metrics.Because(metrics.RefusedRules, keepsRules(report))
 		}
 		if ruleErr != nil || cfg.Browser == nil {
 			return ruleErr
 		}
-		return own.Check()
+		return metrics.Because(metrics.RefusedUnseen, own.Check())
 	}
 	ctx, span := otelmetrics.StartStageSpan(ctx, cfg.TracerProvider, "", string(loop.Stage), spec.Implementer.String())
 	defer func() { otelmetrics.EndSpan(span, err) }()

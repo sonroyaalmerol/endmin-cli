@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/tooldef"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
@@ -255,7 +256,7 @@ func BreakCheckTool(w Workspace) tooldef.Tool {
 	}
 }
 
-var errNoBreak = errors.New(tooldef.OldStringAbsent)
+var errNoBreak = metrics.Because(metrics.RefusedNoMatch, errors.New(tooldef.OldStringAbsent))
 
 // applyBreak replaces the single occurrence of old in data, matching on the
 // LF form as edit_file does and keeping a CRLF file CRLF.

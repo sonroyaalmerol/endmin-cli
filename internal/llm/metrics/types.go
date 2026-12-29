@@ -163,6 +163,7 @@ type ToolRecord struct {
 	Skill      string        `json:"skill,omitempty"`
 	Input      uint64        `json:"-"`
 	Verifies   bool          `json:"-"`
+	Reason     string        `json:"reason,omitempty"`
 	Repeat     string        `json:"repeat,omitempty"`
 	Phase      string        `json:"phase,omitempty"`
 	FirstEdit  bool          `json:"firstEdit,omitempty"`

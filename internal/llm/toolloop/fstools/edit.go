@@ -15,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/transaction"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/tooldef"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
@@ -247,13 +248,13 @@ func (one fileEdit) replace(ctx context.Context, resolved, content string) (repl
 		}
 	}
 	if one.ExpectedCount > 0 && len(offsets) != one.ExpectedCount {
-		return replaced{}, fmt.Errorf("expected %d occurrence(s) of the old string in %s, found %d", one.ExpectedCount, one.Path, len(offsets))
+		return replaced{}, metrics.Because(metrics.RefusedNoMatch, fmt.Errorf("expected %d occurrence(s) of the old string in %s, found %d", one.ExpectedCount, one.Path, len(offsets)))
 	}
 	if len(offsets) == 0 {
 		if lineNo, line, ok := closestLine(content, old); ok {
-			return replaced{}, fmt.Errorf(tooldef.OldStringAbsent+" in %s\nclosest line %d: %s", one.Path, lineNo, line)
+			return replaced{}, metrics.Because(metrics.RefusedNoMatch, fmt.Errorf(tooldef.OldStringAbsent+" in %s\nclosest line %d: %s", one.Path, lineNo, line))
 		}
-		return replaced{}, fmt.Errorf(tooldef.OldStringAbsent+" in %s%s", one.Path, edit.From(ctx).Hint(old))
+		return replaced{}, metrics.Because(metrics.RefusedNoMatch, fmt.Errorf(tooldef.OldStringAbsent+" in %s%s", one.Path, edit.From(ctx).Hint(old)))
 	}
 	if len(offsets) > 1 && !one.ReplaceAll {
 		numbers := make([]string, 0, min(len(offsets), 10))

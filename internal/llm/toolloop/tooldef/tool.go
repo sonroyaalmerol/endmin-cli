@@ -15,6 +15,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
@@ -54,10 +55,10 @@ func DecodeArgs(args json.RawMessage, target any) error {
 		if errors.Is(err, jsonv2.ErrUnknownName) && errors.As(err, &field) && field.GoType != nil && field.GoType.Kind() == reflect.Struct {
 			names := argumentNames(field.GoType)
 			if len(names) > 0 {
-				return fmt.Errorf("the tool arguments are not valid: unknown field %q, valid fields: %s", field.JSONPointer.LastToken(), strings.Join(names, ", "))
+				return metrics.Because(metrics.RefusedArguments, fmt.Errorf("the tool arguments are not valid: unknown field %q, valid fields: %s", field.JSONPointer.LastToken(), strings.Join(names, ", ")))
 			}
 		}
-		return fmt.Errorf("the tool arguments are not valid: %w", err)
+		return metrics.Because(metrics.RefusedArguments, fmt.Errorf("the tool arguments are not valid: %w", err))
 	}
 	return nil
 }

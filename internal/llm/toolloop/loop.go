@@ -1,6 +1,7 @@
 package toolloop
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -82,6 +83,8 @@ const (
 	LoopText       = "text"
 	LoopToolStart  = "tool"
 	LoopToolResult = "result"
+	// LoopRefused is a submission sent back, with why in Text.
+	LoopRefused = "refused"
 )
 
 // LoopEvent is one step of a worker run: the model's reasoning or text, a
@@ -768,28 +771,30 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 	ctx = edit.With(ctx, l.ledger)
 	started := time.Now()
 	var check checkSlot
-	record := func(status, text string) {
+	record := func(status, text string, cause error) {
 		verifies := status == metrics.ToolOK && (check.Result.PassedCheck() || call.Name == RunProgramToolName && NativeCheck(call.Arguments) && CommandSucceeded(text))
 		l.metrics().RecordToolCall(ctx, metrics.ToolRecord{
 			ReadLines: metrics.ReadLines(call.Name, call.Arguments, text),
 			Name:      call.Name, Status: status, Duration: time.Since(started), ResultBytes: int64(len(text)),
 			Provider: l.Model.Provider, Model: l.Model.ID, Skill: SkillOf(call.Name, []byte(call.Arguments)),
-			Input: metrics.InputDigest(call.Arguments), Verifies: verifies,
+			Input: metrics.InputDigest(call.Arguments), Verifies: verifies, Reason: metrics.ReasonOf(cause),
 		})
 	}
 	if call.Name == SubmitToolName {
-		output, done, text, err := l.submit(schema, call, rejections)
-		status := "ok"
-		if err != nil || !done {
-			status = "error"
+		output, done, text, refused, err := l.submit(schema, call, rejections)
+		if cause := cmp.Or(err, refused); cause != nil {
+			l.emit(LoopEvent{Kind: LoopRefused, ID: call.ID, Name: call.Name, Text: cause.Error(), Failed: true})
+			record(metrics.ToolError, text, cause)
+		} else {
+			record(metrics.ToolOK, text, nil)
 		}
-		record(status, text)
 		return callOutcome{output: output, accepted: done, text: text, raw: text, failed: !done, err: err}
 	}
 	tool, ok := index[call.Name]
 	if !ok {
-		text := toolText(fmt.Errorf("%w: %s", ErrUnknownTool, call.Name))
-		record("error", text)
+		unknown := metrics.Because(metrics.RefusedUnknownTool, fmt.Errorf("%w: %s", ErrUnknownTool, call.Name))
+		text := toolText(unknown)
+		record(metrics.ToolError, text, unknown)
 		return callOutcome{text: text, raw: text, failed: true}
 	}
 	l.emit(LoopEvent{Kind: LoopToolStart, ID: call.ID, Name: call.Name, Text: call.Arguments})
@@ -805,13 +810,14 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 		status = "error"
 		var denied *toolDeniedError
 		if errors.As(err, &denied) {
-			status = "denied"
+			status = metrics.ToolDenied
+			err = metrics.Because(metrics.RefusedPolicy, err)
 		}
 		raw = toolText(err)
 	}
 	text := spill.Clip(raw, MaxToolTextBytes)
 	l.emit(LoopEvent{Kind: LoopToolResult, ID: call.ID, Name: call.Name, Text: text, Failed: err != nil, Check: check.Result})
-	record(status, text)
+	record(status, text, err)
 	return callOutcome{text: text, raw: raw, note: note, images: images, failed: err != nil || ReportsFailure(call.Name, raw)}
 }
 
@@ -927,10 +933,11 @@ func (l *Loop) execTool(ctx context.Context, tool Tool, call llm.ToolCall) (stri
 	return tool.Call(ctx, json.RawMessage(call.Arguments))
 }
 
-func (l *Loop) submit(schema spec.Schema, call llm.ToolCall, rejections *progress.Trail) (spec.StageOutput, bool, string, error) {
+func (l *Loop) submit(schema spec.Schema, call llm.ToolCall, rejections *progress.Trail) (output spec.StageOutput, done bool, text string, refused, err error) {
 	submission, err := decodeSubmission(json.RawMessage(call.Arguments))
+	err = metrics.Because(metrics.RefusedArguments, err)
 	if err == nil {
-		output := spec.StageOutput{
+		output = spec.StageOutput{
 			Stage:    l.Stage,
 			Outcome:  spec.Outcome(strings.TrimSpace(submission.Outcome)),
 			Markdown: submission.Markdown,
@@ -938,24 +945,24 @@ func (l *Loop) submit(schema spec.Schema, call llm.ToolCall, rejections *progres
 		}
 		violations := append(schema.Validate(output), schema.ValidateValue(output)...)
 		if len(violations) > 0 {
-			err = &ViolationError{Violations: violations}
+			err = metrics.Because(metrics.RefusedFormat, &ViolationError{Violations: violations})
 		} else {
 			if l.Review != nil {
 				if err := l.Review(output); err != nil {
 					if l.spent {
 						output.Markdown += fmt.Sprintf(unsettledFmt, err)
-						return output, true, "", nil
+						return output, true, "", nil, nil
 					}
-					return spec.StageOutput{}, false, toolText(err), nil
+					return spec.StageOutput{}, false, toolText(err), err, nil
 				}
 			}
-			return output, true, "", nil
+			return output, true, "", nil, nil
 		}
 	}
 	if !rejections.Add(progress.Key("submit", progress.Normalize(err.Error()))) {
-		return spec.StageOutput{}, false, "", fmt.Errorf("%w: %w", spec.ErrInvalidOutput, err)
+		return spec.StageOutput{}, false, "", nil, fmt.Errorf("%w: %w", spec.ErrInvalidOutput, err)
 	}
-	return spec.StageOutput{}, false, toolText(err) + " " + submitRepairHint(schema), nil
+	return spec.StageOutput{}, false, toolText(err) + " " + submitRepairHint(schema), err, nil
 }
 
 func assistantMessage(response llm.ChatResponse) llm.Message {

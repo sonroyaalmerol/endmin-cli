@@ -202,6 +202,7 @@ type ToolRow struct {
 	Duration    time.Duration  `json:"duration"`
 	ResultBytes int64          `json:"resultBytes"`
 	ByModel     []ToolModelRow `json:"byModel"`
+	Reasons     []CountRow     `json:"reasons,omitempty"`
 }
 
 func (r ToolRow) ErrorRate() float64 { return ratio(r.Errors, r.Calls) }
@@ -290,6 +291,7 @@ type insightBuilder struct {
 	stages    map[[2]string]*Tally
 	tools     map[string]*ToolRow
 	toolModel map[[2]string]*ToolModelRow
+	reasons   map[[2]string]int64
 	skills    map[string]*SkillRow
 	skillUse  map[[2]string]int64
 	events    map[EventRow]int64
@@ -309,6 +311,7 @@ func BuildInsights(envelopes []Envelope) Insights {
 		stages:    map[[2]string]*Tally{},
 		tools:     map[string]*ToolRow{},
 		toolModel: map[[2]string]*ToolModelRow{},
+		reasons:   map[[2]string]int64{},
 		skills:    map[string]*SkillRow{},
 		skillUse:  map[[2]string]int64{},
 		events:    map[EventRow]int64{},
@@ -525,6 +528,9 @@ func (b *insightBuilder) addTool(scope CallScope, r ToolRecord) {
 	cell.Calls++
 	row.Duration += r.Duration
 	row.ResultBytes += r.ResultBytes
+	if r.Reason != "" {
+		b.reasons[[2]string{name, r.Reason}]++
+	}
 	switch r.Status {
 	case ToolError:
 		row.Errors++
@@ -626,7 +632,12 @@ func (b *insightBuilder) finish() Insights {
 		row := b.tools[key[0]]
 		row.ByModel = append(row.ByModel, *cell)
 	}
+	for key, n := range b.reasons {
+		row := b.tools[key[0]]
+		row.Reasons = append(row.Reasons, CountRow{Key: key[1], Count: n})
+	}
 	for _, row := range b.tools {
+		sortCounts(row.Reasons)
 		slices.SortFunc(row.ByModel, func(x, y ToolModelRow) int {
 			return cmp.Or(cmp.Compare(y.Calls, x.Calls), cmp.Compare(x.Model, y.Model))
 		})
