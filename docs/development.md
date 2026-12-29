@@ -178,7 +178,21 @@ To score a configured model, run the opt-in evaluations. They call the provider 
 go test -tags=eval -count=1 -v -timeout=4h ./internal/eval -run TestLiveEvaluations -args -model=zai/glm-5.4 -samples=3 -cost-cap=0.50 -turn-cap=30
 ```
 
-The run covers cross-package fix, embedded asset, subtle regression, empty selection, unavailable tool, mixed languages and forced compaction. The other scenarios need a scripted model. Each sample logs its time, uncached input, output, tool calls, errors, duplicate calls, reads repeated after a compaction and compactions. The log ends with the score and the names of the scenarios that ran.
+The other evaluation compares variants of the whole coding workflow on commits that were made once already. Each run starts from the commit before, gets the commit's message as its task, and is scored with the tests the commit brought, which it never sees. A commit counts only when its tests fail without it and pass with it.
+
+```sh
+go test -tags=eval -count=1 -v -timeout=2h ./internal/eval -run TestFindReplays -args -find=../some-repo -find-max=20
+go test -tags=eval -count=1 -v -timeout=2h ./internal/eval -run TestLiveComparison -args -replays=replays.json -check-only
+go test -tags=eval -count=1 -v -timeout=24h ./internal/eval -run TestLiveComparison -args -replays=replays.json -agent-dir=$HOME/.endmin-cli -budget=40 -cost-cap=5 -turn-cap=400
+```
+
+- The first command prints candidate commits as JSON. A commit's message seldom names what its tests call, so give each entry a `prompt` that does. `test` sets the command that runs the hidden tests, by default `go test` of their packages.
+- The second checks the file and asks no model.
+- The third runs the variants `full`, `no-planning`, `no-pass-review` and `single-model`, or those named in `-variants`. The table shows passed runs, cost, time and what became of the reviewer's findings. `single-model` keeps the Reviewer role apart, as the harness requires.
+- `-budget` bounds the whole comparison. Every variant does one commit before the next commit starts, so a budget that runs out leaves them equally far.
+- Models that run as an agent process are skipped.
+
+The first evaluation covers cross-package fix, embedded asset, subtle regression, empty selection, unavailable tool, mixed languages and forced compaction. The other scenarios need a scripted model. Each sample logs its time, uncached input, output, tool calls, errors, duplicate calls, reads repeated after a compaction and compactions. The log ends with the score and the names of the scenarios that ran.
 
 - `-model` takes a built-in provider that endmin calls over HTTP. Models that run as an agent process are refused, because the caps cannot count their calls.
 - The provider's API key comes from its environment variable, or from the saved key in `-agent-dir`.

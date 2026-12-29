@@ -3,6 +3,7 @@ package eval_test
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
@@ -23,7 +25,24 @@ import (
 func TestMain(m *testing.M) {
 	sandbox.Main()
 	gorun.Main()
+	if len(os.Args) > 1 && os.Args[1] == core.BridgeSubcommand {
+		if err := serveBridge(os.Args[2:]); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	os.Exit(m.Run())
+}
+
+// serveBridge is what the installed program does as the tool server of a
+// session, which starts the running program again.
+func serveBridge(args []string) error {
+	flags := flag.NewFlagSet(core.BridgeSubcommand, flag.ContinueOnError)
+	socket := flags.String("socket", "", "")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	return core.RunBridge(context.Background(), *socket, os.Getenv(core.BridgeTokenEnv), os.Stdin, os.Stdout)
 }
 
 func evaluationEnv(ctx context.Context, dir string, live bool) (context.Context, []string, error) {
