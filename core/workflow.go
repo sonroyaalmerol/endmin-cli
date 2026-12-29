@@ -1040,7 +1040,6 @@ const (
 	EventUserMessage    agent.EventType = runs.EventUserMessage
 	EventOutputRejected agent.EventType = coding.EventOutputRejected
 	EventOutputAccepted agent.EventType = coding.EventOutputAccepted
-	EventVerdict        agent.EventType = coding.EventVerdict
 )
 
 func (h *Host) Resume() error {

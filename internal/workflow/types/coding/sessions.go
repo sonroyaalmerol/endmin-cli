@@ -267,19 +267,17 @@ func (e *Engine) recoveryProgressed(ctx context.Context, marker specpkg.Marker, 
 }
 
 const (
-	stalledTree        = "the tree did not change"
-	stalledFindings    = "the review repeated the same findings"
-	stalledCall        = "the same call repeated"
-	stalledRefine      = "the refine tree repeated"
-	trailOpen          = "open"
-	trailFindings      = "findings"
-	trailRefineOpen    = "refine-open"
-	trailRecover       = "recover"
-	trailHandoff       = "handoff"
-	trailVerifyReport  = "verify-report"
-	trailVerifyTree    = "verify-tree"
-	trailReviseReason  = "revise-reason"
-	trailReviseHandoff = "revise-handoff"
+	stalledTree       = "the tree did not change"
+	stalledFindings   = "the review repeated the same findings"
+	stalledCall       = "the same call repeated"
+	stalledRefine     = "the refine tree repeated"
+	trailOpen         = "open"
+	trailFindings     = "findings"
+	trailRefineOpen   = "refine-open"
+	trailRecover      = "recover"
+	trailHandoff      = "handoff"
+	trailVerifyReport = "verify-report"
+	trailVerifyTree   = "verify-tree"
 )
 
 type passKind int

@@ -5,13 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
@@ -33,12 +31,8 @@ import (
 const (
 	EventOutputRejected = "output_rejected"
 	EventOutputAccepted = "output_accepted"
-	EventVerdict        = "verdict"
+	EventRecovery       = "recovery"
 	EventTransition     = "transition"
-
-	VerdictReasonOutcome     = "outcome route"
-	NotifyCannotJudgeFmt     = "The workflow could not read the task for the classifier: %v"
-	VerdictReasonUnavailable = classifier.ScopeVerdictReasonUnavailable
 )
 
 var ErrHandoffBudget = errors.New(workflow.ErrHandoffBudget)
@@ -55,10 +49,10 @@ type OutputAcceptedData struct {
 	Markdown string `json:"markdown,omitempty"`
 }
 
-type VerdictData struct {
-	Stage   string `json:"stage"`
-	Verdict string `json:"verdict"`
-	Reason  string `json:"reason"`
+// RecoveryData says a blocked stage sent the run back to Research.
+type RecoveryData struct {
+	Stage string `json:"stage"`
+	Pass  int    `json:"pass"`
 }
 
 // TransitionData announces a gap between turns while the workflow hands one
@@ -293,33 +287,6 @@ func outcomeEnumJSON(enum []string) json.RawMessage {
 	return json.RawMessage("[" + strings.Join(quoted, ",") + "]")
 }
 
-func (e *Engine) judge(ctx context.Context, marker spec.Marker, saved workflow.State, o spec.StageOutput) (spec.Verdict, string) {
-	if e.cfg.Scope == nil || saved.Outcome == workflow.OutcomeBlocked {
-		return spec.VerdictAccept, VerdictReasonOutcome
-	}
-	task, err := e.taskText(marker.ID)
-	if err != nil {
-		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotJudgeFmt, err))
-		return spec.VerdictAccept, VerdictReasonUnavailable
-	}
-	verdict, reason, err := e.cfg.Scope.Judge(ctx, task, o)
-	if err != nil {
-		return spec.VerdictAccept, VerdictReasonUnavailable
-	}
-	if _, err := spec.ParseVerdict(string(verdict)); err != nil {
-		return spec.VerdictAccept, VerdictReasonUnavailable
-	}
-	return verdict, reason
-}
-
-func (e *Engine) taskText(id string) (string, error) {
-	data, err := e.store.ReadFile(filepath.Join(e.store.RunDir(id), workflow.TaskNote))
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
-}
-
 func (e *Engine) reviseStage(marker spec.Marker, reason string) error {
 	saved, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
 		st.Outcome = ""
@@ -342,20 +309,6 @@ func (e *Engine) reviseText(marker spec.Marker, reason string) string {
 		e.repairText(marker),
 	}
 	return strings.Join(parts, "\n\n")
-}
-
-func (e *Engine) haltWorkflow(marker spec.Marker, reason string) error {
-	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
-		st.Completed = true
-		st.Escalated = false
-	}); err != nil {
-		return err
-	}
-	host := e.host
-	host.SetStatus(workflow.StatusKey, workflow.StatusComplete(marker.ID))
-	host.Notify(spec.LevelWarning, fmt.Sprintf(workflow.NotifyVerdictHaltFmt, reason))
-	e.finish(marker.ID, adapter.OutcomeBlocked)
-	return nil
 }
 
 func (e *Engine) reopenStage(marker spec.Marker, gateErr error) error {

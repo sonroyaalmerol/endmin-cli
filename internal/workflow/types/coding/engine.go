@@ -66,7 +66,6 @@ type Config struct {
 	Guide     *guidance.Guide
 	Hindsight func() *hindsight.Engine
 	Events    func(kind string, data any)
-	Scope     ScopeJudge
 	ScopeTurn ScopeTurn
 	// Strike strikes out what a check of the stage found that is plainly
 	// right; nil leaves all it found.
@@ -102,10 +101,6 @@ func (c Config) ModelConfig() spec.ModelConfig {
 // check lets through.
 type Rewriter interface {
 	Rewrite(ctx context.Context, rules prompt.Text, texts, notes []string, check func(old, rewritten string) error, unchanged func(error) bool) ([]string, error)
-}
-
-type ScopeJudge interface {
-	Judge(ctx context.Context, task string, o spec.StageOutput) (spec.Verdict, string, error)
 }
 
 type ScopeTurn interface {

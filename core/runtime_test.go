@@ -569,16 +569,16 @@ func TestHostKeyFileResolution(t *testing.T) {
 	}
 }
 
-func TestJudgeUsesAConfiguredWorkerModel(t *testing.T) {
+func TestTheTurnCheckUsesAConfiguredWorkerModel(t *testing.T) {
 	server, srv := newChatServer(t, func(index int, request map[string]any) string {
 		if index != 0 {
-			t.Errorf("the judge called the provider %d times", index+1)
+			t.Errorf("the turn check called the provider %d times", index+1)
 		}
 		format, ok := request["response_format"].(map[string]any)
 		if !ok || format["type"] != "json_schema" {
 			t.Errorf("response_format = %v, want strict json schema", request["response_format"])
 		}
-		return `{"choices":[{"message":{"role":"assistant","content":"{\"answers\":[{\"question\":\"verdict\",\"answer\":\"revise\",\"sure\":true,\"reason\":\"cite the failing tests\"}]}"},"finish_reason":"stop"}]}`
+		return `{"choices":[{"message":{"role":"assistant","content":"{\"answers\":[{\"question\":\"in_scope\",\"answer\":\"no\",\"sure\":true,\"reason\":\"cite the failing tests\"}]}"},"finish_reason":"stop"}]}`
 	})
 	t.Setenv("TEST_API_KEY", "env-secret")
 	fx := newFixture(t, func(opts *Options) {
@@ -586,16 +586,12 @@ func TestJudgeUsesAConfiguredWorkerModel(t *testing.T) {
 		opts.Models = workerConfig(srv.URL)
 	})
 	judge := classifier.NewScopeChecker(fx.host.opts.Models, fx.host)
-	verdict, reason, err := judge.Judge(context.Background(), "Refactor the scheduler", spec.StageOutput{
-		Stage:    spec.StageDesign,
-		Outcome:  spec.OutcomeAdvance,
-		Markdown: "## Decision\nUse approach B.\n",
-	})
+	inScope, reason, err := judge.Turn(context.Background(), "plan", "Write the plan.", "edit_file main.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if verdict != spec.VerdictRevise || reason != "cite the failing tests" {
-		t.Fatalf("verdict = %q %q, want a real classifier verdict", verdict, reason)
+	if inScope || reason != "cite the failing tests" {
+		t.Fatalf("in scope = %v %q, want a real classifier answer", inScope, reason)
 	}
 	if server.count() != 1 {
 		t.Fatalf("requests = %d", server.count())

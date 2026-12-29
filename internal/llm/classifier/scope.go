@@ -24,7 +24,6 @@ const (
 	ScopeTimeout                  = 60 * time.Second
 	ScopeReasonMaxRunes           = 280
 	ScopeVerdictReasonUnavailable = "scope check unavailable"
-	ScopeVerdictTooUnsure         = "; accepted, as that is too unsure to redo the stage"
 
 	judgePlaceholder = "(empty reply)"
 )
@@ -72,37 +71,6 @@ func (c *ScopeChecker) config() spec.ModelConfig {
 	}
 	return c.Cfg
 }
-
-var verdictOptions = [][2]string{
-	{string(spec.VerdictAccept), "The output conforms to the stage contract and fits the task."},
-	{string(spec.VerdictRevise), "The output does not conform to the contract or does not fit the task; the same stage must be redone."},
-	{string(spec.VerdictRecover), "The premise is wrong, so the work must restart from research."},
-	{string(spec.VerdictHalt), "The work cannot continue."},
-}
-
-// Judge rules on the output of a stage. It is accepted when nobody can tell.
-func (c *ScopeChecker) Judge(ctx context.Context, task string, o spec.StageOutput) (spec.Verdict, string, error) {
-	answers, err := c.Answer(ctx, Case{
-		About: judgeAbout.Text(), State: content(task, o), Why: true,
-		Questions: []llm.DecideQuestion{{
-			Name: "verdict", Type: llm.DecideChoice, Options: verdictOptions,
-			Instructions: "Judge whether the saved output of this stage conforms to the stage contract and fits the task.",
-		}},
-	})
-	if err != nil {
-		c.warn()
-		return spec.VerdictAccept, ScopeVerdictReasonUnavailable, nil
-	}
-	answer := answers[0]
-	// Redoing a stage costs a whole stage, so a doubt does not.
-	if answer.Choice != string(spec.VerdictAccept) && answer.Confidence < judgeSure {
-		return spec.VerdictAccept, answer.Reason + ScopeVerdictTooUnsure, nil
-	}
-	return spec.Verdict(answer.Choice), answer.Reason, nil
-}
-
-// judgeSure is how sure a judge has to be to send a stage back.
-const judgeSure = 0.8
 
 // driftSure is how unlikely staying in scope has to be for a drift.
 const driftSure = 0.2

@@ -178,7 +178,7 @@ const (
 	EventHandoffRejected = "handoff_rejected"
 	EventCheck           = "check"
 	EventBaselineCheck   = "baseline_check"
-	EventVerdict         = "verdict"
+	EventRecovery        = "recovery"
 	EventSkillInvoked    = "skill_invoked"
 	EventTurnEnd         = "turn_end"
 	EventSteering        = "steering"

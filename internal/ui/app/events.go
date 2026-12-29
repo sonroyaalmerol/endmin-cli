@@ -89,10 +89,6 @@ func applyDecoded(c *Log, ev core.Event, data any) bool {
 		if value, ok := data.(stageUpdateData); ok && value.Name != "" {
 			c.PushBanner(value.Name)
 		}
-	case eventVerdict:
-		if value, ok := data.(verdictData); ok {
-			c.PushNotice("info", shortLine(value.Stage, value.Verdict, value.Reason))
-		}
 	case eventOutputRejected:
 		if value, ok := data.(outputRejectedData); ok {
 			c.PushNotice("info", shortLine(value.Stage, "output rejected", strings.Join(value.Violations, ", ")))
@@ -381,7 +377,6 @@ const (
 	eventUIResolved         = "ui_resolved"
 	eventCheckStarted       = "check_started"
 	eventCheckFinished      = "check_finished"
-	eventVerdict            = "verdict"
 	eventOutputRejected     = "output_rejected"
 	eventOutputAccepted     = "output_accepted"
 	eventEvidenceReport     = "evidence_report"
@@ -553,12 +548,6 @@ type checkFinishedData struct {
 	Flaky   int    `json:"flaky"`
 }
 
-type verdictData struct {
-	Stage   string `json:"stage"`
-	Verdict string `json:"verdict"`
-	Reason  string `json:"reason"`
-}
-
 type outputRejectedData struct {
 	Stage      string   `json:"stage"`
 	Violations []string `json:"violations"`
@@ -711,10 +700,6 @@ func decode(ev core.Event) any {
 				Flaky:   data.Flaky,
 			}
 		}
-	case coding.VerdictData:
-		if ev.Type == eventVerdict {
-			return verdictData{Stage: data.Stage, Verdict: data.Verdict, Reason: data.Reason}
-		}
 	case coding.OutputRejectedData:
 		if ev.Type == eventOutputRejected {
 			return outputRejectedData{Stage: data.Stage, Violations: data.Violations}
@@ -814,8 +799,6 @@ func decode(ev core.Event) any {
 		return decodeInto[checkStartedData](raw, fallback)
 	case eventCheckFinished:
 		return decodeInto[checkFinishedData](raw, fallback)
-	case eventVerdict:
-		return decodeInto[verdictData](raw, fallback)
 	case eventOutputRejected:
 		return decodeInto[outputRejectedData](raw, fallback)
 	case eventOutputAccepted:

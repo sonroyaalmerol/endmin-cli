@@ -113,15 +113,7 @@ func scopeConfig(models ...string) spec.ModelConfig {
 	return spec.ModelConfig{Roles: map[spec.Role][]string{spec.Classifier: models}}
 }
 
-func scopeOutput() spec.StageOutput {
-	return spec.StageOutput{
-		Stage:    spec.StageDesign,
-		Outcome:  spec.OutcomeAdvance,
-		Markdown: "## Decision\nUse approach B.\n",
-	}
-}
-
-func TestJudgeWalksPastARateLimitedModel(t *testing.T) {
+func TestATurnCheckWalksPastARateLimitedModel(t *testing.T) {
 	models := testkit.NewFakePorts("", "")
 	var tried []string
 	models.CompleteFn = func(_ context.Context, req spec.CompleteRequest) (spec.CompleteResponse, error) {
@@ -129,44 +121,41 @@ func TestJudgeWalksPastARateLimitedModel(t *testing.T) {
 		if req.Model.ID == "rate-limited" {
 			return spec.CompleteResponse{}, &llm.HTTPError{Status: 429}
 		}
-		return scopeTextReply(`{"answers":[{"question":"verdict","answer":"accept","sure":true,"reason":"fits the contract"}]}`), nil
+		return scopeTextReply(`{"answers":[{"question":"in_scope","answer":"yes","sure":true,"reason":"fits the contract"}]}`), nil
 	}
 	checker := classifier.NewScopeChecker(scopeConfig("zai/rate-limited", "zai/working"), models)
-	verdict, reason, err := checker.Judge(t.Context(), "Refactor the scheduler", scopeOutput())
+	inScope, reason, err := checker.Turn(t.Context(), "plan", turnContract, turnSummary)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if verdict != spec.VerdictAccept || reason != "fits the contract" {
-		t.Fatalf("verdict = %q %q, want the second model's verdict", verdict, reason)
+	if !inScope || reason != "fits the contract" {
+		t.Fatalf("in scope = %v %q, want the second model's answer", inScope, reason)
 	}
 	if !slices.Equal(tried, []string{"zai/rate-limited", "zai/working"}) {
 		t.Fatalf("tried = %v, want the ordered pair", tried)
 	}
 }
 
-func TestAnUnsureJudgeDoesNotSendAStageBack(t *testing.T) {
-	for _, tc := range []struct {
-		sure bool
-		want spec.Verdict
-	}{{false, spec.VerdictAccept}, {true, spec.VerdictRevise}} {
+func TestAnUnsureTurnCheckDoesNotCountAsDrift(t *testing.T) {
+	for _, sure := range []bool{false, true} {
 		models := testkit.NewFakePorts("", "")
 		models.CompleteFn = func(context.Context, spec.CompleteRequest) (spec.CompleteResponse, error) {
-			return scopeTextReply(fmt.Sprintf(`{"answers":[{"question":"verdict","answer":"revise","sure":%t,"reason":"misses a step"}]}`, tc.sure)), nil
+			return scopeTextReply(fmt.Sprintf(`{"answers":[{"question":"in_scope","answer":"no","sure":%t,"reason":"edits sources"}]}`, sure)), nil
 		}
 		checker := classifier.NewScopeChecker(scopeConfig("zai/working"), models)
-		verdict, _, err := checker.Judge(t.Context(), "Refactor the scheduler", scopeOutput())
-		if err != nil || verdict != tc.want {
-			t.Fatalf("sure=%v: verdict = %q, %v; want %q", tc.sure, verdict, err, tc.want)
+		inScope, _, err := checker.Turn(t.Context(), "plan", turnContract, turnSummary)
+		if err != nil || inScope == sure {
+			t.Fatalf("sure=%v: in scope = %v, %v; want only a sure no to count as drift", sure, inScope, err)
 		}
 	}
 }
 
-func TestJudgeAsksAgainForANewProblem(t *testing.T) {
+func TestATurnCheckAsksAgainForANewProblem(t *testing.T) {
 	models := testkit.NewFakePorts("", "")
 	replies := []string{
 		"not json",
 		`{"answers":[]}`,
-		`{"answers":[{"question":"verdict","answer":"accept","sure":true,"reason":"fits the contract"}]}`,
+		`{"answers":[{"question":"in_scope","answer":"yes","sure":true,"reason":"fits the contract"}]}`,
 	}
 	calls := 0
 	models.CompleteFn = func(context.Context, spec.CompleteRequest) (spec.CompleteResponse, error) {
@@ -175,21 +164,21 @@ func TestJudgeAsksAgainForANewProblem(t *testing.T) {
 		return scopeTextReply(reply), nil
 	}
 	checker := classifier.NewScopeChecker(scopeConfig("zai/working"), models)
-	verdict, reason, err := checker.Judge(t.Context(), "Refactor the scheduler", scopeOutput())
-	if err != nil || verdict != spec.VerdictAccept || reason != "fits the contract" {
-		t.Fatalf("verdict = %q %q, err = %v; want the answer once each distinct problem is repaired", verdict, reason, err)
+	inScope, reason, err := checker.Turn(t.Context(), "plan", turnContract, turnSummary)
+	if err != nil || !inScope || reason != "fits the contract" {
+		t.Fatalf("in scope = %v %q, err = %v; want the answer once each distinct problem is repaired", inScope, reason, err)
 	}
 	if calls != 3 {
 		t.Fatalf("calls = %d, want 3: two distinct parse problems then the valid reply", calls)
 	}
 }
 
-func TestJudgeStopsWhenTheSameProblemRepeats(t *testing.T) {
+func TestATurnCheckStopsWhenTheSameProblemRepeats(t *testing.T) {
 	models := testkit.NewFakePorts("", "")
 	replies := []string{
 		"not json",
 		"still not json",
-		`{"answers":[{"question":"verdict","answer":"accept","sure":true,"reason":"fits the contract"}]}`,
+		`{"answers":[{"question":"in_scope","answer":"yes","sure":true,"reason":"fits the contract"}]}`,
 	}
 	calls := 0
 	models.CompleteFn = func(context.Context, spec.CompleteRequest) (spec.CompleteResponse, error) {
@@ -198,12 +187,12 @@ func TestJudgeStopsWhenTheSameProblemRepeats(t *testing.T) {
 		return scopeTextReply(reply), nil
 	}
 	checker := classifier.NewScopeChecker(scopeConfig("zai/working"), models)
-	verdict, reason, err := checker.Judge(t.Context(), "Refactor the scheduler", scopeOutput())
+	inScope, reason, err := checker.Turn(t.Context(), "plan", turnContract, turnSummary)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if verdict != spec.VerdictAccept || reason != classifier.ScopeVerdictReasonUnavailable {
-		t.Fatalf("verdict = %q %q, want the unavailable verdict after the same problem repeats", verdict, reason)
+	if !inScope || reason != classifier.ScopeVerdictReasonUnavailable {
+		t.Fatalf("in scope = %v %q, want the unavailable reason after the same problem repeats", inScope, reason)
 	}
 	if calls != 2 {
 		t.Fatalf("calls = %d, want 2: a repeated problem must not be repaired again", calls)

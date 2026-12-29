@@ -8,12 +8,10 @@ import (
 	"io/fs"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -297,40 +295,6 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 	if err != nil {
 		return e.reopenStage(marker, err)
 	}
-	verdict, reason := e.judge(ctx, marker, saved, output)
-	e.emit(EventVerdict, VerdictData{
-		Stage:   stageName(marker.Stage),
-		Verdict: string(verdict),
-		Reason:  reason,
-	})
-	switch verdict {
-	case specpkg.VerdictHalt:
-		e.endTransition()
-		return e.haltWorkflow(marker, reason)
-	case specpkg.VerdictRevise:
-		revised := false
-		reasonKey := progress.Key(progress.Normalize(reason))
-		handoffKey := progress.Key(output.Markdown)
-		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
-			if slices.Contains(st.Trails[trailReviseReason], reasonKey) || slices.Contains(st.Trails[trailReviseHandoff], handoffKey) {
-				return
-			}
-			addTrail(st, trailReviseReason, reasonKey)
-			addTrail(st, trailReviseHandoff, handoffKey)
-			revised = true
-		}); err != nil {
-			return err
-		}
-		if revised {
-			return e.reviseStage(marker, reason)
-		}
-	case specpkg.VerdictRecover:
-		recovered, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Outcome = workflow.OutcomeBlocked })
-		if err != nil {
-			return err
-		}
-		saved = recovered
-	}
 	if _, err := run.Advance(stageID(marker.Stage), specpkg.VerdictAccept); err != nil {
 		return e.reopenStage(marker, err)
 	}
@@ -383,6 +347,7 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 		if err := e.writeRecovery(ctx, marker.ID, recoveries+1, path, saved); err != nil {
 			return err
 		}
+		e.emit(EventRecovery, RecoveryData{Stage: stageName(marker.Stage), Pass: recoveries + 1})
 		host.Notify(specpkg.LevelInfo, fmt.Sprintf(NotifyRecoveryFmt, workflow.Stages[marker.Stage].Label, recoveries+1))
 		_, err := e.startStage(ctx, specpkg.Marker{ID: marker.ID, Stage: workflow.StageResearch}, workflow.State{Paused: saved.Paused, Recoveries: recoveries + 1, NoFast: saved.NoFast || (saved.Fast && saved.FastTripped), Trails: recoverTrails(saved.Trails)})
 		return err

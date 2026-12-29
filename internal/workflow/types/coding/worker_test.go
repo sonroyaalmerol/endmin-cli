@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,7 +25,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/workers"
@@ -1127,195 +1125,17 @@ func TestNoAntigravityRefusesTheAgyImplementer(t *testing.T) {
 	}
 }
 
-type fakeClassifier struct {
-	mu      sync.Mutex
-	verdict spec.Verdict
-	reason  string
-	calls   int
-	tasks   []string
-	outputs []spec.StageOutput
-}
-
-func (f *fakeClassifier) Judge(_ context.Context, task string, o spec.StageOutput) (spec.Verdict, string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.calls++
-	f.tasks = append(f.tasks, task)
-	f.outputs = append(f.outputs, o)
-	return f.verdict, f.reason, nil
-}
-
-func (f *fakeClassifier) set(verdict spec.Verdict, reason string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.verdict = verdict
-	f.reason = reason
-}
-
-func (f *fakeClassifier) count() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.calls
-}
-
-type eventSink struct {
-	mu     sync.Mutex
-	events []coding.VerdictData
-	kinds  []string
-}
-
-func (s *eventSink) record(kind string, data any) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.kinds = append(s.kinds, kind)
-	if verdict, ok := data.(coding.VerdictData); ok {
-		s.events = append(s.events, verdict)
-	}
-}
-
-func (s *eventSink) verdicts() []coding.VerdictData {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]coding.VerdictData(nil), s.events...)
-}
-
-func (e *env) classifyWith(classifier coding.ScopeJudge, sink *eventSink) {
-	e.t.Helper()
-	cfg := coding.Config{AgentDir: e.agentDir, Models: e.withLLM(testkit.TestPrefs()).Now, Scope: classifier}
-	if sink != nil {
-		cfg.Events = sink.record
-	}
-	e.engine = newTestEngine(e.t, e.fake, e.runner, llm.DefaultDoer(), cfg)
-}
-
-func TestVerdictReviseReopensTheStageWithTheReason(t *testing.T) {
+func TestABlockedStageRecordsItsRecovery(t *testing.T) {
 	e := newEnv(t)
-	reasons := []string{"cite the failing tests", "name the skipped package"}
-	bodies := []string{"# Handoff research first", "# Handoff research second"}
-	classifier := &fakeClassifier{verdict: spec.VerdictRevise, reason: reasons[0]}
-	sink := &eventSink{}
-	e.classifyWith(classifier, sink)
-	id := e.startResearch(startPrompt)
-	for round := range 2 {
-		classifier.set(spec.VerdictRevise, reasons[round])
-		e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
-		e.receipt(id, "implement", e.store.ArtifactPath(id, 3))
-		e.handoff(bodies[round], "advance")
-		e.nextAuto()
-		st := e.readState(id)
-		if st.Stage != workflow.StageResearch || st.Outcome != "" || st.Revises != round+1 {
-			t.Fatalf("round %d: state = %+v, want the stage re-opened with %d revisions", round+1, st, round+1)
-		}
-		want := fmt.Sprintf(workflow.ReviseHeadFmt, workflow.Stages[workflow.StageResearch].Label, reasons[round])
-		if last := e.lastMessage(); !strings.HasPrefix(last.Text, want) || !strings.Contains(last.Text, e.repairMessage()) {
-			t.Fatalf("round %d: revision message = %q, want %q plus the repair text", round+1, last.Text, want)
-		}
-		if got := e.readFile(e.store.RunDir(id) + "/overrides.md"); !strings.Contains(got, fmt.Sprintf(") %s\n", reasons[round])) || !strings.Contains(got, "- ("+fmt.Sprintf(workflow.ReviseLabelFmt, "Research")+", attempt ") {
-			t.Fatalf("round %d: overrides.md = %q", round+1, got)
-		}
-	}
-	classifier.set(spec.VerdictAccept, "fits")
-	e.advanceWithReceipt("advance")
-	e.nextAuto()
-	if st := e.readState(id); st.Stage != workflow.StageDesign {
-		t.Fatalf("after distinct revisions the outcome route must advance: %+v", st)
-	}
-	if classifier.count() != 3 {
-		t.Fatalf("judge calls = %d, want 3", classifier.count())
-	}
-	verdicts := sink.verdicts()
-	if len(verdicts) != 3 {
-		t.Fatalf("verdict events = %+v", verdicts)
-	}
-	for i := range 2 {
-		verdict := verdicts[i]
-		if verdict.Stage != "research" || verdict.Verdict != string(spec.VerdictRevise) || verdict.Reason != reasons[i] {
-			t.Fatalf("verdict event %d = %+v", i, verdict)
-		}
-	}
-	if out := classifier.outputs[0]; out.Stage != spec.StageResearch || out.Outcome != spec.OutcomeAdvance || !strings.Contains(out.Markdown, "# Handoff research first") {
-		t.Fatalf("judge saw %+v, want the accepted research output", out)
-	}
-	if !strings.Contains(classifier.tasks[0], startPrompt) {
-		t.Fatalf("judge task = %q, want the run task", classifier.tasks[0])
-	}
-}
-
-func TestRepeatedJudgeReasonAdvancesEvenWithNewHandoff(t *testing.T) {
-	e := newEnv(t)
-	classifier := &fakeClassifier{verdict: spec.VerdictRevise, reason: "cite failing test 1"}
-	e.classifyWith(classifier, nil)
-	id := e.startResearch(startPrompt)
-	e.advanceWithReceipt("advance")
-	e.nextAuto()
-	if st := e.readState(id); st.Stage != workflow.StageResearch || st.Revises != 1 {
-		t.Fatalf("state after first revision = %+v", st)
-	}
-	classifier.set(spec.VerdictRevise, "cite failing test 2")
-	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
-	e.receipt(id, "implement", e.store.ArtifactPath(id, 3))
-	e.handoff("# Handoff research second", "advance")
-	e.nextAuto()
-	if st := e.readState(id); st.Stage != workflow.StageDesign {
-		t.Fatalf("state after repeated normalized reason = %+v, want the route advanced", st)
-	}
-}
-
-func TestRepeatedJudgeHandoffAdvancesEvenWithNewReason(t *testing.T) {
-	e := newEnv(t)
-	classifier := &fakeClassifier{verdict: spec.VerdictRevise, reason: "cite the failing tests"}
-	e.classifyWith(classifier, nil)
-	id := e.startResearch(startPrompt)
-	e.advanceWithReceipt("advance")
-	e.nextAuto()
-	classifier.set(spec.VerdictRevise, "name the skipped package")
-	e.advanceWithReceipt("advance")
-	e.nextAuto()
-	if st := e.readState(id); st.Stage != workflow.StageDesign {
-		t.Fatalf("state after repeated handoff = %+v, want the route advanced", st)
-	}
-}
-
-func TestVerdictRecoverReturnsToResearch(t *testing.T) {
-	e := newEnv(t)
-	classifier := &fakeClassifier{verdict: spec.VerdictAccept, reason: "fits"}
-	e.classifyWith(classifier, nil)
-	id := e.startResearch(startPrompt)
-	e.advanceTo(workflow.StageDesign)
-	classifier.set(spec.VerdictRecover, "the audit premise is wrong")
-	e.advanceWithReceipt("advance")
-	e.nextAuto()
-	e.expectNotify("info", "Design was blocked. Starting recovery pass 1 in Research.")
-	st := e.readState(id)
-	if st.Stage != workflow.StageResearch || st.Recoveries != 1 || st.Outcome != "" {
-		t.Fatalf("state after recovery = %+v", st)
-	}
-}
-
-func TestVerdictHaltStopsTheWorkflow(t *testing.T) {
-	e := newEnv(t)
-	classifier := &fakeClassifier{verdict: spec.VerdictHalt, reason: "the task contradicts itself"}
-	sink := &eventSink{}
-	e.classifyWith(classifier, sink)
-	id := e.startResearch(startPrompt)
-	e.advanceWithReceipt("advance")
-	e.nextAuto()
-	e.expectNotify("warning", fmt.Sprintf(workflow.NotifyVerdictHaltFmt, classifier.reason))
-	e.expectStatus("Endmin " + id + ": complete")
-	st := e.readState(id)
-	if !st.Completed || st.Escalated {
-		t.Fatalf("state after halt = %+v", st)
-	}
-	verdicts := sink.verdicts()
-	if len(verdicts) != 1 || verdicts[0].Verdict != string(spec.VerdictHalt) || verdicts[0].Reason != classifier.reason {
-		t.Fatalf("verdict events = %+v", verdicts)
-	}
-}
-
-func TestBlockedOutcomeSkipsTheJudge(t *testing.T) {
-	e := newEnv(t)
-	classifier := &fakeClassifier{verdict: spec.VerdictHalt, reason: "must not be consulted"}
-	e.classifyWith(classifier, nil)
+	var recoveries []coding.RecoveryData
+	e.engine = newTestEngine(e.t, e.fake, e.runner, llm.DefaultDoer(), coding.Config{
+		AgentDir: e.agentDir, Models: e.withLLM(testkit.TestPrefs()).Now,
+		Events: func(_ string, data any) {
+			if recovery, ok := data.(coding.RecoveryData); ok {
+				recoveries = append(recoveries, recovery)
+			}
+		},
+	})
 	id := e.startResearch(startPrompt)
 	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
 	e.handoff("# Blocked evidence", "blocked")
@@ -1323,8 +1143,8 @@ func TestBlockedOutcomeSkipsTheJudge(t *testing.T) {
 	if st := e.readState(id); st.Recoveries != 1 {
 		t.Fatalf("state after the blocked outcome = %+v", st)
 	}
-	if classifier.count() != 0 {
-		t.Fatalf("a blocked outcome routes itself: %d calls", classifier.count())
+	if want := []coding.RecoveryData{{Stage: "research", Pass: 1}}; !slices.Equal(recoveries, want) {
+		t.Fatalf("recoveries = %+v, want %+v", recoveries, want)
 	}
 }
 

@@ -173,8 +173,8 @@ func (p *unitProgress) noteEvent(r *HarnessEvent) {
 		if r.Subject == CheckPassed {
 			p.noteCheck()
 		}
-	case EventVerdict:
-		p.recovered = p.recovered || r.Subject == string(spec.VerdictRecover)
+	case EventRecovery:
+		p.recovered = true
 	case EventHandoffAccepted:
 		p.recovered = p.recovered || r.Subject == string(spec.OutcomeBlocked)
 		r.Verification = p.verification()

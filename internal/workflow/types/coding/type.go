@@ -422,7 +422,6 @@ func Type() adapter.Type {
 				Registry:       deps.Registry,
 				Metrics:        deps.Metrics,
 				TracerProvider: deps.TracerProvider,
-				Scope:          judge,
 				ScopeTurn:      judge,
 				Strike:         judge,
 				Rewrite:        judge,

@@ -574,10 +574,8 @@ func (b *insightBuilder) addEvent(scope CallScope, r HarnessEvent) {
 		case EventHandoffRejected:
 			t.HandoffsRejected++
 			t.Rework++
-		case EventVerdict:
-			if r.Subject == string(spec.VerdictRevise) || r.Subject == string(spec.VerdictRecover) {
-				t.Rework++
-			}
+		case EventRecovery:
+			t.Rework++
 		case EventSteering:
 			t.Steers++
 		case EventRunFinished:

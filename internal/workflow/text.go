@@ -58,7 +58,6 @@ const (
 
 	NotifyTurnInterrupted       = "The autonomous workflow stopped because the turn was interrupted. Your next message continues it."
 	NotifyHaltWithoutHandoffFmt = "No handoff was accepted for %s. The stage is paused. Your next message continues it."
-	NotifyVerdictHaltFmt        = "The workflow halted on the classifier verdict: %s"
 	NotifyNoStageInSession      = "No workflow stage in this session."
 	NotifyNoPrimaryModel        = "No primary model is selected. Choose a model with /model; your next message starts the stage."
 	NotifyStageStillRunning     = "This stage is still running. Message it to steer it, or start the new task after it finishes."

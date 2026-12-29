@@ -143,7 +143,7 @@ func TestARecoveredRunReportsItsOutcomeAndCost(t *testing.T) {
 
 func TestARunThatFinishesBlockedIsNeitherDoneNorRecoveredSuccessfully(t *testing.T) {
 	c := metrics.NewCollector()
-	c.RecordEvent(runContext(), metrics.HarnessEvent{Kind: metrics.EventVerdict, Subject: string(spec.VerdictRecover)})
+	c.RecordEvent(runContext(), metrics.HarnessEvent{Kind: metrics.EventRecovery, Subject: "design"})
 	finish(c, spec.OutcomeBlocked)
 	if got := total(c); got.Recoveries != 1 || got.RecoveriesDone != 0 || got.TasksDone != 0 || got.Rework != 1 {
 		t.Fatalf("tally = %+v, want one failed recovery counted as rework and no task done", got)
