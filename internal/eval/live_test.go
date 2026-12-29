@@ -22,6 +22,8 @@ var (
 	liveCostCap  = flag.Float64("cost-cap", 1, "US dollars one run may spend")
 	liveTurnCap  = flag.Int("turn-cap", 30, "model calls one run may make")
 	liveAgentDir = flag.String("agent-dir", "", "agent directory that holds saved API keys")
+
+	liveKeepStaleReads = flag.Bool("keep-stale-reads", false, "keep earlier reads of edited files in history")
 )
 
 type liveScenario struct {
@@ -116,11 +118,14 @@ func TestLiveEvaluations(t *testing.T) {
 				if scenario.window > 0 {
 					models.ContextWindows = map[string]int{*liveModel: scenario.window}
 				}
-				in := implementation{model: *liveModel, dir: repository(t, scenario.task.files), models: models, keys: keys}
+				in := implementation{model: *liveModel, dir: repository(t, scenario.task.files), models: models, keys: keys, keepStaleReads: *liveKeepStaleReads}
 				used, err := evaluate(t, in, scenario.task, caps{turns: *liveTurnCap, dollars: *liveCostCap, pricing: modelsdev.Live{}})
 				ran = append(ran, scenario.task.name)
 				totals := used.tally
-				t.Logf("sample %d elapsed %v, uncached input %d, output %d, tools %d, errors %d, duplicates %d, reads after compaction %d, compactions %d", sample+1, used.elapsed, totals.PromptTokens-totals.CacheReadTokens, totals.CompletionTokens, totals.ToolCalls, totals.ToolErrors, totals.DuplicateCalls, totals.RecoveryReads, used.compactions)
+				t.Logf("sample %d keep_stale_reads=%t elapsed %v, uncached input %d, output %d, tools %d, errors %d, duplicates %d, reads after compaction %d, compactions %d", sample+1, *liveKeepStaleReads, used.elapsed, totals.PromptTokens-totals.CacheReadTokens, totals.CompletionTokens, totals.ToolCalls, totals.ToolErrors, totals.DuplicateCalls, totals.RecoveryReads, len(used.compactions))
+				for i, c := range used.compactions {
+					t.Logf("compaction %d: trigger %s, tokens before %d after %d, messages before %d after %d", i+1, c.Trigger, c.TokensBefore, c.TokensAfter, c.MessagesBefore, c.MessagesAfter)
+				}
 				if err != nil {
 					t.Fatalf("FAIL sample %d: %d turns, $%.4f, %v", sample+1, used.turns, used.cost, err)
 				}

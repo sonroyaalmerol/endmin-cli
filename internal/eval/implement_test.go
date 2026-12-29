@@ -30,6 +30,8 @@ type implementation struct {
 	keys    llm.KeySource
 	metrics metrics.Recorder
 	live    bool
+
+	keepStaleReads bool
 }
 
 func implementTask(ctx context.Context, in implementation) (implement.ImplementResult, error) {
@@ -37,7 +39,7 @@ func implementTask(ctx context.Context, in implementation) (implement.ImplementR
 	if err != nil {
 		return implement.ImplementResult{}, err
 	}
-	cfg := implement.Config{Env: env, Models: func() spec.ModelConfig { return in.models }, Metrics: in.metrics}
+	cfg := implement.Config{Env: env, Models: func() spec.ModelConfig { return in.models }, Metrics: in.metrics, KeepStaleReads: in.keepStaleReads}
 	client := llm.NewClient(in.models, in.keys, llm.DefaultDoer(), nil)
 	client.Metrics = in.metrics
 	feed := worker.NewMonitor(nil, "").Start(spec.Implementer, in.model, nil)
@@ -187,6 +189,20 @@ func TestAnUnavailableToolIsReportedAndTheWorkGoesOn(t *testing.T) {
 	implementScripted(t, model, dir, unavailableToolTask)
 	if answer := model.answer(1); !strings.Contains(answer, "unknown tool: web_search") {
 		t.Errorf("web_search answered %q, want the model told that the tool is unknown", answer)
+	}
+}
+
+func TestAScriptRunsInAnEvaluation(t *testing.T) {
+	dir, model := scriptedRepository(t, unavailableToolTask.files)
+	model.script(inTurn(t,
+		say(call("run_script", `{"code":"fmt.Println(6*7)"}`)),
+		say(editCall(t, limitFile, clampBody, "\treturn max(lo, min(v, hi))\n")),
+		say(checkCall("")),
+		say(submitDone()),
+	))
+	implementScripted(t, model, dir, unavailableToolTask)
+	if answer := model.answer(1); !strings.Contains(answer, "42") {
+		t.Errorf("run_script answered %q, want the script's output 42", answer)
 	}
 }
 

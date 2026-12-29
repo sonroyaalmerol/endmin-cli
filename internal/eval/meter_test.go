@@ -36,7 +36,7 @@ type meter struct {
 	mu          sync.Mutex
 	turns       int
 	cost        float64
-	compactions int
+	compactions []metrics.CompactionRecord
 }
 
 func (m *meter) RecordCall(ctx context.Context, record metrics.CallRecord) {
@@ -58,7 +58,7 @@ func (m *meter) RecordCompaction(ctx context.Context, r metrics.CompactionRecord
 	m.prices.RecordCompaction(ctx, r)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.compactions++
+	m.compactions = append(m.compactions, r)
 }
 
 type spent struct {
@@ -66,7 +66,7 @@ type spent struct {
 	elapsed     time.Duration
 	turns       int
 	cost        float64
-	compactions int
+	compactions []metrics.CompactionRecord
 }
 
 func evaluate(t *testing.T, in implementation, scored task, limit caps) (spent, error) {

@@ -17,10 +17,12 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
 )
 
 func TestMain(m *testing.M) {
 	sandbox.Main()
+	gorun.Main()
 	os.Exit(m.Run())
 }
 
