@@ -46,6 +46,33 @@ func TestEmptySuiteNeedsATestThatRan(t *testing.T) {
 	}
 }
 
+func TestGoTestRunsFourPackagesAtOnce(t *testing.T) {
+	got := TestCommand([]string{"go", "test", "./..."})
+	if want := []string{"go", "test", "-p=4", "./..."}; !slices.Equal(got, want) {
+		t.Errorf("command = %q, want %q since an unbounded go test fills the temp space", got, want)
+	}
+}
+
+func TestGoTestKeepsTheParallelismItWasGiven(t *testing.T) {
+	for _, argv := range [][]string{
+		{"go", "test", "-p", "2", "./..."},
+		{"go", "test", "-p=2", "./..."},
+		{"go", "test", "--p", "2", "./..."},
+		{"go", "test", "--p=2", "./..."},
+	} {
+		if got := TestCommand(argv); !slices.Equal(got, argv) {
+			t.Errorf("command = %q, want %q since the caller chose the parallelism", got, argv)
+		}
+	}
+}
+
+func TestGoTestBoundsParallelismWhenOnlyTheTestBinaryGetsAPFlag(t *testing.T) {
+	got := TestCommand([]string{"go", "test", "./a", "--", "-p=2"})
+	if want := []string{"go", "test", "-p=4", "./a", "--", "-p=2"}; !slices.Equal(got, want) {
+		t.Errorf("command = %q, want %q since flags after -- do not reach go", got, want)
+	}
+}
+
 func TestProjectsSkipWhatCannotBeRead(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads every directory")

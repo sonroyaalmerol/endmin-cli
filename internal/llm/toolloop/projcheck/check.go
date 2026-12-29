@@ -14,6 +14,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/tooldef"
@@ -182,7 +183,7 @@ func (w Workspace) checkEach(ctx context.Context, args projectcheck.Request, req
 	return report.String(), nil
 }
 
-func (w Workspace) runProjectCheck(ctx context.Context, args projectcheck.Request, dir string) (string, error) {
+func (w Workspace) runProjectCheck(ctx context.Context, args projectcheck.Request, dir string) (out string, err error) {
 	argv, selection, err := args.Select(ctx, dir, w.Selector)
 	if err != nil {
 		return "", err
@@ -197,9 +198,13 @@ func (w Workspace) runProjectCheck(ctx context.Context, args projectcheck.Reques
 		runArgv = projectcheck.TestCommand(argv)
 	}
 	if isGoTest(argv) {
-		runArgv = slices.Insert(slices.Clone(argv), 2, goTestJSONFlag)
+		runArgv = slices.Insert(slices.Clone(runArgv), 2, goTestJSONFlag)
 	}
-	result, err := process.RunCommand(ctx, dir, runArgv, w.Env, timeout, tooldef.MaxCaptureBytes)
+	env, goTmp, goTmpErr := scratch.GoTemp(w.Env)
+	if goTmpErr == nil && goTmp != nil {
+		defer base.JoinErr(&err, goTmp.Close)
+	}
+	result, err := process.RunCommand(ctx, dir, runArgv, env, timeout, tooldef.MaxCaptureBytes)
 	if err != nil {
 		if argv[0] == projectcheck.GolangciLint && errors.Is(err, exec.ErrNotFound) {
 			err = fmt.Errorf("%w; kind vet runs go vet, which finds less", err)

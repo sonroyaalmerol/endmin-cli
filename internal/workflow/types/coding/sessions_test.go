@@ -2220,7 +2220,7 @@ func TestGuardrails_RunHandsBackWhenItEnds(t *testing.T) {
 		if got := string(e.finished[0].Value); got != `{"remaining":["retry the push"]}` {
 			t.Fatalf("finished value = %s; want the remaining risk as a list", got)
 		}
-		if got := e.finished[0].Checks; len(got) != 3 || got[2].Command != "go test -json -count=1 ./..." || !got[2].Passed {
+		if got := e.finished[0].Checks; len(got) != 3 || got[2].Command != "go test -p=4 -json -count=1 ./..." || !got[2].Passed {
 			t.Fatalf("finished checks = %+v; want the build, vet and test runs of the latest check, the test run passing", got)
 		}
 	})

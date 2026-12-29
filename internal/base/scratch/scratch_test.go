@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -215,6 +216,98 @@ func TestSweepRemovesStalePendingDirs(t *testing.T) {
 	}
 	if _, err := os.Stat(stale); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("stale pending dir still exists: %v", err)
+	}
+}
+
+func useCacheHome(t *testing.T, home string) string {
+	t.Helper()
+	for _, name := range []string{"XDG_CACHE_HOME", "HOME", "LocalAppData"} {
+		t.Setenv(name, home)
+	}
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cacheDir
+}
+
+func TestGoTempMakesADirectoryUnderTheUserCacheUntilClosed(t *testing.T) {
+	cacheDir := useCacheHome(t, t.TempDir())
+	given := []string{"GOTMPDIR=" + t.TempDir(), "GOTMPDIR="}
+	env, dir, err := scratch.GoTemp(given)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir == nil {
+		t.Fatal("got no directory, want one because the last GOTMPDIR is empty")
+	}
+	if parent, want := filepath.Dir(dir.Path()), filepath.Join(cacheDir, "endmin", "gotmp"); parent != want {
+		t.Errorf("directory is in %s, want %s", parent, want)
+	}
+	if want := append(slices.Clone(given), "GOTMPDIR="+dir.Path()); !slices.Equal(env, want) {
+		t.Errorf("env = %q, want %q", env, want)
+	}
+	if _, err := os.Stat(dir.Path()); err != nil {
+		t.Errorf("directory is missing before Close: %v", err)
+	}
+	if err := dir.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir.Path()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stat after Close = %v, want the directory removed", err)
+	}
+}
+
+func TestGoTempKeepsTheGOTMPDIRTheEnvironmentNames(t *testing.T) {
+	cacheDir := useCacheHome(t, t.TempDir())
+	given := []string{"GOTMPDIR=", "GOTMPDIR=" + t.TempDir()}
+	env, dir, err := scratch.GoTemp(given)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir != nil {
+		t.Errorf("made %s, want no directory beside an explicit GOTMPDIR", dir.Path())
+	}
+	if !slices.Equal(env, given) {
+		t.Errorf("env = %q, want it unchanged as %q", env, given)
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, "endmin")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stat of the cache directory = %v, want nothing created", err)
+	}
+}
+
+func TestGoTempStartsFromTheProcessEnvironmentWhenGivenNone(t *testing.T) {
+	useCacheHome(t, t.TempDir())
+	t.Setenv("GOTMPDIR", "")
+	t.Setenv("ENDMIN_TEST_INHERITED", "1")
+	env, dir, err := scratch.GoTemp(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := dir.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if !slices.Contains(env, "ENDMIN_TEST_INHERITED=1") {
+		t.Errorf("env = %q, want the variables of the process in it", env)
+	}
+}
+
+func TestGoTempReportsAMissingUserCache(t *testing.T) {
+	for _, name := range []string{"XDG_CACHE_HOME", "HOME", "LocalAppData", "home"} {
+		t.Setenv(name, "")
+	}
+	given := []string{"GOTMPDIR="}
+	env, dir, err := scratch.GoTemp(given)
+	if err == nil {
+		t.Error("err = nil, want the lookup of the user cache directory to fail")
+	}
+	if dir != nil {
+		t.Errorf("made %s, want no directory", dir.Path())
+	}
+	if !slices.Equal(env, given) {
+		t.Errorf("env = %q, want it unchanged as %q", env, given)
 	}
 }
 

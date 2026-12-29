@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
@@ -16,6 +18,8 @@ const keepLeft = 24 * time.Hour
 var errNotPrivate = errors.New("scratch: another user can reach the directory")
 
 var TempEnv = []string{"TMPDIR", "TMP", "TEMP"}
+
+const goTempPrefix = "GOTMPDIR="
 
 // tempName is the directory in the system's temporary directory that holds one
 // directory for each process that called TakeTemp.
@@ -64,6 +68,30 @@ func TakeTemp() (*Dir, error) {
 	}
 	process.UseTemp(dir.Path())
 	return dir, nil
+}
+
+func GoTemp(env []string) ([]string, *Dir, error) {
+	base := env
+	if base == nil {
+		base = os.Environ()
+	}
+	for _, entry := range slices.Backward(base) {
+		if value, found := strings.CutPrefix(entry, goTempPrefix); found {
+			if value != "" {
+				return env, nil, nil
+			}
+			break
+		}
+	}
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		return env, nil, err
+	}
+	dir, err := New(filepath.Join(cacheDir, "endmin", "gotmp"))
+	if err != nil {
+		return env, nil, err
+	}
+	return append(slices.Clone(base), goTempPrefix+dir.Path()), dir, nil
 }
 
 // Tidy removes what commands left more than a day ago. It also marks the

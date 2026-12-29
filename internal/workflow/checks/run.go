@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 )
@@ -126,9 +127,9 @@ func Run(ctx context.Context, root string, list []Check, opts Options) Report {
 	return report
 }
 
-func runCheck(ctx context.Context, root string, check Check, opts Options) Result {
+func runCheck(ctx context.Context, root string, check Check, opts Options) (result Result) {
 	argv := append([]string(nil), check.Argv...)
-	result := Result{Dir: check.Dir, Name: check.Name, Kind: check.Kind, Source: check.Source, Argv: argv}
+	result = Result{Dir: check.Dir, Name: check.Name, Kind: check.Kind, Source: check.Source, Argv: argv}
 	dir, err := projectcheck.Directory(root, check.Dir)
 	if err != nil {
 		result.Code = -1
@@ -166,6 +167,14 @@ func runCheck(ctx context.Context, root string, check Check, opts Options) Resul
 	env := opts.Env
 	if check.Kind == CheckTrace {
 		env = withEnv(env, []string{"GOTRACEBACK=all"})
+	}
+	if goEnv, goTmp, goTmpErr := scratch.GoTemp(env); goTmpErr == nil && goTmp != nil {
+		env = goEnv
+		defer func() {
+			if closeErr := goTmp.Close(); closeErr != nil && result.Error == "" {
+				result.Error = closeErr.Error()
+			}
+		}()
 	}
 	started := time.Now()
 	raw, err := process.RunCommand(ctx, dir, argv, withEnv(env, coverEnv), timeout, capBytes)

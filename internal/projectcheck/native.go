@@ -4,14 +4,20 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/programs"
 )
 
+const goTestParallel = 4
+
 func TestCommand(argv []string) []string {
 	if len(argv) == 0 {
 		return argv
+	}
+	if isGoTest(argv) && !hasParallelFlag(argv) {
+		return slices.Insert(slices.Clone(argv), 2, "-p="+strconv.Itoa(goTestParallel))
 	}
 	switch argv[0] {
 	case "pytest":
@@ -22,6 +28,22 @@ func TestCommand(argv []string) []string {
 		}
 	}
 	return argv
+}
+
+func isGoTest(argv []string) bool {
+	return len(argv) > 1 && filepath.Base(argv[0]) == RunnerGo && argv[1] == KindTest
+}
+
+func hasParallelFlag(argv []string) bool {
+	for _, arg := range argv[2:] {
+		switch {
+		case arg == "--":
+			return false
+		case arg == "-p", arg == "--p", strings.HasPrefix(arg, "-p="), strings.HasPrefix(arg, "--p="):
+			return true
+		}
+	}
+	return false
 }
 
 const (
@@ -36,7 +58,7 @@ func CoverageCommand(argv []string, profile string) (command, env []string) {
 		return nil, nil
 	}
 	switch {
-	case filepath.Base(argv[0]) == "go" && len(argv) > 1 && argv[1] == "test":
+	case isGoTest(argv):
 		return append(slices.Clone(argv), "-covermode=atomic", "-coverprofile="+profile), nil
 	case argv[0] == "pytest":
 		return append(slices.Clone(argv), "--cov", "--cov-report=lcov:"+profile), []string{"COVERAGE_FILE=" + profile + ".data"}

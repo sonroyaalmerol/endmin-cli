@@ -17,6 +17,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 )
@@ -470,7 +471,16 @@ func rerunArgs(root string, result Result, failure Failure) []string {
 func rerunPasses(ctx context.Context, root string, env []string, result Result, failure Failure) bool {
 	argv := rerunArgs(root, result, failure)
 	timeout := time.Duration(rerunTimeoutMS) * time.Millisecond
+	goEnv, goTmp, goTmpErr := scratch.GoTemp(env)
+	if goTmpErr == nil && goTmp != nil {
+		env = goEnv
+	}
 	raw, err := process.RunCommand(ctx, root, argv, env, timeout, DefaultCheckCap)
+	if goTmpErr == nil && goTmp != nil {
+		if closeErr := goTmp.Close(); closeErr != nil {
+			return false
+		}
+	}
 	if err != nil || raw.Code != 0 || raw.TimedOut || raw.ContextErr != nil || raw.Dropped {
 		return false
 	}
