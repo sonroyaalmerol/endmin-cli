@@ -32,6 +32,11 @@ type addDirScript struct {
 
 func runAddDirsImplementer(t *testing.T, root string, addDirs []string, reply func(index int) string) (implement.ImplementResult, string, string) {
 	t.Helper()
+	return runConfigured(t, implement.Config{}, root, addDirs, reply)
+}
+
+func runConfigured(t *testing.T, cfg implement.Config, root string, addDirs []string, reply func(index int) string) (implement.ImplementResult, string, string) {
+	t.Helper()
 	script := &addDirScript{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
@@ -71,7 +76,7 @@ func runAddDirsImplementer(t *testing.T, root string, addDirs []string, reply fu
 	t.Cleanup(srv.Close)
 	providers := map[string]spec.Provider{"test": {BaseURL: srv.URL, Tools: spec.BoolPtr(true)}}
 	client := &llm.Client{Providers: providers, Keys: testkit.Keys{"test": testkit.TestKey}}
-	cfg := implement.Config{Models: func() spec.ModelConfig { return spec.ModelConfig{Providers: providers} }}
+	cfg.Models = func() spec.ModelConfig { return spec.ModelConfig{Providers: providers} }
 	feed := worker.NewMonitor(nil, "").Start(spec.Implementer, "test/model", nil)
 	result, err := implement.RunImplementer(t.Context(), nil, cfg, client, implement.ImplementInput{Key: "test/model", Prompt: "Change the files.", Cwd: root, AddDirs: addDirs, Feed: feed})
 	if err != nil {

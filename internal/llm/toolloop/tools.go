@@ -18,6 +18,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
@@ -449,6 +450,15 @@ type preparedProgram struct {
 	argv, env   []string
 	stdin       []byte
 	guardNotice []string
+	approved    bool
+}
+
+// context frees a command the user approved from the policy it would run under.
+func (p preparedProgram) context(ctx context.Context) context.Context {
+	if p.approved {
+		return sandbox.Unconfined(ctx)
+	}
+	return ctx
 }
 
 func (w workspace) prepareProgram(ctx context.Context, call programArgs, stdin string) (preparedProgram, error) {
@@ -469,14 +479,23 @@ func (w workspace) prepareProgram(ctx context.Context, call programArgs, stdin s
 			return preparedProgram{}, err
 		}
 	}
-	if err := guard.Allow(ctx, w.root, w.agentDir, shell.Sh, assessed, w.approve); err != nil {
+	approved := false
+	approve := w.approve
+	if approve != nil {
+		approve = func(ctx context.Context, command string, assessed shell.Assessment) error {
+			err := w.approve(ctx, command, assessed)
+			approved = err == nil
+			return err
+		}
+	}
+	if err := guard.Allow(ctx, w.root, w.agentDir, shell.Sh, assessed, approve); err != nil {
 		return preparedProgram{}, err
 	}
 	notices, deny := guard.Check(w.guard, fed)
 	if deny {
 		return preparedProgram{}, errors.New(strings.Join(notices, "\n"))
 	}
-	prepared := preparedProgram{dir: dir, line: line, guardNotice: notices}
+	prepared := preparedProgram{dir: dir, line: line, guardNotice: notices, approved: approved}
 	gate, _ := ctx.Value(gateKey{}).(*modelio.Gate)
 	restore := func(text string) (string, error) {
 		if !mayHoldPlaceholder(text) {
@@ -533,6 +552,7 @@ func runProgramTool(w workspace) Tool {
 			if err != nil {
 				return "", err
 			}
+			ctx = prepared.context(ctx)
 			w := w
 			w.env = prepared.env
 			output, err := w.execute(ctx, execution{dir: prepared.dir, argv: prepared.argv, stdin: prepared.stdin, timeoutMS: parsed.TimeoutMS, measure: parsed.Measure})

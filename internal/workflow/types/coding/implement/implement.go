@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
@@ -71,6 +72,9 @@ var (
 )
 
 type Config struct {
+	AgentDir string
+	// Confined says whether workers' commands run under a policy; nil is no.
+	Confined       func() bool
 	Models         func() spec.ModelConfig
 	Secrets        llm.SecretSource
 	ToModel        *modelio.Gate
@@ -85,6 +89,20 @@ type Config struct {
 	Metrics        metrics.Recorder
 	TracerProvider trace.TracerProvider
 	KeepStaleReads bool
+}
+
+// Policy is what the commands of a worker on roots are held to.
+func (c Config) Policy(roots ...string) func() (sandbox.Policy, bool) {
+	return func() (sandbox.Policy, bool) {
+		if c.Confined == nil || !c.Confined() {
+			return sandbox.Policy{}, false
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return sandbox.Policy{}, false
+		}
+		return sandbox.ForBuilds(home, c.AgentDir, c.Env, roots...), true
+	}
 }
 
 func (c Config) ModelConfig() spec.ModelConfig {
@@ -268,6 +286,7 @@ func runLoopImplementer(ctx context.Context, cfg Config, client *llm.Client, ref
 		Stage:           spec.StageImplement,
 		Metrics:         cfg.Metrics,
 		KeepStaleReads:  cfg.KeepStaleReads,
+		Confine:         cfg.Policy(append([]string{in.Cwd}, in.AddDirs...)...),
 		SystemPrompt:    ImplementerSystemPrompt.Text(),
 		Prompt:          implementerPromptWithAddDirs(in.Prompt, in.AddDirs),
 		Workspace:       in.Cwd,

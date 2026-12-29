@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
@@ -26,6 +27,7 @@ const (
 )
 
 func TestMain(m *testing.M) {
+	sandbox.Main()
 	gorun.Main()
 	os.Exit(m.Run())
 }
@@ -34,6 +36,34 @@ func writeModule(t *testing.T, root string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(root, moduleFile), []byte(moduleText), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAWorkersCommandCannotReadCredentialsWhileConfined(t *testing.T) {
+	if !sandbox.Enforced() {
+		t.Skip("this system enforces no policy")
+	}
+	home, root := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	key := filepath.Join(home, ".ssh", "id_ed25519")
+	if err := os.MkdirAll(filepath.Dir(key), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for path, text := range map[string]string{key: "private words", filepath.Join(root, "show.sh"): "cat " + key + "\n"} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, confined := range []bool{true, false} {
+		_, results, _ := runConfigured(t, implement.Config{Confined: func() bool { return confined }}, root, nil, func(index int) string {
+			if index == 0 {
+				return testkit.LLMToolCall("call_show", toolloop.RunProgramToolName, `{"argv":["sh","show.sh"]}`)
+			}
+			return testkit.LLMSubmit("## Changes\nnone\n\n## Checks\nnone\n", "blocked")
+		})
+		if read := strings.Contains(results, "private words"); read == confined || strings.Contains(results, sandbox.DeniedNote) != confined {
+			t.Errorf("confined %v: results = %q", confined, results)
+		}
 	}
 }
 

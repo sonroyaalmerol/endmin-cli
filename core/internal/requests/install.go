@@ -15,6 +15,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
@@ -77,6 +78,7 @@ type Programs struct {
 }
 
 func (p *Programs) Get(ctx context.Context, name string) error {
+	ctx = sandbox.Unconfined(ctx)
 	if programs.Locate(name) {
 		return nil
 	}

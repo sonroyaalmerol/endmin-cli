@@ -36,6 +36,8 @@ const (
 	// VerifySetting turns off the review that verifies a finished Execute
 	// before its handoff is accepted.
 	VerifySetting = "workflow.verify"
+	// SandboxSetting turns off the policy that workers' commands run under.
+	SandboxSetting = "workflow.sandbox"
 
 	verificationHead = "## Verification"
 
@@ -55,6 +57,12 @@ const (
 // verifier asks a reviewer, in a session of its own, whether a finished change
 // holds. It returns the reviewer's outcome and report.
 type verifier func(ctx context.Context, runID, prompt string, in VerifyInput, onUpdate adapter.Update) (spec.Outcome, string, error)
+
+// confines reads the setting each time, as it applies at once. A host without
+// settings runs commands as they are.
+func confines(setting func(string) string) func() bool {
+	return func() bool { return setting != nil && setting(SandboxSetting) == "true" }
+}
 
 func (e *Engine) verifies() bool {
 	return e.cfg.Setting == nil || e.cfg.Setting(VerifySetting) != "false"

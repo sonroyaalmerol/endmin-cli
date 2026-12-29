@@ -19,6 +19,21 @@ This is command isolation. It does not isolate the daemon, in-process file and G
 - Windows uses a new native AppContainer identity with no network capabilities for each command. Endmin grants that identity temporary inherited workspace access, revokes it after exit and deletes the profile. Forced termination may leave an orphaned profile or permission entry. Tools must be executable by the container. Use native executables such as PowerShell with explicit arguments. No WSL or container engine is needed.
 - Other platforms reject sandboxed commands.
 
+## Coding workers
+
+The setting `workflow.sandbox` is on by default and holds the commands of coding workers to what a build needs. It needs Linux with Landlock ABI 3 or later. On other systems the commands run without it. A mode set through `ENDMIN_HARNESS` is stricter and takes its place.
+
+- Commands may write in the project's checkout, added directories, temporary directories and the caches of common build tools. Endmin also allows the cache paths named in the environment and in Go's own settings.
+- Commands cannot read private SSH keys, cloud and cluster logins, password stores, browser profiles or endmin's own settings.
+- The network stays available.
+- Files that build tools read to fetch private dependencies stay readable. These are `.npmrc`, `.netrc`, `.git-credentials`, the Cargo credentials, and the Docker and GitHub CLI logins.
+- A command that the user approves runs without the policy, and so do installs through endmin.
+- `sudo` and rootless Podman do not work in it, as the policy blocks programs from gaining privileges.
+
+Inherited environment variables stay visible, so keep credentials out of the daemon's environment. Workers of other workflows, such as operations, are not confined, because their work is to reach servers.
+
+A command that fails after the system refused it access says so in its output. Turn the setting off when a project needs more, for example to deploy over SSH with a key that no agent holds.
+
 ## Configure tools and hooks
 
 The following example uses placeholder paths. On Windows use absolute paths such as `C:\\Tools\\server.exe` in JSON. Endmin passes each argument directly, without shell expansion.

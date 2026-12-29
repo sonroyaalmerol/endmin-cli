@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -139,6 +140,8 @@ type Loop struct {
 	Env          []string
 	Gate         Gate
 	ShellGuard   string
+	// Confine is the policy the commands of its tools run under; nil is none.
+	Confine func() (sandbox.Policy, bool)
 	// ShellApproval decides about commands of high risk; nil refuses them.
 	ShellApproval guard.Approval
 	CheckSelector projectcheck.Selector
@@ -913,6 +916,7 @@ func (e *toolDeniedError) Unwrap() error { return e.err }
 // execTool runs one call past the shell guard and the gate; every refusal
 // comes back as an error the model reads as the tool's result.
 func (l *Loop) execTool(ctx context.Context, tool Tool, call llm.ToolCall) (string, []llm.Image, error) {
+	ctx = sandbox.Confine(ctx, l.Confine)
 	call.Arguments = string(edit.Fit(json.RawMessage(call.Arguments), tool.Parameters))
 	if call.Name == RunProgramToolName {
 		if notices, deny := guard.Check(l.ShellGuard, program.Line([]byte(call.Arguments))); deny {

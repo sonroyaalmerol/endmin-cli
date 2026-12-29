@@ -642,6 +642,15 @@ var defs = []Def{
 		RemoteWritable: true,
 	},
 	{
+		Key:            "workflow.sandbox",
+		Label:          "Confine coding workers",
+		Section:        SectionWorkflow,
+		Doc:            "Commands that coding workers run may write only in the project, temporary directories and the caches of build tools, and cannot read stored credentials such as private SSH keys, cloud logins and endmin's own settings. Commands you approve run without it. Linux only; elsewhere this does nothing.",
+		Kind:           KindBool,
+		Default:        "true",
+		RemoteWritable: false,
+	},
+	{
 		Key:            "workflow.unslop",
 		Label:          "Unslop before commit",
 		Section:        SectionWorkflow,

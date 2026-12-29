@@ -146,7 +146,7 @@ func (b *Background) start(ctx context.Context, w workspace, args backgroundArgs
 	if err != nil {
 		return "", err
 	}
-	argv, err := sandbox.CommandArgs(ctx, prepared.dir, process.FromEnvPath(prepared.dir, prepared.argv, prepared.env))
+	argv, err := sandbox.CommandArgs(prepared.context(ctx), prepared.dir, process.FromEnvPath(prepared.dir, prepared.argv, prepared.env))
 	if err != nil {
 		return "", err
 	}
