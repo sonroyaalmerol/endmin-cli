@@ -99,10 +99,11 @@ func seenByBreakCheck(t *testing.T, runner, manifest string) map[string]string {
 }
 
 func TestBreakCheckGivesTestsATemporaryDirectoryInTheUserCacheThatIsRemovedAfterwards(t *testing.T) {
+	// Before the variables are gone: without them Windows gives a relative path.
+	home := t.TempDir()
 	for _, name := range []string{"TMPDIR", "TMP", "TEMP", "GOTMPDIR"} {
 		t.Setenv(name, "")
 	}
-	home := t.TempDir()
 	for _, name := range []string{"XDG_CACHE_HOME", "HOME", "LocalAppData"} {
 		t.Setenv(name, home)
 	}
