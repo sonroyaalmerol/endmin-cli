@@ -6,10 +6,15 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 )
 
-const maxTestPatternBytes = 16 << 10
+const (
+	maxTestPatternBytes  = 16 << 10
+	tooManyTests         = "too many tests to name"
+	tooManyTestsForNames = tooManyTests + ", their whole packages run"
+)
 
 func Impacted(graph *codegraph.Graph, diff string, list []Check) []Check {
 	if graph == nil || strings.TrimSpace(diff) == "" {
@@ -24,7 +29,7 @@ func Impacted(graph *codegraph.Graph, diff string, list []Check) []Check {
 	out := make([]Check, 0, len(list))
 	narrowed := false
 	for _, check := range list {
-		if !narrowed && check.Dir == "" && check.Kind == CheckTest && isGoTest(check.Argv) {
+		if !narrowed && check.Dir == "" && check.Kind == CheckTest && projectcheck.IsGoTest(check.Argv) {
 			argv := []string{"go", "test", "-json", "-count=1"}
 			if ok {
 				argv = append(argv, "-run", pattern)
@@ -72,10 +77,6 @@ func cappedTestPattern(names []string) (string, bool) {
 	if len(names) > MaxCheckEntries {
 		return "", false
 	}
-	pattern := testPattern(names)
+	pattern := "^(" + strings.Join(names, "|") + ")$"
 	return pattern, len(pattern) <= maxTestPatternBytes
-}
-
-func testPattern(names []string) string {
-	return "^(" + strings.Join(names, "|") + ")$"
 }

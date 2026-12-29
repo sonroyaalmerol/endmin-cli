@@ -80,7 +80,12 @@ func (f Focus) previouslyFailed(req projectcheck.Request) projectcheck.Selection
 	if native {
 		return failedNative(req.Runner, slices.Compact(names))
 	}
-	return projectcheck.Selection{Packages: slices.Compact(packages), Run: testPattern(slices.Compact(names))}
+	packages = slices.Compact(packages)
+	pattern, ok := cappedTestPattern(slices.Compact(names))
+	if !ok {
+		return projectcheck.Selection{Packages: packages, Fallback: tooManyTestsForNames}
+	}
+	return projectcheck.Selection{Packages: packages, Run: pattern}
 }
 
 // changedFiles are the uncommitted files under root, relative to it, and one
@@ -179,7 +184,7 @@ func (f Focus) impacted(ctx context.Context, kind string, files []string) projec
 	}
 	pattern, ok := cappedTestPattern(names)
 	if !ok {
-		return projectcheck.Selection{Packages: packageDirs(declFiles(impact.Tests)), Fallback: "too many tests to name, their whole packages run"}
+		return projectcheck.Selection{Packages: packageDirs(declFiles(impact.Tests)), Fallback: tooManyTestsForNames}
 	}
 	return projectcheck.Selection{Packages: packageDirs(declFiles(impact.Tests)), Run: pattern}
 }

@@ -1,23 +1,42 @@
 package projectcheck
 
 import (
+	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/programs"
 )
 
-const goTestParallel = 4
+const (
+	checkParallel = 4
+	cargoJobsVar  = "CARGO_BUILD_JOBS"
+)
 
-func TestCommand(argv []string) []string {
+var (
+	memoryJobLimit = memory.JobLimit
+	cpuCount       = runtime.NumCPU
+)
+
+func ParallelJobs() int {
+	limit := min(checkParallel, cpuCount())
+	if jobs := memoryJobLimit(); jobs > 0 {
+		return min(jobs, limit)
+	}
+	return limit
+}
+
+func TestCommand(argv, env []string) []string {
 	if len(argv) == 0 {
 		return argv
 	}
-	if isGoTest(argv) && !hasParallelFlag(argv) {
-		return slices.Insert(slices.Clone(argv), 2, "-p="+strconv.Itoa(goTestParallel))
+	if IsGoTest(argv) && !hasParallelFlag(argv) && !memory.HasGoParallel(environ(env)) {
+		return slices.Insert(slices.Clone(argv), 2, "-p="+strconv.Itoa(ParallelJobs()))
 	}
 	switch argv[0] {
 	case "pytest":
@@ -30,7 +49,7 @@ func TestCommand(argv []string) []string {
 	return argv
 }
 
-func isGoTest(argv []string) bool {
+func IsGoTest(argv []string) bool {
 	return len(argv) > 1 && filepath.Base(argv[0]) == RunnerGo && argv[1] == KindTest
 }
 
@@ -40,6 +59,36 @@ func hasParallelFlag(argv []string) bool {
 		case arg == "--":
 			return false
 		case arg == "-p", arg == "--p", strings.HasPrefix(arg, "-p="), strings.HasPrefix(arg, "--p="):
+			return true
+		}
+	}
+	return false
+}
+
+func CommandEnv(argv, env []string) []string {
+	if len(argv) == 0 || filepath.Base(argv[0]) != RunnerCargo || hasCargoJobsFlag(argv) {
+		return env
+	}
+	base := environ(env)
+	if jobs, _ := memory.LookupEnv(base, cargoJobsVar); jobs != "" {
+		return env
+	}
+	return append(slices.Clone(base), cargoJobsVar+"="+strconv.Itoa(ParallelJobs()))
+}
+
+func environ(env []string) []string {
+	if env == nil {
+		return os.Environ()
+	}
+	return env
+}
+
+func hasCargoJobsFlag(argv []string) bool {
+	for _, arg := range argv[1:] {
+		switch {
+		case arg == "--":
+			return false
+		case arg == "--jobs", strings.HasPrefix(arg, "-j"), strings.HasPrefix(arg, "--jobs="):
 			return true
 		}
 	}
@@ -58,7 +107,7 @@ func CoverageCommand(argv []string, profile string) (command, env []string) {
 		return nil, nil
 	}
 	switch {
-	case isGoTest(argv):
+	case IsGoTest(argv):
 		return append(slices.Clone(argv), "-covermode=atomic", "-coverprofile="+profile), nil
 	case argv[0] == "pytest":
 		return append(slices.Clone(argv), "--cov", "--cov-report=lcov:"+profile), []string{"COVERAGE_FILE=" + profile + ".data"}

@@ -47,7 +47,8 @@ func TestEmptySuiteNeedsATestThatRan(t *testing.T) {
 }
 
 func TestGoTestRunsFourPackagesAtOnce(t *testing.T) {
-	got := TestCommand([]string{"go", "test", "./..."})
+	limitMachine(t, 16, 0)
+	got := TestCommand([]string{"go", "test", "./..."}, []string{"GOENV=off"})
 	if want := []string{"go", "test", "-p=4", "./..."}; !slices.Equal(got, want) {
 		t.Errorf("command = %q, want %q since an unbounded go test fills the temp space", got, want)
 	}
@@ -60,16 +61,40 @@ func TestGoTestKeepsTheParallelismItWasGiven(t *testing.T) {
 		{"go", "test", "--p", "2", "./..."},
 		{"go", "test", "--p=2", "./..."},
 	} {
-		if got := TestCommand(argv); !slices.Equal(got, argv) {
+		if got := TestCommand(argv, []string{"GOENV=off"}); !slices.Equal(got, argv) {
 			t.Errorf("command = %q, want %q since the caller chose the parallelism", got, argv)
 		}
 	}
 }
 
 func TestGoTestBoundsParallelismWhenOnlyTheTestBinaryGetsAPFlag(t *testing.T) {
-	got := TestCommand([]string{"go", "test", "./a", "--", "-p=2"})
+	limitMachine(t, 16, 0)
+	got := TestCommand([]string{"go", "test", "./a", "--", "-p=2"}, []string{"GOENV=off"})
 	if want := []string{"go", "test", "-p=4", "./a", "--", "-p=2"}; !slices.Equal(got, want) {
 		t.Errorf("command = %q, want %q since flags after -- do not reach go", got, want)
+	}
+}
+
+func TestGoTestLeavesParallelismToGOFLAGS(t *testing.T) {
+	argv := []string{"go", "test", "./..."}
+	if got := TestCommand(argv, []string{"GOFLAGS=-p=2"}); !slices.Equal(got, argv) {
+		t.Errorf("command = %q, want %q since a -p here would override GOFLAGS", got, argv)
+	}
+}
+
+func TestGoTestLeavesParallelismToTheGOFLAGSOfTheProcess(t *testing.T) {
+	t.Setenv("GOFLAGS", "-p=2")
+	argv := []string{"go", "test", "./..."}
+	if got := TestCommand(argv, nil); !slices.Equal(got, argv) {
+		t.Errorf("command = %q, want %q since go inherits -p=2", got, argv)
+	}
+}
+
+func TestGoTestRunsNoMorePackagesThanTheMemoryAllows(t *testing.T) {
+	limitMachine(t, 16, 2)
+	got := TestCommand([]string{"go", "test", "./..."}, []string{"GOENV=off"})
+	if want := []string{"go", "test", "-p=2", "./..."}; !slices.Equal(got, want) {
+		t.Errorf("command = %q, want %q since the memory allows only 2 jobs", got, want)
 	}
 }
 
@@ -95,5 +120,86 @@ func TestProjectsSkipWhatCannotBeRead(t *testing.T) {
 	}
 	if programs := Programs(root); !slices.Equal(programs, []string{"pytest"}) {
 		t.Errorf("programs = %q, want the nested project's", programs)
+	}
+}
+
+func limitMachine(t *testing.T, cpus, memoryJobs int) {
+	t.Helper()
+	originalCPUs, originalMemory := cpuCount, memoryJobLimit
+	t.Cleanup(func() { cpuCount, memoryJobLimit = originalCPUs, originalMemory })
+	cpuCount = func() int { return cpus }
+	memoryJobLimit = func() int { return memoryJobs }
+}
+
+func TestCargoGetsNoMoreBuildJobsThanTheMachineHasCPUs(t *testing.T) {
+	limitMachine(t, 2, 0)
+	want := []string{"CARGO_BUILD_JOBS=2"}
+	if got := CommandEnv([]string{"cargo", "test"}, []string{}); !slices.Equal(got, want) {
+		t.Errorf("env = %q, want %q since the machine has only 2 CPUs", got, want)
+	}
+}
+
+func TestCargoGetsNoMoreBuildJobsThanTheMemoryAllows(t *testing.T) {
+	limitMachine(t, 16, 2)
+	want := []string{"CARGO_BUILD_JOBS=2"}
+	if got := CommandEnv([]string{"cargo", "test"}, []string{}); !slices.Equal(got, want) {
+		t.Errorf("env = %q, want %q since the memory allows only 2 jobs", got, want)
+	}
+}
+
+func TestCargoGetsFourBuildJobsWhenTheMemoryAllowsMore(t *testing.T) {
+	limitMachine(t, 16, 8)
+	want := []string{"CARGO_BUILD_JOBS=4"}
+	if got := CommandEnv([]string{"cargo", "test"}, []string{}); !slices.Equal(got, want) {
+		t.Errorf("env = %q, want %q since checks run at most 4 jobs", got, want)
+	}
+}
+
+func TestCargoGetsFourBuildJobsWhenNoneAreSet(t *testing.T) {
+	limitMachine(t, 16, 0)
+	for _, tc := range []struct{ argv, env []string }{
+		{[]string{"cargo", "test"}, []string{"A=1"}},
+		{[]string{"cargo", "build"}, []string{"A=1"}},
+		{[]string{"cargo", "build"}, []string{"CARGO_BUILD_JOBS=", "A=1"}},
+		{[]string{"cargo", "build"}, []string{"CARGO_BUILD_JOBS=2", "CARGO_BUILD_JOBS="}},
+		{[]string{"cargo", "test", "--", "-j", "2"}, []string{"A=1"}},
+	} {
+		want := append(slices.Clone(tc.env), "CARGO_BUILD_JOBS=4")
+		if got := CommandEnv(tc.argv, tc.env); !slices.Equal(got, want) {
+			t.Errorf("env of %q with %q = %q, want %q since nothing bounds cargo's jobs", tc.argv, tc.env, got, want)
+		}
+	}
+}
+
+func TestCargoGetsBuildJobsOnTopOfTheProcessEnvironment(t *testing.T) {
+	limitMachine(t, 16, 0)
+	t.Setenv("CARGO_BUILD_JOBS", "")
+	want := append(os.Environ(), "CARGO_BUILD_JOBS=4")
+	if got := CommandEnv([]string{"cargo", "test"}, nil); !slices.Equal(got, want) {
+		t.Errorf("env = %q, want the process environment and CARGO_BUILD_JOBS=4", got)
+	}
+}
+
+func TestCargoKeepsTheBuildJobsOfTheProcessEnvironment(t *testing.T) {
+	t.Setenv("CARGO_BUILD_JOBS", "9")
+	if got := CommandEnv([]string{"cargo", "test"}, nil); got != nil {
+		t.Errorf("env = %q, want nil so that the command inherits the 9 jobs it was given", got)
+	}
+}
+
+func TestCommandsWithTheirOwnBoundKeepTheirEnvironment(t *testing.T) {
+	for _, tc := range []struct{ argv, env []string }{
+		{[]string{"cargo", "test"}, []string{"CARGO_BUILD_JOBS=2"}},
+		{[]string{"cargo", "test", "-j", "2"}, []string{"A=1"}},
+		{[]string{"cargo", "test", "-j2"}, []string{"A=1"}},
+		{[]string{"cargo", "test", "--jobs", "2"}, []string{"A=1"}},
+		{[]string{"cargo", "test", "--jobs=2"}, []string{"A=1"}},
+		{[]string{"go", "test"}, []string{"A=1"}},
+		{[]string{"pytest"}, []string{"A=1"}},
+		{[]string{"node", "--test"}, []string{"A=1"}},
+	} {
+		if got := CommandEnv(tc.argv, tc.env); !slices.Equal(got, tc.env) {
+			t.Errorf("env of %q = %q, want %q unchanged", tc.argv, got, tc.env)
+		}
 	}
 }

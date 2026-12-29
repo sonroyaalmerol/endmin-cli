@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 )
 
@@ -231,20 +232,52 @@ func useCacheHome(t *testing.T, home string) string {
 	return cacheDir
 }
 
-func TestGoTempMakesADirectoryUnderTheUserCacheUntilClosed(t *testing.T) {
+func closeDir(t *testing.T, dir *scratch.Dir) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := dir.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+func assigned(value string, names ...string) []string {
+	entries := make([]string, len(names))
+	for i, name := range names {
+		entries[i] = name + "=" + value
+	}
+	return entries
+}
+
+func takenTemp(t *testing.T) string {
+	t.Helper()
+	system := t.TempDir()
+	for _, name := range scratch.TempEnv {
+		t.Setenv(name, system)
+	}
+	t.Cleanup(func() { process.UseTemp("") })
+	dir, err := scratch.TakeTemp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeDir(t, dir)
+	return dir.Path()
+}
+
+func TestCheckTempRedirectsUnsetAndEmptyVariablesToOneDirectoryUntilClosed(t *testing.T) {
 	cacheDir := useCacheHome(t, t.TempDir())
-	given := []string{"GOTMPDIR=" + t.TempDir(), "GOTMPDIR="}
-	env, dir, err := scratch.GoTemp(given)
+	given := []string{"TMPDIR=" + t.TempDir(), "TMPDIR=", "GOTMPDIR="}
+	env, dir, err := scratch.CheckTemp(given)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if dir == nil {
-		t.Fatal("got no directory, want one because the last GOTMPDIR is empty")
+		t.Fatal("got no directory, want one because no variable names one")
 	}
-	if parent, want := filepath.Dir(dir.Path()), filepath.Join(cacheDir, "endmin", "gotmp"); parent != want {
+	if parent, want := filepath.Dir(dir.Path()), filepath.Join(cacheDir, "endmin", "checktmp"); parent != want {
 		t.Errorf("directory is in %s, want %s", parent, want)
 	}
-	if want := append(slices.Clone(given), "GOTMPDIR="+dir.Path()); !slices.Equal(env, want) {
+	if want := append(slices.Clone(given), assigned(dir.Path(), "TMPDIR", "TMP", "TEMP", "GOTMPDIR")...); !slices.Equal(env, want) {
 		t.Errorf("env = %q, want %q", env, want)
 	}
 	if _, err := os.Stat(dir.Path()); err != nil {
@@ -258,15 +291,48 @@ func TestGoTempMakesADirectoryUnderTheUserCacheUntilClosed(t *testing.T) {
 	}
 }
 
-func TestGoTempKeepsTheGOTMPDIRTheEnvironmentNames(t *testing.T) {
-	cacheDir := useCacheHome(t, t.TempDir())
-	given := []string{"GOTMPDIR=", "GOTMPDIR=" + t.TempDir()}
-	env, dir, err := scratch.GoTemp(given)
+func TestCheckTempRedirectsTheDirectoriesOfTakeTemp(t *testing.T) {
+	taken := takenTemp(t)
+	useCacheHome(t, t.TempDir())
+	given := append(assigned(taken, "TMPDIR", "TEMP", "GOTMPDIR"), "TMP="+filepath.Dir(taken)+string(filepath.Separator))
+	env, dir, err := scratch.CheckTemp(given)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir == nil {
+		t.Fatal("got no directory, want one because TakeTemp paths are no override")
+	}
+	closeDir(t, dir)
+	if want := append(slices.Clone(given), assigned(dir.Path(), "TMPDIR", "TMP", "TEMP", "GOTMPDIR")...); !slices.Equal(env, want) {
+		t.Errorf("env = %q, want %q", env, want)
+	}
+}
+
+func TestCheckTempKeepsADirectoryBelowOneOfTakeTemp(t *testing.T) {
+	nested := filepath.Join(takenTemp(t), "sub")
+	useCacheHome(t, t.TempDir())
+	given := assigned(nested, "TMPDIR", "TMP", "TEMP", "GOTMPDIR")
+	env, dir, err := scratch.CheckTemp(given)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if dir != nil {
-		t.Errorf("made %s, want no directory beside an explicit GOTMPDIR", dir.Path())
+		t.Errorf("made %s, want no directory because %s is an explicit override", dir.Path(), nested)
+	}
+	if !slices.Equal(env, given) {
+		t.Errorf("env = %q, want it unchanged as %q", env, given)
+	}
+}
+
+func TestCheckTempCreatesNothingWhenEveryVariableIsExplicit(t *testing.T) {
+	cacheDir := useCacheHome(t, t.TempDir())
+	given := assigned(t.TempDir(), "TMPDIR", "TMP", "TEMP", "GOTMPDIR")
+	env, dir, err := scratch.CheckTemp(given)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir != nil {
+		t.Errorf("made %s, want no directory beside explicit variables", dir.Path())
 	}
 	if !slices.Equal(env, given) {
 		t.Errorf("env = %q, want it unchanged as %q", env, given)
@@ -276,30 +342,58 @@ func TestGoTempKeepsTheGOTMPDIRTheEnvironmentNames(t *testing.T) {
 	}
 }
 
-func TestGoTempStartsFromTheProcessEnvironmentWhenGivenNone(t *testing.T) {
+func TestCheckTempRedirectsOnlyTheVariablesLeftUnset(t *testing.T) {
 	useCacheHome(t, t.TempDir())
-	t.Setenv("GOTMPDIR", "")
+	tests := []struct {
+		explicit   string
+		redirected []string
+	}{
+		{explicit: "GOTMPDIR", redirected: []string{"TMPDIR", "TMP", "TEMP"}},
+		{explicit: "TMPDIR", redirected: []string{"TMP", "TEMP", "GOTMPDIR"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.explicit, func(t *testing.T) {
+			given := assigned(t.TempDir(), tt.explicit)
+			env, dir, err := scratch.CheckTemp(given)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dir == nil {
+				t.Fatalf("got no directory, want one for %q", tt.redirected)
+			}
+			closeDir(t, dir)
+			if want := append(slices.Clone(given), assigned(dir.Path(), tt.redirected...)...); !slices.Equal(env, want) {
+				t.Errorf("env = %q, want %q", env, want)
+			}
+		})
+	}
+}
+
+func TestCheckTempStartsFromTheProcessEnvironmentWhenGivenNone(t *testing.T) {
+	useCacheHome(t, t.TempDir())
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP", "GOTMPDIR"} {
+		t.Setenv(name, "")
+	}
 	t.Setenv("ENDMIN_TEST_INHERITED", "1")
-	env, dir, err := scratch.GoTemp(nil)
+	env, dir, err := scratch.CheckTemp(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := dir.Close(); err != nil {
-			t.Error(err)
-		}
-	})
+	if dir == nil {
+		t.Fatal("got no directory, want one because no variable names one")
+	}
+	closeDir(t, dir)
 	if !slices.Contains(env, "ENDMIN_TEST_INHERITED=1") {
 		t.Errorf("env = %q, want the variables of the process in it", env)
 	}
 }
 
-func TestGoTempReportsAMissingUserCache(t *testing.T) {
+func TestCheckTempReportsAMissingUserCache(t *testing.T) {
 	for _, name := range []string{"XDG_CACHE_HOME", "HOME", "LocalAppData", "home"} {
 		t.Setenv(name, "")
 	}
-	given := []string{"GOTMPDIR="}
-	env, dir, err := scratch.GoTemp(given)
+	given := []string{"TMPDIR="}
+	env, dir, err := scratch.CheckTemp(given)
 	if err == nil {
 		t.Error("err = nil, want the lookup of the user cache directory to fail")
 	}

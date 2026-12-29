@@ -3,6 +3,7 @@ package checks
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -137,7 +138,7 @@ func runCheck(ctx context.Context, root string, check Check, opts Options) (resu
 		return result
 	}
 	if check.Kind == CheckTest && check.Source != CheckSourceProject {
-		argv = projectcheck.TestCommand(argv)
+		argv = projectcheck.TestCommand(argv, opts.Env)
 		result.Argv = argv
 	}
 	timeout := time.Duration(check.TimeoutMS) * time.Millisecond
@@ -152,7 +153,7 @@ func runCheck(ctx context.Context, root string, check Check, opts Options) (resu
 	}
 	plain := argv
 	var coverEnv []string
-	if opts.Coverage && check.Kind == CheckTest && (isGoTest(argv) || check.Source != CheckSourceProject) {
+	if opts.Coverage && check.Kind == CheckTest && (projectcheck.IsGoTest(argv) || check.Source != CheckSourceProject) {
 		profile := filepath.Join(os.TempDir(), fmt.Sprintf("endmin-cover-%d.out", time.Now().UnixNano()))
 		if covered, env := projectcheck.CoverageCommand(argv, profile); covered != nil {
 			argv, coverEnv = covered, env
@@ -168,14 +169,16 @@ func runCheck(ctx context.Context, root string, check Check, opts Options) (resu
 	if check.Kind == CheckTrace {
 		env = withEnv(env, []string{"GOTRACEBACK=all"})
 	}
-	if goEnv, goTmp, goTmpErr := scratch.GoTemp(env); goTmpErr == nil && goTmp != nil {
-		env = goEnv
-		defer func() {
-			if closeErr := goTmp.Close(); closeErr != nil && result.Error == "" {
-				result.Error = closeErr.Error()
-			}
-		}()
+	env, checkTmp, tempErr := scratch.CheckTemp(env)
+	if tempErr != nil {
+		slog.Warn("checks: make a temporary directory", "error", tempErr)
 	}
+	defer func() {
+		if closeErr := checkTmp.Close(); closeErr != nil && result.Error == "" {
+			result.Error = closeErr.Error()
+		}
+	}()
+	env = projectcheck.CommandEnv(argv, env)
 	started := time.Now()
 	raw, err := process.RunCommand(ctx, dir, argv, withEnv(env, coverEnv), timeout, capBytes)
 	if err == nil && result.Coverage != "" && projectcheck.CoverageRefused(argv, raw.Code, raw.Stdout+"\n"+raw.Stderr) {
@@ -201,7 +204,7 @@ func runCheck(ctx context.Context, root string, check Check, opts Options) (resu
 	result.Passed = raw.Code == 0 && !raw.TimedOut && raw.ContextErr == nil
 	if check.Kind == CheckTrace {
 		result.Frames = projectcheck.ParseTraceFrames(raw.Stderr+"\n"+raw.Stdout, dir)
-	} else if isGoTest(argv) {
+	} else if projectcheck.IsGoTest(argv) {
 		result.Tests = projectcheck.ParseTests(raw.Stdout)
 		result.Frames = projectcheck.ParseFrames(raw.Stdout, dir)
 	} else if check.Kind == CheckTest && len(argv) > 0 {
@@ -283,8 +286,4 @@ func clipResult(result *Result) {
 	if len(result.Frames) > MaxCheckEntries {
 		result.Frames = result.Frames[:MaxCheckEntries]
 	}
-}
-
-func isGoTest(argv []string) bool {
-	return len(argv) >= 2 && filepath.Base(argv[0]) == "go" && argv[1] == "test"
 }

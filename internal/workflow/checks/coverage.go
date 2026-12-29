@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	slashpath "path"
 	"path/filepath"
@@ -71,7 +72,7 @@ func ConsumeCoverage(report *Report) string {
 			continue
 		}
 		profile := string(data)
-		if result := &report.Results[i]; result.Dir != "" || !isGoTest(result.Argv) {
+		if result := &report.Results[i]; result.Dir != "" || !projectcheck.IsGoTest(result.Argv) {
 			profile = workspaceProfile(report.Cwd, result.Dir, profile)
 		}
 		parts = append(parts, strings.TrimRight(profile, "\n"))
@@ -429,7 +430,7 @@ func ConfirmFlaky(ctx context.Context, root string, env []string, delta Delta, c
 	confirmed := 0
 	for _, failure := range delta.New {
 		result, ok := checksBy[failure.Check]
-		if !ok || failure.Name == "" || result.Kind != CheckTest || result.Dir != "" || !isGoTest(result.Argv) || confirmed >= rerunCap {
+		if !ok || failure.Name == "" || result.Kind != CheckTest || result.Dir != "" || !projectcheck.IsGoTest(result.Argv) || confirmed >= rerunCap {
 			remaining = append(remaining, failure)
 			continue
 		}
@@ -471,15 +472,13 @@ func rerunArgs(root string, result Result, failure Failure) []string {
 func rerunPasses(ctx context.Context, root string, env []string, result Result, failure Failure) bool {
 	argv := rerunArgs(root, result, failure)
 	timeout := time.Duration(rerunTimeoutMS) * time.Millisecond
-	goEnv, goTmp, goTmpErr := scratch.GoTemp(env)
-	if goTmpErr == nil && goTmp != nil {
-		env = goEnv
+	env, checkTmp, tempErr := scratch.CheckTemp(env)
+	if tempErr != nil {
+		slog.Warn("checks: make a temporary directory", "error", tempErr)
 	}
 	raw, err := process.RunCommand(ctx, root, argv, env, timeout, DefaultCheckCap)
-	if goTmpErr == nil && goTmp != nil {
-		if closeErr := goTmp.Close(); closeErr != nil {
-			return false
-		}
+	if closeErr := checkTmp.Close(); closeErr != nil {
+		return false
 	}
 	if err != nil || raw.Code != 0 || raw.TimedOut || raw.ContextErr != nil || raw.Dropped {
 		return false

@@ -296,6 +296,38 @@ func TestImpactedNestedChecksRunOnlyTheirReachedTests(t *testing.T) {
 	}
 }
 
+func previouslyFailedNative(t *testing.T, runner string, count, nameBytes int) projectcheck.Selection {
+	t.Helper()
+	failed := failures(runner, "", count, nameBytes)
+	focus := checks.Focus{Failed: func() []projectcheck.TestID { return failed }}
+	got, err := focus.Select(t.Context(), projectcheck.Request{Runner: runner, Kind: projectcheck.KindTest, Scope: projectcheck.ScopePreviouslyFailed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestMorePreviousNodeFailuresThanTheLimitRunTheWholeSuite(t *testing.T) {
+	got := previouslyFailedNative(t, projectcheck.RunnerNode, checks.MaxCheckEntries+1, 0)
+	if got.Narrows() || !strings.Contains(got.Fallback, "too many tests") {
+		t.Errorf("%d test arguments, fallback = %q, want the whole suite since there are too many names", len(got.Tests), got.Fallback)
+	}
+}
+
+func TestPreviousFailuresPastTheArgumentLimitRunTheWholeSuite(t *testing.T) {
+	if longNameCount >= checks.MaxCheckEntries {
+		t.Fatalf("count = %d, want fewer than the %d entry limit", longNameCount, checks.MaxCheckEntries)
+	}
+	for _, runner := range []string{projectcheck.RunnerNode, projectcheck.RunnerPytest, projectcheck.RunnerCargo} {
+		t.Run(runner, func(t *testing.T) {
+			got := previouslyFailedNative(t, runner, longNameCount, longNameBytes)
+			if got.Narrows() || !strings.Contains(got.Fallback, "too many tests") {
+				t.Errorf("%d test arguments, fallback = %q, want the whole suite since the names are too long", len(got.Tests), got.Fallback)
+			}
+		})
+	}
+}
+
 func TestPreviouslyFailedTestsStayWithTheirProjectAndRunner(t *testing.T) {
 	failed := []projectcheck.TestID{
 		{Package: "m/a", Name: "TestA"},

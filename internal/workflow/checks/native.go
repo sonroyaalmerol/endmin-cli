@@ -54,8 +54,8 @@ func nativeSelection(tests []string) projectcheck.Selection {
 	switch {
 	case len(tests) == 0:
 		return projectcheck.Selection{Fallback: "no test reaches the change"}
-	case len(tests) > MaxCheckEntries:
-		return projectcheck.Selection{Fallback: "too many tests to name"}
+	case len(tests) > MaxCheckEntries || len(strings.Join(tests, " ")) >= maxTestPatternBytes:
+		return projectcheck.Selection{Fallback: tooManyTests}
 	case slices.ContainsFunc(tests, func(test string) bool { return strings.HasPrefix(test, "-") }):
 		return projectcheck.Selection{Fallback: "a test is named like a flag"}
 	}
@@ -79,20 +79,21 @@ func failedNative(runner string, names []string) projectcheck.Selection {
 	if runner != projectcheck.RunnerNode {
 		return nativeSelection(names)
 	}
-	if len(names) > MaxCheckEntries {
-		return nativeSelection(names)
-	}
 	for i, name := range names {
 		names[i] = regexp.QuoteMeta(name)
 	}
-	return projectcheck.Selection{Tests: []string{"--test-name-pattern=" + testPattern(names)}}
+	pattern, ok := cappedTestPattern(names)
+	if !ok {
+		return projectcheck.Selection{Fallback: tooManyTests}
+	}
+	return projectcheck.Selection{Tests: []string{"--test-name-pattern=" + pattern}}
 }
 
 // Impacted narrows each test check to the tests the diff reaches.
 func (f Focus) Impacted(ctx context.Context, graph *codegraph.Graph, diff string, list []Check) []Check {
 	out := slices.Clone(Impacted(graph, diff, list))
 	for i, check := range out {
-		if check.Kind != CheckTest || check.Source == CheckSourceProject || len(check.Argv) == 0 || isGoTest(check.Argv) && check.Dir == "" {
+		if check.Kind != CheckTest || check.Source == CheckSourceProject || len(check.Argv) == 0 || projectcheck.IsGoTest(check.Argv) && check.Dir == "" {
 			continue
 		}
 		req := projectcheck.Request{Dir: check.Dir, Runner: filepath.Base(check.Argv[0]), Kind: projectcheck.KindTest, Scope: projectcheck.ScopeImpacted}
@@ -100,7 +101,7 @@ func (f Focus) Impacted(ctx context.Context, graph *codegraph.Graph, diff string
 		if err != nil || !selection.Narrows() {
 			continue
 		}
-		if isGoTest(argv) {
+		if projectcheck.IsGoTest(argv) {
 			argv = slices.Insert(slices.Clone(argv), 2, "-json")
 		}
 		out[i].Argv = argv

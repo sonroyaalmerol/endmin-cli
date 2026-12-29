@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os/exec"
 	"slices"
 	"strings"
@@ -46,10 +47,6 @@ type Workspace struct {
 
 const goTestJSONFlag = "-json"
 
-func isGoTest(argv []string) bool {
-	return len(argv) > 1 && argv[0] == "go" && argv[1] == projectcheck.KindTest
-}
-
 func checkResult(root, kind string, argv []string, run *process.RunResult) projectcheck.Result {
 	checked := projectcheck.Result{
 		Kind:     kind,
@@ -57,7 +54,7 @@ func checkResult(root, kind string, argv []string, run *process.RunResult) proje
 		Complete: !verify.Interrupted(*run),
 		Root:     root,
 	}
-	if isGoTest(argv) {
+	if projectcheck.IsGoTest(argv) {
 		run.Stdout = checked.ReadGoTests(run.Stdout)
 	} else if kind == projectcheck.KindTest {
 		checked.ReadNativeTests(argv[0], run.Stdout+"\n"+run.Stderr)
@@ -68,7 +65,7 @@ func checkResult(root, kind string, argv []string, run *process.RunResult) proje
 	case run.Code != 0 || run.ContextErr != nil:
 		checked.Status = projectcheck.StatusFailed
 		checked.Diagnostics = projectcheck.ParseDiags(run.Stdout+"\n"+run.Stderr, root)
-	case kind == projectcheck.KindTest && isGoTest(argv) && checked.Passed == 0:
+	case kind == projectcheck.KindTest && projectcheck.IsGoTest(argv) && checked.Passed == 0:
 		checked.Status = projectcheck.StatusEmpty
 	}
 	return checked
@@ -195,15 +192,17 @@ func (w Workspace) runProjectCheck(ctx context.Context, args projectcheck.Reques
 	command := strings.Join(argv, " ")
 	runArgv := argv
 	if args.Kind == projectcheck.KindTest {
-		runArgv = projectcheck.TestCommand(argv)
+		runArgv = projectcheck.TestCommand(argv, w.Env)
 	}
-	if isGoTest(argv) {
+	if projectcheck.IsGoTest(argv) {
 		runArgv = slices.Insert(slices.Clone(runArgv), 2, goTestJSONFlag)
 	}
-	env, goTmp, goTmpErr := scratch.GoTemp(w.Env)
-	if goTmpErr == nil && goTmp != nil {
-		defer base.JoinErr(&err, goTmp.Close)
+	env, checkTmp, tempErr := scratch.CheckTemp(w.Env)
+	if tempErr != nil {
+		slog.Warn("projcheck: make a temporary directory", "error", tempErr)
 	}
+	defer base.JoinErr(&err, checkTmp.Close)
+	env = projectcheck.CommandEnv(runArgv, env)
 	result, err := process.RunCommand(ctx, dir, runArgv, env, timeout, tooldef.MaxCaptureBytes)
 	if err != nil {
 		if argv[0] == projectcheck.GolangciLint && errors.Is(err, exec.ErrNotFound) {

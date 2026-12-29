@@ -9,38 +9,54 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 )
 
 const (
-	goTempHelperGuard  = "ENDMIN_TEST_GOTMP_HELPER"
-	goTempHelperMarker = "child GOTMPDIR="
-	rerunRecordEnv     = "ENDMIN_TEST_RERUN_RECORD"
-	rerunTestName      = "TestItem"
-	rerunTestPackage   = "example.org/project"
+	checkTempHelperGuard  = "ENDMIN_TEST_CHECKTMP_HELPER"
+	checkTempHelperMarker = "child temporary directory="
+	rerunRecordEnv        = "ENDMIN_TEST_RERUN_RECORD"
+	rerunTestName         = "TestItem"
+	rerunTestPackage      = "example.org/project"
 )
 
-func TestGoTempHelper(t *testing.T) {
-	if os.Getenv(goTempHelperGuard) == "" {
-		t.Skip("runs only as the child of another test")
-	}
+func childTemp(t *testing.T) string {
+	t.Helper()
 	dir := os.Getenv("GOTMPDIR")
-	if _, err := os.Stat(dir); err != nil {
-		t.Fatalf("stat of GOTMPDIR = %v, want a directory while the check runs", err)
+	for _, name := range scratch.TempEnv {
+		if got := os.Getenv(name); got != dir {
+			t.Fatalf("%s = %q, want the same directory as GOTMPDIR %q", name, got, dir)
+		}
 	}
-	fmt.Println(goTempHelperMarker + dir)
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("stat of GOTMPDIR = %v, want a directory while the command runs", err)
+	}
+	return dir
 }
 
-func isolatedGoTempRoot(t *testing.T) string {
+func TestCheckTempHelper(t *testing.T) {
+	if os.Getenv(checkTempHelperGuard) == "" {
+		t.Skip("runs only as the child of another test")
+	}
+	fmt.Println(checkTempHelperMarker + childTemp(t))
+}
+
+func isolatedCheckTempRoot(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	for _, name := range []string{"XDG_CACHE_HOME", "HOME", "LocalAppData"} {
 		t.Setenv(name, home)
 	}
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP", "GOTMPDIR"} {
+		t.Setenv(name, "")
+	}
 	cacheDir, err := os.UserCacheDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return filepath.Join(cacheDir, "endmin", "gotmp") + string(filepath.Separator)
+	return filepath.Join(cacheDir, "endmin", "checktmp") + string(filepath.Separator)
 }
 
 func TestRerunHelper(t *testing.T) {
@@ -48,25 +64,21 @@ func TestRerunHelper(t *testing.T) {
 	if record == "" {
 		t.Skip("runs only as the child of another test")
 	}
-	dir := os.Getenv("GOTMPDIR")
-	if _, err := os.Stat(dir); err != nil {
-		t.Fatalf("stat of GOTMPDIR = %v, want a directory while the rerun runs", err)
-	}
-	if err := os.WriteFile(record, []byte(dir), 0600); err != nil {
+	if err := os.WriteFile(record, []byte(childTemp(t)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	fmt.Printf("{\"Action\":\"pass\",\"Package\":%q,\"Test\":%q}\n", rerunTestPackage, rerunTestName)
 }
 
-func TestRerunGivesTheCommandAGOTMPDIRInTheUserCacheAndRemovesIt(t *testing.T) {
-	under := isolatedGoTempRoot(t)
+func TestRerunGivesTheCommandTemporaryDirectoriesInTheUserCacheAndRemovesThem(t *testing.T) {
+	under := isolatedCheckTempRoot(t)
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := filepath.Join(t.TempDir(), "gotmpdir")
+	record := filepath.Join(t.TempDir(), "checktmp")
 	result := Result{Kind: CheckTest, Source: CheckSourceProject, Argv: []string{executable, "-test.run=^TestRerunHelper$", "--"}}
-	env := append(os.Environ(), rerunRecordEnv+"="+record, "GOTMPDIR=")
+	env := append(os.Environ(), rerunRecordEnv+"="+record)
 	if !rerunPasses(t.Context(), t.TempDir(), env, result, Failure{Pkg: rerunTestPackage, Name: rerunTestName}) {
 		t.Fatal("rerunPasses = false, want true for a child that reports the test passed")
 	}
@@ -75,31 +87,45 @@ func TestRerunGivesTheCommandAGOTMPDIRInTheUserCacheAndRemovesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(string(dir), under) {
-		t.Errorf("GOTMPDIR = %q, want a directory under %q", dir, under)
+		t.Errorf("temporary directory = %q, want one under %q", dir, under)
 	}
 	if _, err := os.Stat(string(dir)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("stat after rerunPasses = %v, want the directory removed", err)
 	}
 }
 
-func TestRunCheckGivesTheCommandAGOTMPDIRInTheUserCacheAndRemovesIt(t *testing.T) {
-	under := isolatedGoTempRoot(t)
+func TestRunCheckInAProcessThatTookATempStillGivesTheCommandDirectoriesInTheUserCache(t *testing.T) {
+	under := isolatedCheckTempRoot(t)
+	system := t.TempDir()
+	for _, name := range scratch.TempEnv {
+		t.Setenv(name, system)
+	}
+	t.Cleanup(func() { process.UseTemp("") })
+	taken, err := scratch.TakeTemp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := taken.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	check := Check{Name: "helper", Kind: CheckTest, Source: CheckSourceProject, Argv: []string{executable, "-test.run=^TestGoTempHelper$"}}
-	result := runCheck(t.Context(), t.TempDir(), check, Options{Env: append(os.Environ(), goTempHelperGuard+"=1", "GOTMPDIR=")})
+	check := Check{Name: "helper", Kind: CheckTest, Source: CheckSourceProject, Argv: []string{executable, "-test.run=^TestCheckTempHelper$"}}
+	result := runCheck(t.Context(), t.TempDir(), check, Options{Env: append(os.Environ(), checkTempHelperGuard+"=1")})
 	if !result.Passed || result.Error != "" {
 		t.Fatalf("result = %+v, want the helper to pass", result)
 	}
-	_, after, found := strings.Cut(result.Stdout, goTempHelperMarker)
+	_, after, found := strings.Cut(result.Stdout, checkTempHelperMarker)
 	if !found {
-		t.Fatalf("stdout = %q, want the helper to print its GOTMPDIR", result.Stdout)
+		t.Fatalf("stdout = %q, want the helper to print its temporary directory", result.Stdout)
 	}
 	dir, _, _ := strings.Cut(after, "\n")
 	if !strings.HasPrefix(dir, under) {
-		t.Errorf("GOTMPDIR = %q, want a directory under %q", dir, under)
+		t.Errorf("temporary directory = %q, want one under %q", dir, under)
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("stat after runCheck = %v, want the directory removed", err)

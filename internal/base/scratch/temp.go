@@ -6,10 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process/memory"
 )
 
 // keepLeft is how long what a command left in its temporary directory stays.
@@ -19,7 +19,7 @@ var errNotPrivate = errors.New("scratch: another user can reach the directory")
 
 var TempEnv = []string{"TMPDIR", "TMP", "TEMP"}
 
-const goTempPrefix = "GOTMPDIR="
+const goTempKey = "GOTMPDIR"
 
 // tempName is the directory in the system's temporary directory that holds one
 // directory for each process that called TakeTemp.
@@ -70,28 +70,40 @@ func TakeTemp() (*Dir, error) {
 	return dir, nil
 }
 
-func GoTemp(env []string) ([]string, *Dir, error) {
+func CheckTemp(env []string) ([]string, *Dir, error) {
 	base := env
 	if base == nil {
 		base = os.Environ()
 	}
-	for _, entry := range slices.Backward(base) {
-		if value, found := strings.CutPrefix(entry, goTempPrefix); found {
-			if value != "" {
-				return env, nil, nil
-			}
-			break
+	var redirected []string
+	for _, key := range append(slices.Clone(TempEnv), goTempKey) {
+		if value, _ := memory.LookupEnv(base, key); value == "" || isTakeTemp(value) {
+			redirected = append(redirected, key)
 		}
+	}
+	if len(redirected) == 0 {
+		return env, nil, nil
 	}
 	cacheDir, err := os.UserCacheDir()
 	if err != nil {
 		return env, nil, err
 	}
-	dir, err := New(filepath.Join(cacheDir, "endmin", "gotmp"))
+	parent := filepath.Join(cacheDir, "endmin", "checktmp")
+	dir, err := New(parent)
 	if err != nil {
 		return env, nil, err
 	}
-	return append(slices.Clone(base), goTempPrefix+dir.Path()), dir, nil
+	process.KeepTempWithin(parent)
+	child := slices.Clone(base)
+	for _, key := range redirected {
+		child = append(child, key+"="+dir.Path())
+	}
+	return child, dir, nil
+}
+
+func isTakeTemp(value string) bool {
+	clean := filepath.Clean(value)
+	return filepath.Base(clean) == tempName() || filepath.Base(filepath.Dir(clean)) == tempName()
 }
 
 // Tidy removes what commands left more than a day ago. It also marks the

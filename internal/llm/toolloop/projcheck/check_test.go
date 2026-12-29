@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -14,22 +16,25 @@ import (
 )
 
 const (
-	echoArgsEnv  = "PROJCHECK_ECHO_ARGS"
-	goTmpPresent = "build directory present: "
+	echoArgsEnv     = "PROJCHECK_ECHO_ARGS"
+	checkTmpPresent = "temporary directory present: "
+	cargoJobsSeen   = "cargo jobs: "
 )
 
 func TestMain(m *testing.M) {
 	if os.Getenv(echoArgsEnv) != "" {
 		fmt.Println("ran with", strings.Join(os.Args[1:], " "))
-		if _, err := os.Stat(os.Getenv("GOTMPDIR")); err == nil {
-			fmt.Println(goTmpPresent + os.Getenv("GOTMPDIR"))
+		dirs := []string{os.Getenv("TMPDIR"), os.Getenv("TMP"), os.Getenv("TEMP"), os.Getenv("GOTMPDIR")}
+		if _, err := os.Stat(dirs[0]); err == nil && len(slices.Compact(dirs)) == 1 {
+			fmt.Println(checkTmpPresent + dirs[0])
 		}
+		fmt.Println(cargoJobsSeen + os.Getenv("CARGO_BUILD_JOBS"))
 		os.Exit(1)
 	}
 	os.Exit(m.Run())
 }
 
-func putEchoingGoOnPath(t *testing.T) {
+func putEchoingProgramOnPath(t *testing.T, name string) {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -39,7 +44,6 @@ func putEchoingGoOnPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := "go"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
@@ -52,20 +56,23 @@ func putEchoingGoOnPath(t *testing.T) {
 }
 
 func TestGoTestRunsWithBoundedParallelismAndJSONOutput(t *testing.T) {
-	putEchoingGoOnPath(t)
+	putEchoingProgramOnPath(t, projectcheck.RunnerGo)
+	t.Setenv("GOFLAGS", "")
 	dir := t.TempDir()
 	report, err := Workspace{Root: dir}.runProjectCheck(context.Background(), projectcheck.Request{Runner: projectcheck.RunnerGo, Kind: projectcheck.KindTest}, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "ran with test -json -p=4 -count=1 ./..."; !strings.Contains(report, want) {
+	if want := "ran with test -json -p=" + strconv.Itoa(projectcheck.ParallelJobs()) + " -count=1 ./..."; !strings.Contains(report, want) {
 		t.Errorf("report = %q, want %q since go must get both flags", report, want)
 	}
 }
 
-func TestGoTestGetsAGOTMPDIRInTheUserCacheThatIsRemovedAfterwards(t *testing.T) {
-	putEchoingGoOnPath(t)
-	t.Setenv("GOTMPDIR", "")
+func TestCheckGetsTemporaryDirectoriesInTheUserCacheThatAreRemovedAfterwards(t *testing.T) {
+	putEchoingProgramOnPath(t, projectcheck.RunnerGo)
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP", "GOTMPDIR"} {
+		t.Setenv(name, "")
+	}
 	home := t.TempDir()
 	for _, name := range []string{"XDG_CACHE_HOME", "HOME", "LocalAppData"} {
 		t.Setenv(name, home)
@@ -79,16 +86,46 @@ func TestGoTestGetsAGOTMPDIRInTheUserCacheThatIsRemovedAfterwards(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, after, found := strings.Cut(report, goTmpPresent)
+	_, after, found := strings.Cut(report, checkTmpPresent)
 	if !found {
-		t.Fatalf("report = %q, want go to see an existing GOTMPDIR", report)
+		t.Fatalf("report = %q, want go to see one existing directory in TMPDIR, TMP, TEMP and GOTMPDIR", report)
 	}
-	goTmp, _, _ := strings.Cut(after, "\n")
-	if !strings.HasPrefix(goTmp, cacheDir+string(filepath.Separator)) {
-		t.Errorf("GOTMPDIR = %q, want a directory under %q since /tmp may be small", goTmp, cacheDir)
+	checkTmp, _, _ := strings.Cut(after, "\n")
+	if under := filepath.Join(cacheDir, "endmin", "checktmp") + string(filepath.Separator); !strings.HasPrefix(checkTmp, under) {
+		t.Errorf("temporary directory = %q, want one under %q since /tmp may be small", checkTmp, under)
 	}
-	if _, err := os.Stat(goTmp); !os.IsNotExist(err) {
-		t.Errorf("stat %q = %v, want not exist since the check removes its build directory", goTmp, err)
+	if _, err := os.Stat(checkTmp); !os.IsNotExist(err) {
+		t.Errorf("stat %q = %v, want not exist since the check removes its directory", checkTmp, err)
+	}
+}
+
+func cargoTestReport(t *testing.T, jobs string) string {
+	t.Helper()
+	putEchoingProgramOnPath(t, projectcheck.RunnerCargo)
+	t.Setenv("CARGO_BUILD_JOBS", jobs)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Cargo.toml"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	report, err := Workspace{Root: dir}.runProjectCheck(t.Context(), projectcheck.Request{Runner: projectcheck.RunnerCargo, Kind: projectcheck.KindTest}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report
+}
+
+func TestCargoTestRunsWithBoundedBuildJobs(t *testing.T) {
+	report := cargoTestReport(t, "")
+	if want := cargoJobsSeen + strconv.Itoa(projectcheck.ParallelJobs()); !strings.HasSuffix(report, want) {
+		t.Errorf("report = %q, want %q since an unbounded cargo fills the temp space", report, want)
+	}
+}
+
+func TestCargoTestKeepsExplicitBuildJobs(t *testing.T) {
+	explicit := strconv.Itoa(projectcheck.ParallelJobs() + 1)
+	report := cargoTestReport(t, explicit)
+	if want := cargoJobsSeen + explicit; !strings.HasSuffix(report, want) {
+		t.Errorf("report = %q, want %q since the caller chose the number of jobs", report, want)
 	}
 }
 

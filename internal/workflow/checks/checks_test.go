@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -55,6 +57,8 @@ not a frame path: nope
 const (
 	helperEnv   = "__ENDMIN_CHECKS_HELPER"
 	traceHelper = "trace"
+	cargoHelper = "cargo"
+	cargoJobs   = "cargo jobs: "
 )
 
 func TestMain(m *testing.M) {
@@ -66,7 +70,48 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(1)
 	}
+	if os.Getenv(helperEnv) == cargoHelper {
+		if _, err := fmt.Print(cargoJobs + os.Getenv("CARGO_BUILD_JOBS")); err != nil {
+			os.Exit(2)
+		}
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
+}
+
+func putCargoOnPath(t *testing.T) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := cargoHelper
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, name), binary, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv(helperEnv, cargoHelper)
+}
+
+func TestCargoCheckRunsWithBoundedBuildJobs(t *testing.T) {
+	putCargoOnPath(t)
+	list := []checks.Check{{Name: "cargo-build", Kind: checks.CheckBuild, Argv: []string{cargoHelper, "build"}}}
+	report := checks.Run(t.Context(), t.TempDir(), list, checks.Options{Env: append(os.Environ(), "CARGO_BUILD_JOBS=")})
+	if len(report.Results) != 1 || !report.Results[0].Passed {
+		t.Fatalf("report = %+v, want the cargo helper to pass", report)
+	}
+	want := cargoJobs + strconv.Itoa(projectcheck.ParallelJobs())
+	if got := report.Results[0].Stdout; got != want {
+		t.Errorf("stdout = %q, want %q since an unbounded cargo fills the temp space", got, want)
+	}
 }
 
 func TestTraceCheckFrames(t *testing.T) {

@@ -180,6 +180,33 @@ func TestPreviouslyFailedRunsTheTopLevelTestsThatFailed(t *testing.T) {
 	}
 }
 
+const longNameCount, longNameBytes = 20, 900
+
+func failures(runner, pkg string, count, nameBytes int) []projectcheck.TestID {
+	failed := make([]projectcheck.TestID, count)
+	for i := range failed {
+		failed[i] = projectcheck.TestID{Runner: runner, Package: pkg, Name: fmt.Sprintf("Test%d%s", i, strings.Repeat("x", nameBytes))}
+	}
+	return failed
+}
+
+func TestMorePreviousFailuresThanTheLimitRunTheirWholePackages(t *testing.T) {
+	got := previouslyFailed(t, projectcheck.KindTest, failures("", "m/a", checks.MaxCheckEntries+1, 0)...)
+	if got.Run != "" || !slices.Equal(got.Packages, []string{"m/a"}) || !strings.Contains(got.Fallback, "too many tests") {
+		t.Errorf("run of %d bytes, packages = %v, fallback = %q, want all of m/a without a name filter", len(got.Run), got.Packages, got.Fallback)
+	}
+}
+
+func TestPreviousFailuresPastThePatternLimitRunTheirWholePackages(t *testing.T) {
+	if longNameCount >= checks.MaxCheckEntries {
+		t.Fatalf("count = %d, want fewer than the %d entry limit", longNameCount, checks.MaxCheckEntries)
+	}
+	got := previouslyFailed(t, projectcheck.KindTest, failures("", "m/a", longNameCount, longNameBytes)...)
+	if got.Run != "" || !slices.Equal(got.Packages, []string{"m/a"}) || !strings.Contains(got.Fallback, "too many tests") {
+		t.Errorf("run of %d bytes, packages = %v, fallback = %q, want all of m/a without a name filter", len(got.Run), got.Packages, got.Fallback)
+	}
+}
+
 func TestPreviouslyFailedNarrowsNothingWithoutAKnownFailedTest(t *testing.T) {
 	for name, got := range map[string]projectcheck.Selection{
 		"no failure": previouslyFailed(t, projectcheck.KindTest),
