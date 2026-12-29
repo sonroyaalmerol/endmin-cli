@@ -161,3 +161,19 @@ func TestPassReviewsAreSkippedOnlyWhileTheWholeChangeIsVerified(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewsThatKeepAskingForChangesStallTheStage(t *testing.T) {
+	outcomes := slices.Repeat([]spec.Outcome{spec.OutcomeChanges}, passReviewReturns-1)
+	outcomes = append(append(outcomes, spec.OutcomeApprove), slices.Repeat([]spec.Outcome{spec.OutcomeChanges}, passReviewReturns)...)
+	e, marker, _ := verifying(t, outcomes...)
+	for i := range outcomes {
+		if e.implementStalled(marker.ID) {
+			t.Fatalf("stalled after %d reviews, want %d changes in a row", i, passReviewReturns)
+		}
+		writeFile(t, e.host.Cwd(), "README", fmt.Sprintf("x\n%d\n", i))
+		passReviewed(t, e, marker.ID, "README")
+	}
+	if !e.implementStalled(marker.ID) {
+		t.Fatalf("%d reviews in a row asked for changes and the stage goes on", passReviewReturns)
+	}
+}

@@ -270,6 +270,7 @@ const (
 	stalledTree       = "the tree did not change"
 	stalledFindings   = "the review repeated the same findings"
 	stalledCall       = "the same call repeated"
+	stalledReviews    = "review after review asked for changes"
 	stalledRefine     = "the refine tree repeated"
 	trailOpen         = "open"
 	trailFindings     = "findings"

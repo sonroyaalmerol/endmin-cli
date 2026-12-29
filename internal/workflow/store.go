@@ -386,6 +386,7 @@ type State struct {
 	Completed         bool                      `json:"completed,omitempty"`
 	Unverified        bool                      `json:"unverified,omitempty"`
 	OpenFindings      map[string]string         `json:"openFindings,omitempty"`
+	PassReviewReturns int                       `json:"passReviewReturns,omitempty"`
 	Paused            bool                      `json:"paused,omitempty"`
 	Recoveries        int                       `json:"recoveries,omitempty"`
 	Escalated         bool                      `json:"escalated,omitempty"`

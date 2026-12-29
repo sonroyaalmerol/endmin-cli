@@ -20,6 +20,10 @@ import (
 const (
 	passReviewCallerLimit = 40
 	reviewNoVerdict       = "none"
+	// passReviewReturns is how many reviews in a row may ask for changes before
+	// the stage counts as stalled. A reviewer that words the same finding anew
+	// each time passes the check for repeated findings.
+	passReviewReturns = 5
 )
 
 // reviewsPasses is false only while the whole change is verified at the end,
@@ -104,6 +108,15 @@ func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed
 		s.PassReviewPending = pending
 		if verdict != "" {
 			s.PassReviewMissed = ""
+		}
+		switch verdict {
+		case spec.OutcomeApprove:
+			s.PassReviewReturns = 0
+		case spec.OutcomeChanges:
+			s.PassReviewReturns++
+			if s.PassReviewReturns >= passReviewReturns && s.Stalled == "" {
+				s.Stalled = stalledReviews
+			}
 		}
 		if pending == "" {
 			s.PassReviewFiles = slices.DeleteFunc(s.PassReviewFiles, func(file string) bool { return slices.Contains(unreviewed, file) })
