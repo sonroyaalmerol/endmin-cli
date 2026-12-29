@@ -6,13 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/tooldef"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
@@ -161,6 +164,7 @@ func BreakCheckTool(w Workspace) tooldef.Tool {
 			if args.TimeoutMS > 0 {
 				timeout = min(time.Duration(args.TimeoutMS)*time.Millisecond, tooldef.MaxCommandTimeout)
 			}
+			runArgv := projectcheck.TestCommand(argv, w.Env)
 			// Python can reuse bytecode for a same-size edit in the same second.
 			// Isolate both runs from existing caches and leave no mutated bytecode.
 			env := w.Env
@@ -175,7 +179,13 @@ func BreakCheckTool(w Workspace) tooldef.Tool {
 				}
 				env = append(env[:len(env):len(env)], "PYTHONDONTWRITEBYTECODE=1", "PYTHONPYCACHEPREFIX="+cache)
 			}
-			baseline, err := process.RunCommand(ctx, dir, argv, env, timeout, tooldef.MaxCaptureBytes)
+			env, checkTmp, tempErr := scratch.CheckTemp(env)
+			if tempErr != nil {
+				slog.Warn("verify: make a temporary directory", "error", tempErr)
+			}
+			defer base.JoinErr(&err, checkTmp.Close)
+			env = projectcheck.CommandEnv(runArgv, env)
+			baseline, err := process.RunCommand(ctx, dir, runArgv, env, timeout, tooldef.MaxCaptureBytes)
 			if err != nil {
 				return "", err
 			}
@@ -217,7 +227,7 @@ func BreakCheckTool(w Workspace) tooldef.Tool {
 			if err := os.WriteFile(resolved, broken, info.Mode().Perm()); err != nil {
 				return "", err
 			}
-			result, runErr := process.RunCommand(ctx, dir, argv, env, timeout, tooldef.MaxCaptureBytes)
+			result, runErr := process.RunCommand(ctx, dir, runArgv, env, timeout, tooldef.MaxCaptureBytes)
 			mutation.Mutated = MutationInconclusive
 			if runErr == nil {
 				mutation.Mutated = testOutcome(argv[0], result)
@@ -232,7 +242,7 @@ func BreakCheckTool(w Workspace) tooldef.Tool {
 			if w.OnMutation == nil {
 				return verdict, nil
 			}
-			final, err := process.RunCommand(ctx, dir, argv, env, timeout, tooldef.MaxCaptureBytes)
+			final, err := process.RunCommand(ctx, dir, runArgv, env, timeout, tooldef.MaxCaptureBytes)
 			if err != nil {
 				mutation.Final = MutationInconclusive
 				return "", err
