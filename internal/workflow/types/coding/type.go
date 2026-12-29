@@ -263,6 +263,7 @@ const (
 	PassReviewChangesFmt         = "Reviewer requested changes. Send the findings to %s for a targeted fix before proceeding."
 	PassReviewRetried            = "The review of this earlier pass gave no verdict and is done again. Its report is not at hand; judge the diff."
 	PassReviewFirstFmt           = "Nothing was implemented: the review of the previous pass was still open, was done now, and found work left. Settle it first, then send this assignment again.\n\n%s"
+	PassReviewLater              = "This pass is not reviewed on its own: a reviewer checks the whole change once the stage is handed off."
 	PassReviewApproved           = "Reviewer approved this pass."
 	PassReviewNoDiff             = "(no outstanding run diff)"
 	PassReviewNone               = "(none)"

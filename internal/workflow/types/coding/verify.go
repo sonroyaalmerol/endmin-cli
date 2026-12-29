@@ -36,6 +36,9 @@ const (
 	// VerifySetting turns off the review that verifies a finished Execute
 	// before its handoff is accepted.
 	VerifySetting = "workflow.verify"
+	// PassReviewSetting turns off the review of each pass, leaving the one at
+	// the end.
+	PassReviewSetting = "workflow.passReview"
 	// SandboxSetting turns off the policy that workers' commands run under.
 	SandboxSetting = "workflow.sandbox"
 

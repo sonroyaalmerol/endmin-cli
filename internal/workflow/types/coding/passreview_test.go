@@ -135,3 +135,29 @@ func TestAReviewRecordsWhatBecameOfTheFindingsBeforeIt(t *testing.T) {
 		t.Fatalf("reviews = %q, want %q", got, want)
 	}
 }
+
+func TestPassReviewsAreSkippedOnlyWhileTheWholeChangeIsVerified(t *testing.T) {
+	for _, verify := range []string{"true", "false"} {
+		e, marker, calls := verifying(t, spec.OutcomeApprove, spec.OutcomeApprove)
+		e.cfg.Setting = func(key string) string {
+			if key == PassReviewSetting || key == CommitSetting {
+				return "false"
+			}
+			return verify
+		}
+		passReviewed(t, e, marker.ID, "README")
+		if skipped := len(*calls) == 0; skipped != (verify == "true") {
+			t.Fatalf("verify %s: %d reviews of the pass", verify, len(*calls))
+		}
+		if verdict, pending := e.passVerdict(marker.ID); verdict != passApproved {
+			t.Fatalf("verify %s: the next pass is held by %q", verify, pending)
+		}
+		handOff(t, e, doneHandoff)
+		if len(*calls) != 1 {
+			t.Fatalf("verify %s: %d reviews in all, want 1", verify, len(*calls))
+		}
+		if last := (*calls)[len(*calls)-1]; !strings.Contains(last.in.Diff, "\n+y\n") {
+			t.Fatalf("verify %s: the review read %q, want the whole change", verify, last.in.Diff)
+		}
+	}
+}

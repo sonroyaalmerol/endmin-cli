@@ -642,6 +642,15 @@ var defs = []Def{
 		RemoteWritable: true,
 	},
 	{
+		Key:            "workflow.passReview",
+		Label:          "Review each pass",
+		Section:        SectionWorkflow,
+		Doc:            "A Reviewer model checks each pass of the implementer before the next one starts. Turned off, a run costs less and finds mistakes later: only the review at the end remains. It has no effect while Verify before done is off, as something always reviews a change.",
+		Kind:           KindBool,
+		Default:        "true",
+		RemoteWritable: true,
+	},
+	{
 		Key:            "workflow.sandbox",
 		Label:          "Confine coding workers",
 		Section:        SectionWorkflow,

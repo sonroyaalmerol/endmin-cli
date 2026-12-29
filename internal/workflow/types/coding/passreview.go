@@ -22,6 +22,12 @@ const (
 	reviewNoVerdict       = "none"
 )
 
+// reviewsPasses is false only while the whole change is verified at the end,
+// so that something always reviews it.
+func (e *Engine) reviewsPasses() bool {
+	return e.cfg.Setting == nil || e.cfg.Setting(PassReviewSetting) != "false" || !e.verifies()
+}
+
 // reviewPass waits for the independent reviewer before returning control to
 // the orchestrator. Only a reviewer can clear a pending pass across resumes.
 func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed []string, res *adapter.ToolResult, update adapter.Update) error {
@@ -35,6 +41,11 @@ func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed
 		unreviewed = slices.Clone(s.PassReviewFiles)
 	})
 	if err != nil {
+		return err
+	}
+	if !e.reviewsPasses() {
+		res.Text += "\n\n" + PassReviewLater
+		_, err := e.store.UpdateState(run, func(s *workflow.State) { s.PassReviewPending, s.PassReviewMissed = "", "" })
 		return err
 	}
 	seen, diff, err := e.passDiff(ctx, run, unreviewed)
