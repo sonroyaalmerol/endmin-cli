@@ -92,7 +92,7 @@ var description = prompt.New("tools/glossary/description", "Change what the proj
 // Spec describes the tool.
 func Spec() adapter.ToolSpec {
 	return adapter.ToolSpec{
-		Name: Name, Label: "Change a term everywhere",
+		Name: Name, Label: "Change a term everywhere", Deferred: true,
 		Description: description.Text(),
 		Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{` +
 			`"action":{"type":"string","enum":["show","define","rename","merge","deprecate","split","audit"],"description":` +

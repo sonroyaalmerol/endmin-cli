@@ -62,7 +62,7 @@ var specs = []adapter.ToolSpec{
 	adapter.Register(adapter.ToolSpec{Name: DiffName, Label: "Compare artifacts", Description: diffDescription.Text(), ExecutionMode: adapter.ExecutionParallel, Parameters: json.RawMessage(diffSchema)}),
 	adapter.Register(adapter.ToolSpec{Name: CommitName, Label: "Save artifact", Description: commitDescription.Text(), Parameters: json.RawMessage(commitSchema)}),
 	adapter.Register(adapter.ToolSpec{Name: StateName, Label: "Read or keep memory", Description: stateDescription.Text(), Parameters: json.RawMessage(stateSchema)}),
-	adapter.Register(adapter.ToolSpec{Name: RecallName, Label: "Search memory", Description: recallDescription.Text(), ExecutionMode: adapter.ExecutionParallel, Parameters: json.RawMessage(recallSchema)}),
+	adapter.Register(adapter.ToolSpec{Name: RecallName, Label: "Search memory", Deferred: true, Description: recallDescription.Text(), ExecutionMode: adapter.ExecutionParallel, Parameters: json.RawMessage(recallSchema)}),
 }
 
 func Specs() []adapter.ToolSpec { return slices.Clone(specs) }
