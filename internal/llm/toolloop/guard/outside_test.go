@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 type outsideAsker struct {
@@ -39,7 +40,7 @@ func writeOutsideFile(t *testing.T, path string) string {
 }
 
 func TestOutsideAsksOnceForAFolderAndAccessKind(t *testing.T) {
-	folder := t.TempDir()
+	folder := testkit.OutsideTempDir(t)
 	notes := writeOutsideFile(t, filepath.Join(folder, "notes.md"))
 	other := writeOutsideFile(t, filepath.Join(folder, "more.md"))
 	asker := &outsideAsker{answer: outsideYes, ok: true}
@@ -64,7 +65,7 @@ func TestOutsideAsksOnceForAFolderAndAccessKind(t *testing.T) {
 }
 
 func TestOutsideAsksToMountAFolderApartFromReadingIt(t *testing.T) {
-	folder := t.TempDir()
+	folder := testkit.OutsideTempDir(t)
 	asker := &outsideAsker{answer: outsideYes, ok: true}
 	outside := AskOutside(asker, "")
 	for _, mode := range []Access{ReadAccess, MountReadAccess, MountWriteAccess} {
@@ -87,7 +88,7 @@ func TestOutsideAsksToMountAFolderApartFromReadingIt(t *testing.T) {
 }
 
 func TestOutsideReadAsksAtMediumRisk(t *testing.T) {
-	notes := writeOutsideFile(t, filepath.Join(t.TempDir(), "notes.md"))
+	notes := writeOutsideFile(t, filepath.Join(testkit.OutsideTempDir(t), "notes.md"))
 	asker := &outsideAsker{answer: outsideYes, ok: true}
 	if err := AskOutside(asker, "")(context.Background(), notes, ReadAccess); err != nil {
 		t.Fatal(err)
@@ -98,7 +99,7 @@ func TestOutsideReadAsksAtMediumRisk(t *testing.T) {
 }
 
 func TestOutsideRefusesSecretsWithoutAsking(t *testing.T) {
-	key := writeOutsideFile(t, filepath.Join(t.TempDir(), ".ssh", "id_rsa"))
+	key := writeOutsideFile(t, filepath.Join(testkit.OutsideTempDir(t), ".ssh", "id_rsa"))
 	asker := &outsideAsker{answer: outsideYes, ok: true}
 	if err := AskOutside(asker, "")(context.Background(), key, ReadAccess); err == nil {
 		t.Fatalf("read of secret %s was allowed, want a refusal", key)
@@ -109,7 +110,7 @@ func TestOutsideRefusesSecretsWithoutAsking(t *testing.T) {
 }
 
 func TestOutsideRefusesTheAgentDirectoryWithoutAsking(t *testing.T) {
-	agentDir := t.TempDir()
+	agentDir := testkit.OutsideTempDir(t)
 	config := writeOutsideFile(t, filepath.Join(agentDir, "workflows", "plan.toml"))
 	asker := &outsideAsker{answer: outsideYes, ok: true}
 	if err := AskOutside(asker, agentDir)(context.Background(), config, ReadAccess); err == nil {
@@ -121,7 +122,7 @@ func TestOutsideRefusesTheAgentDirectoryWithoutAsking(t *testing.T) {
 }
 
 func TestOutsideRefusesWhenNoOneAnswers(t *testing.T) {
-	notes := writeOutsideFile(t, filepath.Join(t.TempDir(), "notes.md"))
+	notes := writeOutsideFile(t, filepath.Join(testkit.OutsideTempDir(t), "notes.md"))
 	asker := &outsideAsker{}
 	err := AskOutside(asker, "")(context.Background(), notes, ReadAccess)
 	if !errors.Is(err, ErrOutsideDenied) {
@@ -131,7 +132,7 @@ func TestOutsideRefusesWhenNoOneAnswers(t *testing.T) {
 
 func TestOutsideSecondCallerAsksAgainWhenOnlyTheFirstWasCancelled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		folder := t.TempDir()
+		folder := testkit.OutsideTempDir(t)
 		notes := writeOutsideFile(t, filepath.Join(folder, "notes.md"))
 		more := writeOutsideFile(t, filepath.Join(folder, "more.md"))
 		firstCtx, cancelFirst := context.WithCancel(context.Background())
@@ -166,7 +167,7 @@ func TestOutsideSecondCallerAsksAgainWhenOnlyTheFirstWasCancelled(t *testing.T) 
 
 func TestOutsideSharesOnePendingQuestionForConcurrentReads(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		folder := t.TempDir()
+		folder := testkit.OutsideTempDir(t)
 		notes := writeOutsideFile(t, filepath.Join(folder, "notes.md"))
 		more := writeOutsideFile(t, filepath.Join(folder, "more.md"))
 		ctx, cancel := context.WithCancel(context.Background())

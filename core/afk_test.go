@@ -101,7 +101,7 @@ func TestAwayThePrimaryModelAnswersWithinTheRiskLimit(t *testing.T) {
 
 func TestAwayAnswersOutsideReadsWithinTheRiskLimitOnly(t *testing.T) {
 	f := newAwayFixture(t, "medium")
-	outside := t.TempDir()
+	outside := testkit.OutsideTempDir(t)
 	notes := filepath.Join(outside, "notes.md")
 	if err := os.WriteFile(notes, []byte("notes\n"), 0o600); err != nil {
 		t.Fatal(err)

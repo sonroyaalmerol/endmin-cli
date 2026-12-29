@@ -1142,7 +1142,7 @@ func TestInactiveToolGuidanceNamesOnlyActiveTools(t *testing.T) {
 }
 
 func TestResearchReadsOutsideTheWorkspace(t *testing.T) {
-	outside, err := filepath.EvalSymlinks(t.TempDir())
+	outside, err := filepath.EvalSymlinks(testkit.OutsideTempDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1218,7 +1218,7 @@ func quote(value string) string {
 }
 
 func TestResearchOutsideRecursiveToolsAskOncePerFolder(t *testing.T) {
-	outside := t.TempDir()
+	outside := testkit.OutsideTempDir(t)
 	notes := filepath.Join(outside, "notes.txt")
 	if err := os.WriteFile(notes, []byte("needle\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -1368,7 +1368,7 @@ func TestHomePathInsideAnAddedDirectoryIsAllowedWithoutAsking(t *testing.T) {
 }
 
 func TestHomePathOutsideTheAddedDirectoryIsAsked(t *testing.T) {
-	home := t.TempDir()
+	home := testkit.OutsideTempDir(t)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	notes := filepath.Join(home, "elsewhere", "notes.md")

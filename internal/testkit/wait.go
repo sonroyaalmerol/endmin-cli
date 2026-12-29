@@ -1,9 +1,12 @@
 package testkit
 
 import (
+	"os"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 )
 
 // hangAfter is the least time a wait gets: a deadline only tells a hang from a
@@ -70,6 +73,22 @@ func (e *Errors) First() error {
 		return nil
 	}
 	return e.errors[0]
+}
+
+func OutsideTempDir(t testing.TB) string {
+	t.Helper()
+	dir := t.TempDir()
+	if fspath.OutsideReadable(dir) {
+		return dir
+	}
+	dir, err := os.MkdirTemp("/tmp", "endmin-outside-*")
+	Must(t, err)
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("remove outside temp directory %s: %v", dir, err)
+		}
+	})
+	return dir
 }
 
 func Must(t testing.TB, err error) {

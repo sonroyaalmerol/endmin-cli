@@ -516,7 +516,7 @@ func TestWorkspaceAddDirsHideTheAgentDirInWalks(t *testing.T) {
 }
 
 func TestWalksOutsideTheWorkspaceSkipSecretsInsideAnApprovedFolder(t *testing.T) {
-	folder := t.TempDir()
+	folder := testkit.OutsideTempDir(t)
 	if err := os.MkdirAll(filepath.Join(folder, ".ssh"), 0o700); err != nil {
 		t.Fatal(err)
 	}
