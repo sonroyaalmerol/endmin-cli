@@ -229,7 +229,7 @@ type coldCompaction struct {
 // session mutex.
 func (s *session) maskColdLocked(size int64) coldCompaction {
 	before := contextbudget.PromptTokens(s.history, nil)
-	history := compactionPolicy.MaskOldOutput(s.history, s.budgetLocked(size).MessageRoom(coldTarget(size)))
+	history := s.policy().MaskOldOutput(s.history, s.budgetLocked(size).MessageRoom(coldTarget(size)))
 	after := contextbudget.PromptTokens(history, nil)
 	if after >= before {
 		return coldCompaction{before: before, after: before, messages: len(s.history), gen: s.compactionGen}

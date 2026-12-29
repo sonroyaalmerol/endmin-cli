@@ -88,6 +88,8 @@ type APIOptions struct {
 	Metrics metrics.Recorder
 	// RunID names the workflow run a session's records are scoped to.
 	RunID string
+
+	KeepStaleReads bool
 }
 
 type Completer interface {
@@ -125,6 +127,7 @@ type session struct {
 	tools          map[string]toolBinding
 	toolList       []llm.ToolSpec
 	logger         *slog.Logger
+	keepStaleReads bool
 
 	mu          sync.Mutex
 	history     []llm.Message
@@ -353,6 +356,8 @@ func (a *agent) newSession(ctx context.Context, params json.RawMessage) (any, *a
 		conn:      a.conn,
 		logger:    a.log,
 		ledger:    failover.NewLedger(nil),
+
+		keepStaleReads: a.opts.KeepStaleReads,
 	}
 	if meta := p.Meta; meta != nil {
 		if meta.Antigravity != nil && meta.Antigravity.SystemPrompt != nil {

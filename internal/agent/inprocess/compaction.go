@@ -13,7 +13,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 )
 
-var compactionPolicy = contextbudget.Policy{Source: callSource}
+func (s *session) policy() contextbudget.Policy {
+	return contextbudget.Policy{Source: callSource, KeepStaleReads: s.keepStaleReads}
+}
 
 func callSource(call llm.ToolCall) string {
 	return toolloop.CallSource(mcp.Unwrapped(call.Name, json.RawMessage(call.Arguments)))
@@ -29,7 +31,7 @@ func (s *session) compactHistory(ctx context.Context, budget contextbudget.Budge
 	s.mu.Lock()
 	messagesBefore := len(s.history)
 	tokensBefore := contextbudget.PromptTokens(s.history, nil)
-	compacted := compactionPolicy.Compact(s.history, budget.Target())
+	compacted := s.policy().Compact(s.history, budget.Target())
 	if !budget.Fits(compacted) {
 		out := slices.Clone(s.history)
 		s.mu.Unlock()

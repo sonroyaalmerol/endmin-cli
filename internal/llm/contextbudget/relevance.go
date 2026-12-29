@@ -31,6 +31,9 @@ func fileCall(call llm.ToolCall) (string, fileInput) {
 }
 
 func (p Policy) AfterEdits(history []llm.Message, calls []llm.ToolCall, results []llm.Message) []llm.Message {
+	if p.KeepStaleReads {
+		return history
+	}
 	var changed map[string]bool
 	for i, call := range calls {
 		if i >= len(results) || results[i].Failed || results[i].Content == "cancelled" {

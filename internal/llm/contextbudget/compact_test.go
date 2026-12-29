@@ -426,6 +426,18 @@ func TestRecentEditsRetireOnlySupersededReads(t *testing.T) {
 	assertPaired(t, out)
 }
 
+func TestKeepStaleReadsSkipsRetirement(t *testing.T) {
+	useSpill(t)
+	history := readHistory(4)
+	history[3].Content = strings.Repeat(history[3].Content, 5)
+	calls := []llm.ToolCall{{ID: "edit", Name: "edit_file", Arguments: `{"path":"f0.go"}`}}
+	results := []llm.Message{{Role: "tool", ToolCallID: "edit", Content: "ok"}}
+	out := (contextbudget.Policy{KeepStaleReads: true}).AfterEdits(history, calls, results)
+	if out[3].Content != history[3].Content {
+		t.Fatal("KeepStaleReads retired an earlier read")
+	}
+}
+
 func TestAnEditKeepsAnEarlyReadWhoseRemovalWouldResendMoreThanItSaves(t *testing.T) {
 	useSpill(t)
 	history := readHistory(6)

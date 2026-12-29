@@ -37,8 +37,9 @@ const (
 )
 
 type Policy struct {
-	Source func(call llm.ToolCall) string
-	Screen func(source, text string) string
+	Source         func(call llm.ToolCall) string
+	Screen         func(source, text string) string
+	KeepStaleReads bool
 }
 
 func (p Policy) Compact(messages []llm.Message, target int) []llm.Message {

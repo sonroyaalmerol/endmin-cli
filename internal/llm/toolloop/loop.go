@@ -173,6 +173,7 @@ type Loop struct {
 	// loop compacts the older turns before the next request, so a long tool
 	// heavy stage cannot overflow the model's context window.
 	PromptByteBudget int
+	KeepStaleReads   bool
 	// Metrics receives compaction and tool events; nil falls back to the
 	// client's recorder and then to a no-op.
 	Metrics metrics.Recorder
@@ -1026,6 +1027,7 @@ func (l *Loop) compact(ctx context.Context, messages []llm.Message, specs []llm.
 
 func (l *Loop) contextPolicy(ctx context.Context) contextbudget.Policy {
 	return contextbudget.Policy{
+		KeepStaleReads: l.KeepStaleReads,
 		Source: func(call llm.ToolCall) string {
 			call = l.unwrap(call)
 			return CallSource(call.Name, json.RawMessage(call.Arguments))

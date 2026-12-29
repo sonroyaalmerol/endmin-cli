@@ -512,9 +512,8 @@ func (s *session) callTools(ctx context.Context, calls []llm.ToolCall) []llm.Mes
 		return true
 	})
 	s.mu.Lock()
-	if prior := compactionPolicy.AfterEdits(s.history, calls, results); len(prior) > 0 && &prior[0] != &s.history[0] {
-		s.history = prior
-		s.calibration = s.calibration.Rescaled(contextbudget.PromptTokens(prior, s.toolList))
+	if prior := s.policy().AfterEdits(s.history, calls, results); len(prior) > 0 && &prior[0] != &s.history[0] {
+		s.applyHistoryLocked(prior, false)
 	}
 	s.history = append(s.history, results...)
 	s.mu.Unlock()

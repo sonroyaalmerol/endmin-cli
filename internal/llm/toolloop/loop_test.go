@@ -849,6 +849,42 @@ func TestLoopRecordsCompactionSavingsUnderThePromptBudget(t *testing.T) {
 	}
 }
 
+func readResultAfterAnEdit(t *testing.T, keepStaleReads bool) string {
+	t.Helper()
+	spill.Use(spill.Dir(t.TempDir()))
+	workspace := t.TempDir()
+	testkit.Must(t, os.WriteFile(filepath.Join(workspace, "big.txt"), []byte("old\n"+strings.Repeat("a line of the file\n", 400)), 0o644))
+	replies := []string{
+		toolReply("read", toolloop.ReadFileToolName, `{"path":"big.txt"}`),
+		toolReply("edit", toolloop.EditFileToolName, `{"path":"big.txt","old":"old","new":"new"}`),
+		submitReply(executeMarkdown(), "done"),
+	}
+	srv, hts := newScript(t, func(index int, _ wireRequest) string { return replies[min(index, len(replies)-1)] })
+	loop := testLoop(t, hts.URL, workspace, spec.StageExecute, func(l *toolloop.Loop) {
+		l.Gate = toolloop.AllowAll
+		l.KeepStaleReads = keepStaleReads
+	})
+	_, err := loop.Run(t.Context())
+	testkit.Must(t, err)
+	results := srv.request(2).toolResults()
+	if len(results) != 2 {
+		t.Fatalf("tool results = %q, want the read and the edit before the report", results)
+	}
+	return results[0]
+}
+
+func TestLoopRetiresAReadOfAFileItEdited(t *testing.T) {
+	if got := readResultAfterAnEdit(t, false); !strings.Contains(got, "File edited since this read") {
+		t.Fatalf("read result = %.200q, want it retired after the edit", got)
+	}
+}
+
+func TestLoopKeepsAReadOfAnEditedFileWhenToldTo(t *testing.T) {
+	if got := readResultAfterAnEdit(t, true); strings.Count(got, "a line of the file") != 400 {
+		t.Fatalf("read result = %.200q, want every line kept after the edit", got)
+	}
+}
+
 const noteBytes = 8 << 10
 
 func noteLoop(t *testing.T, url string, window int, mutate func(*toolloop.Loop)) (*toolloop.Loop, *testkit.MetricsRecorder) {

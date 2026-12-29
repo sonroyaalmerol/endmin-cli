@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
@@ -143,6 +144,56 @@ func TestDialEnvFallsBackToProcessEnvironment(t *testing.T) {
 	want := append(os.Environ(), "EXTRA=1")
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("env = %v, want %v", got, want)
+	}
+}
+
+func TestApplyingAHistoryWithoutANewGenerationRescalesTheCalibration(t *testing.T) {
+	history := denseToolHistory(strings.Repeat("x", 4000))
+	s := &session{history: history}
+	raw := contextbudget.PromptTokens(history, nil)
+	s.recordPromptTokens(raw * 2)
+	shorter := history[:4]
+	s.applyHistoryLocked(shorter, false)
+	if len(s.history) != len(shorter) {
+		t.Fatalf("history = %d messages, want the applied %d", len(s.history), len(shorter))
+	}
+	if got, want := s.promptTokens(), contextbudget.PromptTokens(shorter, nil)*2; got != want {
+		t.Fatalf("promptTokens = %d, want the calibration carried to the new history as %d", got, want)
+	}
+	if s.compactionGen != 0 {
+		t.Fatalf("compactionGen = %d, want 0 because the client must not re-inject memory", s.compactionGen)
+	}
+}
+
+func editAfterALargeRead(t *testing.T) ([]llm.Message, []llm.ToolCall, []llm.Message) {
+	t.Helper()
+	spill.Use(spill.Dir(t.TempDir()))
+	history := []llm.Message{
+		{Role: "system", Content: "sys"},
+		{Role: "user", Content: "task"},
+		{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "read", Name: "read_file", Arguments: `{"path":"a.go"}`}}},
+		{Role: "tool", ToolCallID: "read", Content: strings.Repeat("x", 40000)},
+	}
+	calls := []llm.ToolCall{{ID: "edit", Name: "edit_file", Arguments: `{"path":"a.go"}`}}
+	results := []llm.Message{{Role: "tool", ToolCallID: "edit", Content: "ok"}}
+	return history, calls, results
+}
+
+func TestASessionRetiresAReadOfAnEditedFile(t *testing.T) {
+	history, calls, results := editAfterALargeRead(t)
+	s := &session{}
+	out := s.policy().AfterEdits(history, calls, results)
+	if len(out[3].Content) >= len(history[3].Content) {
+		t.Fatalf("read result = %d bytes, want the superseded read retired", len(out[3].Content))
+	}
+}
+
+func TestASessionThatKeepsStaleReadsLeavesAReadOfAnEditedFile(t *testing.T) {
+	history, calls, results := editAfterALargeRead(t)
+	s := &session{keepStaleReads: true}
+	out := s.policy().AfterEdits(history, calls, results)
+	if out[3].Content != history[3].Content {
+		t.Fatalf("read result = %d bytes, want the %d byte read kept", len(out[3].Content), len(history[3].Content))
 	}
 }
 

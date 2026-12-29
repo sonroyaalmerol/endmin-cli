@@ -84,6 +84,7 @@ type Config struct {
 	Memory         *memory.Store
 	Metrics        metrics.Recorder
 	TracerProvider trace.TracerProvider
+	KeepStaleReads bool
 }
 
 func (c Config) ModelConfig() spec.ModelConfig {
@@ -266,6 +267,7 @@ func runLoopImplementer(ctx context.Context, cfg Config, client *llm.Client, ref
 		Model:           ref,
 		Stage:           spec.StageImplement,
 		Metrics:         cfg.Metrics,
+		KeepStaleReads:  cfg.KeepStaleReads,
 		SystemPrompt:    ImplementerSystemPrompt.Text(),
 		Prompt:          implementerPromptWithAddDirs(in.Prompt, in.AddDirs),
 		Workspace:       in.Cwd,
