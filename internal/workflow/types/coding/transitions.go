@@ -125,7 +125,11 @@ func (e *Engine) finish(id string, outcome adapter.Outcome) {
 	e.cfg.Finish(adapter.Finished{Workflow: Name, RunID: id, Outcome: outcome, Report: report, Value: remainingValue(report), Checks: e.evidence.LatestChecks(id)})
 }
 
-const remainingHeading = "Remaining risks"
+const (
+	remainingHeading = "Remaining risks"
+	// refusedDetailRunes is how much of a refusal the metrics keep.
+	refusedDetailRunes = 160
+)
 
 var remainingBullet = regexp.MustCompile(`^(?:[-*+]|\d+[.)])\s+`)
 
@@ -655,7 +659,12 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 	if problem := workflow.FastProblem(marker.Stage, outcome, saved, e.fast.ReturnLabel(saved)); problem != "" {
 		return adapter.ToolResult{}, errors.New(problem)
 	}
+	refused := func(problem string) {
+		first, _, _ := strings.Cut(problem, "\n")
+		e.emit(EventOutputRejected, OutputRejectedData{Stage: stageName(marker.Stage), Violations: []string{base.Clip(first, refusedDetailRunes)}})
+	}
 	refuse := func(problem string) (adapter.ToolResult, error) {
+		refused(problem)
 		if e.refusedBefore(ctx, marker, problem) {
 			return adapter.ToolResult{}, ErrHandoffBudget
 		}
@@ -719,6 +728,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 			return adapter.ToolResult{}, err
 		}
 		if refusal != "" {
+			refused(refusal)
 			return adapter.ToolResult{Text: refusal, IsError: true}, nil
 		}
 		unverified = markdown != p.Markdown

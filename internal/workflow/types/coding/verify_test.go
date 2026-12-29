@@ -280,3 +280,19 @@ func TestAnUnverifiedChangeIsCommittedOnlyWhenTheUserAgrees(t *testing.T) {
 		})
 	}
 }
+
+func TestEveryRefusedHandoffIsReported(t *testing.T) {
+	e, _, _ := verifying(t, spec.OutcomeChanges)
+	var got []string
+	e.cfg.Events = func(_ string, data any) {
+		if rejected, ok := data.(OutputRejectedData); ok {
+			got = append(got, rejected.Violations...)
+		}
+	}
+	if res := handOff(t, e, doneHandoff); !res.IsError {
+		t.Fatalf("handoff = %q, want it sent back", res.Text)
+	}
+	if len(got) != 1 || strings.Contains(got[0], "\n") {
+		t.Fatalf("reported = %q, want the refusal once, on one line", got)
+	}
+}
