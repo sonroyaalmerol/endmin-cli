@@ -177,10 +177,11 @@ func (f Focus) impacted(ctx context.Context, kind string, files []string) projec
 	if len(names) == 0 {
 		return f.broaden(kind, files, "no test reaches the change")
 	}
-	if len(names) > MaxCheckEntries {
+	pattern, ok := cappedTestPattern(names)
+	if !ok {
 		return projectcheck.Selection{Packages: packageDirs(declFiles(impact.Tests)), Fallback: "too many tests to name, their whole packages run"}
 	}
-	return projectcheck.Selection{Packages: packageDirs(declFiles(impact.Tests)), Run: testPattern(names)}
+	return projectcheck.Selection{Packages: packageDirs(declFiles(impact.Tests)), Run: pattern}
 }
 
 func (f Focus) broaden(kind string, files []string, reason string) projectcheck.Selection {

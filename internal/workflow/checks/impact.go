@@ -9,6 +9,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 )
 
+const maxTestPatternBytes = 16 << 10
+
 func Impacted(graph *codegraph.Graph, diff string, list []Check) []Check {
 	if graph == nil || strings.TrimSpace(diff) == "" {
 		return list
@@ -18,12 +20,15 @@ func Impacted(graph *codegraph.Graph, diff string, list []Check) []Check {
 		return list
 	}
 	packages := packageDirs(declFiles(impact.Tests))
-	pattern := testPattern(declNames(impact.Tests))
+	pattern, ok := cappedTestPattern(declNames(impact.Tests))
 	out := make([]Check, 0, len(list))
 	narrowed := false
 	for _, check := range list {
 		if !narrowed && check.Dir == "" && check.Kind == CheckTest && isGoTest(check.Argv) {
-			argv := []string{"go", "test", "-json", "-count=1", "-run", pattern}
+			argv := []string{"go", "test", "-json", "-count=1"}
+			if ok {
+				argv = append(argv, "-run", pattern)
+			}
 			argv = append(argv, packages...)
 			check.Argv = argv
 			narrowed = true
@@ -61,6 +66,14 @@ func packageDirs(files []string) []string {
 	}
 	slices.Sort(dirs)
 	return slices.Compact(dirs)
+}
+
+func cappedTestPattern(names []string) (string, bool) {
+	if len(names) > MaxCheckEntries {
+		return "", false
+	}
+	pattern := testPattern(names)
+	return pattern, len(pattern) <= maxTestPatternBytes
 }
 
 func testPattern(names []string) string {

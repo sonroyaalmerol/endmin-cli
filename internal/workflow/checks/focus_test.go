@@ -116,11 +116,11 @@ func TestAChangeOutsideTheWorkspaceNarrowsNothing(t *testing.T) {
 	}
 }
 
-func selectWithTests(t *testing.T, count int) projectcheck.Selection {
+func selectWithTests(t *testing.T, count int, suffix string) projectcheck.Selection {
 	t.Helper()
 	var tests strings.Builder
 	for i := range count {
-		if _, err := fmt.Fprintf(&tests, "func Test%d(t *testing.T) { Caller() }\n", i); err != nil {
+		if _, err := fmt.Fprintf(&tests, "func Test%d%s(t *testing.T) { Caller() }\n", i, suffix); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -136,15 +136,26 @@ func selectWithTests(t *testing.T, count int) projectcheck.Selection {
 }
 
 func TestAsManyImpactedTestsAsTheLimitAreNamed(t *testing.T) {
-	if got := selectWithTests(t, checks.MaxCheckEntries); got.Run == "" || got.Fallback != "" {
+	if got := selectWithTests(t, checks.MaxCheckEntries, ""); got.Run == "" || got.Fallback != "" {
 		t.Errorf("fallback = %q, run of %d bytes, want every test named", got.Fallback, len(got.Run))
 	}
 }
 
 func TestMoreImpactedTestsThanTheLimitRunTheirWholePackages(t *testing.T) {
-	got := selectWithTests(t, checks.MaxCheckEntries+1)
+	got := selectWithTests(t, checks.MaxCheckEntries+1, "")
 	if got.Run != "" || !slices.Equal(got.Packages, []string{"./b"}) || !strings.Contains(got.Fallback, "too many tests") {
 		t.Errorf("selection = %+v, want all of ./b without a name filter", got)
+	}
+}
+
+func TestImpactedTestsWithNamesPastThePatternLimitRunTheirWholePackages(t *testing.T) {
+	const count, nameBytes = 20, 900
+	if count >= checks.MaxCheckEntries {
+		t.Fatalf("count = %d, want fewer than the %d entry limit", count, checks.MaxCheckEntries)
+	}
+	got := selectWithTests(t, count, strings.Repeat("x", nameBytes))
+	if got.Run != "" || !slices.Equal(got.Packages, []string{"./b"}) || !strings.Contains(got.Fallback, "too many tests") {
+		t.Errorf("run of %d bytes, packages = %v, fallback = %q, want all of ./b without a name filter", len(got.Run), got.Packages, got.Fallback)
 	}
 }
 

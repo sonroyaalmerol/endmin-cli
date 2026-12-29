@@ -353,6 +353,39 @@ func TestImpactedNarrowsGoTests(t *testing.T) {
 	}
 }
 
+func impactedArgv(t *testing.T, testName string) []string {
+	t.Helper()
+	root := t.TempDir()
+	write(t, filepath.Join(root, "go.mod"), "module m\n\ngo 1.24\n")
+	write(t, filepath.Join(root, "a", "a.go"), usedSource)
+	write(t, filepath.Join(root, "a", "a_test.go"), "package a\n\nimport \"testing\"\n\nfunc "+testName+"(t *testing.T) { Used() }\n")
+	graph, err := codegraph.Build(t.Context(), root, codegraph.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := []checks.Check{{Name: "go-test", Kind: checks.CheckTest, Argv: []string{"go", "test", "./..."}}}
+	return checks.Impacted(graph, "+++ b/a/a.go\n@@ -3,1 +3,1 @@\n-old\n+new\n", list)[0].Argv
+}
+
+func testNameFillingPattern(patternBytes int) string {
+	return "Test" + strings.Repeat("x", patternBytes-len("^(Test)$"))
+}
+
+func TestImpactedNamesATestPatternOfTheByteLimit(t *testing.T) {
+	t.Parallel()
+	if argv := impactedArgv(t, testNameFillingPattern(16<<10)); !slices.Contains(argv, "-run") {
+		t.Errorf("argv has %d arguments and no -run, want a 16 KiB pattern kept", len(argv))
+	}
+}
+
+func TestImpactedRunsWholePackagesForATestPatternOverTheByteLimit(t *testing.T) {
+	t.Parallel()
+	argv := impactedArgv(t, testNameFillingPattern(16<<10+1))
+	if want := []string{"go", "test", "-json", "-count=1", "./a"}; !slices.Equal(argv, want) {
+		t.Errorf("argv = %.200q, want %q with no name filter above the byte limit", argv, want)
+	}
+}
+
 func TestDetectPytestOnlyWithTestConfiguration(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "pyproject.toml")
