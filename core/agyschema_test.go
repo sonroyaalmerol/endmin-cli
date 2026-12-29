@@ -25,8 +25,8 @@ func TestPolicyAllowsReadsOfAgyToolSchemasWithoutAsking(t *testing.T) {
 	answers.host = f.host
 	answers.mu.Unlock()
 	schema := filepath.Join(agent.AgyToolSchemaDir(f.host.opts.AgentDir), "workflow", "project_check.json")
-	if err := f.host.pathAllowed(t.Context(), schema, guard.ReadAccess); err != nil {
-		t.Fatalf("pathAllowed(read, %s) = %v, want nil: agy reads its own tool schemas", schema, err)
+	if err := f.host.workspaces.Allowed(t.Context(), schema, guard.ReadAccess); err != nil {
+		t.Fatalf("Allowed(read, %s) = %v, want nil: agy reads its own tool schemas", schema, err)
 	}
 	answers.mu.Lock()
 	asked := len(answers.titles)
@@ -39,8 +39,8 @@ func TestPolicyAllowsReadsOfAgyToolSchemasWithoutAsking(t *testing.T) {
 func TestPolicyRefusesWritesOfAgyToolSchemas(t *testing.T) {
 	f := newFixture(t, nil)
 	schema := filepath.Join(agent.AgyToolSchemaDir(f.host.opts.AgentDir), "workflow", "project_check.json")
-	if err := f.host.pathAllowed(t.Context(), schema, guard.WriteAccess); err == nil {
-		t.Fatalf("pathAllowed(write, %s) = nil, want a refusal: agy tool schemas are read-only", schema)
+	if err := f.host.workspaces.Allowed(t.Context(), schema, guard.WriteAccess); err == nil {
+		t.Fatalf("Allowed(write, %s) = nil, want a refusal: agy tool schemas are read-only", schema)
 	}
 }
 

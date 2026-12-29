@@ -33,6 +33,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/undo"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/workspaces"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
@@ -99,7 +100,7 @@ var (
 	ErrInactiveTool  = errors.New("workflow: tool is not active in the current stage")
 	ErrPolicyReject  = policy.ErrPolicyReject
 	ErrSessionAbsent = errors.New("workflow: no agent session is open")
-	ErrAgentDirPath  = errors.New("workflow: the path is inside the harness agent directory")
+	ErrAgentDirPath  = workspaces.ErrAgentDirPath
 	ErrNoWorkspace   = errors.New("workflow: the cwd workspace tools are unavailable; the custom agent cannot advertise them")
 	ErrDeliveryMode  = conversation.ErrDeliveryMode
 )
@@ -300,14 +301,8 @@ type Host struct {
 	tracerProvider trace.TracerProvider
 	insights       *telemetry.Insights
 
-	// dirsMu guards the directories and workspace tools, which follow the
-	// add_dirs and shell guard settings; see workspaceSets.
-	dirsMu     sync.Mutex
-	dirsKey    string
-	workspaces []workspaceSet
+	workspaces *workspaces.Table
 	background *toolloop.Background
-	agentRoot  string
-	outside    guard.Outside
 
 	driverCtx    context.Context
 	driverCancel context.CancelFunc
@@ -361,11 +356,6 @@ type Host struct {
 	files atomic.Pointer[edit.Ledger]
 	// guide is the user's guidance for every model of the session.
 	guide *guide.Session
-	// agyCache, cwdOnce and cwdResolved keep paths that tool calls check
-	// against, resolved once.
-	agyCache    atomic.Pointer[agyReadDirs]
-	cwdOnce     sync.Once
-	cwdResolved string
 	// lastRequest is what the user last asked for, to carry into another
 	// workflow type.
 	lastRequest atomic.Pointer[request]
@@ -471,7 +461,6 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		log:            opts.Logger,
 		driver:         &routing.Driver{},
 		background:     toolloop.NewBackground(),
-		agentRoot:      fspath.ResolveLenient(agentDir),
 		driverDone:     make(chan struct{}),
 		queue:          conversation.NewRunQueue(isCommandText, steerMode, followMode, conversation.LiveModes(opts.QueueModes)),
 		sess:           &sessionState{mode: ModeDefault, model: opts.Model, effort: opts.Effort, effortNow: opts.EffortNow, pin: opts.Pin},
@@ -485,7 +474,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	host.accounts.Replace(opts.Accounts)
 	host.away.Bind(awayAdapter{h: host}, CmdSecrets)
 	host.changes = undo.NewChangeLog(undoAdapter{h: host})
-	host.outside = guard.AskOutside(host, host.agentRoot)
+	host.workspaces = host.newWorkspaces(guard.AskOutside(host, fspath.ResolveLenient(opts.AgentDir)))
 	host.learner = learning.NewMemory(learningAdapter{h: host})
 	host.insights = telemetry.NewInsights(insightsHost{h: host})
 	host.vault = newVault(host)
@@ -504,14 +493,14 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	if rt != nil {
 		host.runtimes.Add(primaryRuntimeKey, &hostRuntime{profile: opts.AgentProfile, rt: rt})
 	}
-	host.workspaceSets()
+	host.workspaces.Sets()
 	if err := host.openMemory(ctx); err != nil {
 		return nil, err
 	}
 	host.guide = guide.New(guideAdapter{h: host}, host.mem, host.opts.AgentDir, host.opts.Cwd, host.opts.Skills)
 	conversation.SweepPasted(host.log)
 	if opts.AgentProfile != nil {
-		if _, ok := host.cwdWorkspace(); !ok {
+		if _, ok := host.workspaces.Cwd(); !ok {
 			return nil, ErrNoWorkspace
 		}
 	}

@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -17,10 +15,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/policy"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/requests"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/workspaces"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -29,7 +27,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -445,255 +442,6 @@ func AgentSpec() agent.AgyAgentSpec {
 	}
 }
 
-type workspaceSet struct {
-	root  string
-	tools []toolloop.Tool
-	index map[string]toolloop.Tool
-}
-
-func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, guardMode string, outside guard.Outside, approve guard.Approval, background *toolloop.Background) []workspaceSet {
-	agentRoot := fspath.ResolveLenient(agentDir)
-	roots := append([]string{cwd}, fspath.NormalizeDirs(addDirs)...)
-	seen := make(map[string]bool, len(roots))
-	sets := make([]workspaceSet, 0, len(roots))
-	for _, root := range roots {
-		resolved := fspath.ResolveLenient(root)
-		if seen[resolved] {
-			continue
-		}
-		seen[resolved] = true
-		if fspath.Within(agentRoot, resolved) {
-			log.Debug("workflow: skipping a workspace root inside the agent directory", "root", root)
-			continue
-		}
-		tools, err := toolloop.WorkspaceTools(resolved, toolloop.WithAgentDir(agentRoot), toolloop.WithShellGuard(guardMode), toolloop.WithOutside(outside), toolloop.WithShellApproval(approve), toolloop.WithBackground(background))
-		if err != nil {
-			log.Warn("workflow: workspace tools", "root", root, "error", err)
-			continue
-		}
-		sets = append(sets, newWorkspaceSet(resolved, tools))
-	}
-	return sets
-}
-
-func (h *Host) cwdWorkspace() (workspaceSet, bool) {
-	root := h.cwdRoot()
-	for _, set := range h.workspaceSets() {
-		if set.root == root {
-			return set, true
-		}
-	}
-	return workspaceSet{}, false
-}
-
-// agyRead serves a read of what agy keeps for the model under the agent
-// directory, in any stage: its MCP tool schemas, which it has the model read
-// before a call, and the output of this session's tool calls, which it puts
-// in a file when it is long. Refusing those reads leaves the model guessing
-// arguments or blind to a result. Only read tools get here, and the files
-// hold only what the gate already let through.
-// agyReadDirs are agy's folders for the model, resolved, for one session.
-type agyReadDirs struct {
-	session string
-	list    [2]string
-}
-
-// agyDirs are agy's folders for the session, resolved once per session: a
-// tool call checks its path against them, and resolving them walks every
-// link of their path.
-func (h *Host) agyDirs() *agyReadDirs {
-	id := h.SessionID()
-	if dirs := h.agyCache.Load(); dirs != nil && dirs.session == id {
-		return dirs
-	}
-	dirs := &agyReadDirs{session: id}
-	dirs.list[0] = fspath.ResolveLenient(agent.AgyToolSchemaDir(h.agentRoot))
-	if id != "" {
-		dirs.list[1] = fspath.ResolveLenient(agent.AgyStepDir(h.agentRoot, id))
-	}
-	h.agyCache.Store(dirs)
-	return dirs
-}
-
-func (h *Host) agyRootOf(resolved string) string {
-	if h.agentRoot == "" {
-		return ""
-	}
-	root := ""
-	for _, dir := range h.agyDirs().list {
-		if dir != "" && fspath.Within(dir, resolved) {
-			root = dir
-		}
-	}
-	return root
-}
-
-func (h *Host) agyOwned(resolved string) bool {
-	return h.agyRootOf(resolved) != ""
-}
-
-// cwdRoot is the working directory resolved, once: it does not change.
-func (h *Host) cwdRoot() string {
-	h.cwdOnce.Do(func() { h.cwdResolved = fspath.ResolveLenient(h.opts.Cwd) })
-	return h.cwdResolved
-}
-
-func (h *Host) agyRead(name, resolved string) (workspaceSet, bool) {
-	if h.agentRoot == "" || workspaceCanonical(name) != toolloop.ReadToolName {
-		return workspaceSet{}, false
-	}
-	root := h.agyRootOf(resolved)
-	if root == "" {
-		return workspaceSet{}, false
-	}
-	tools, err := toolloop.WorkspaceTools(root)
-	if err != nil {
-		return workspaceSet{}, false
-	}
-	return newWorkspaceSet(root, tools), true
-}
-
-func newWorkspaceSet(root string, tools []toolloop.Tool) workspaceSet {
-	set := workspaceSet{root: root, tools: tools, index: make(map[string]toolloop.Tool, len(tools))}
-	for _, tool := range tools {
-		set.index[tool.Name] = tool
-	}
-	return set
-}
-
-func (h *Host) runFileRead(name, root, absolute string) (workspaceSet, bool) {
-	if h.driver == nil || workspaceCanonical(name) != toolloop.ReadToolName || !h.driver.ContainsVirtual(absolute) {
-		return workspaceSet{}, false
-	}
-	mount := toolloop.WithMount(h.driver.RunFiles())
-	if mount == nil {
-		return workspaceSet{}, false
-	}
-	tools, err := toolloop.WorkspaceTools(root, toolloop.WithMounted(mount))
-	if err != nil {
-		return workspaceSet{}, false
-	}
-	return newWorkspaceSet(root, tools), true
-}
-
-func (h *Host) editingWorkspace(name string, paths []string) (workspaceSet, error) {
-	base, ok := h.cwdWorkspace()
-	if !ok {
-		return workspaceSet{}, toolloop.ErrNoWorkspace
-	}
-	var others []string
-	for _, path := range paths {
-		set, err := h.workspaceFor(name, map[string]any{"path": path})
-		if err != nil {
-			return workspaceSet{}, err
-		}
-		if set.root != base.root {
-			others = append(others, set.root)
-		}
-	}
-	if len(others) == 0 {
-		return base, nil
-	}
-	tools, err := toolloop.WorkspaceTools(base.root, toolloop.WithAgentDir(h.agentRoot), toolloop.WithOutside(h.outsideGate), toolloop.WithAddDirs(others))
-	if err != nil {
-		return workspaceSet{}, err
-	}
-	return newWorkspaceSet(base.root, tools), nil
-}
-
-func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, error) {
-	if paths := toolloop.InputEditPaths(input); name == toolloop.EditFileToolName && len(paths) > 0 {
-		return h.editingWorkspace(name, paths)
-	}
-	set, ok := h.cwdWorkspace()
-	if !ok {
-		return workspaceSet{}, toolloop.ErrNoWorkspace
-	}
-	path := policy.InputPath(input)
-	if canonical := workspaceCanonical(name); canonical == toolloop.RunProgramToolName || canonical == toolloop.BackgroundToolName {
-		path, _ = input[cwdKey].(string)
-	}
-	if path == "" {
-		return set, nil
-	}
-	target := fspath.ExpandHome(strings.TrimPrefix(path, "@"))
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(set.root, target)
-	}
-	absolute, err := filepath.Abs(target)
-	if err != nil {
-		return workspaceSet{}, fmt.Errorf("%w: %s", toolloop.ErrPathEscape, path)
-	}
-	resolved, err := fspath.ResolveUnder(set.root, absolute, true)
-	if err != nil {
-		resolved = absolute
-	}
-	if agyFiles, ok := h.agyRead(name, resolved); ok {
-		return agyFiles, nil
-	}
-	if runFiles, ok := h.runFileRead(name, set.root, absolute); ok {
-		return runFiles, nil
-	}
-	// A text the harness saved whole, which it told the model to read.
-	if spill.Readable(absolute) && slices.Contains(spillReaders, workspaceCanonical(name)) {
-		return set, nil
-	}
-	if h.agentRoot != "" && fspath.Within(h.agentRoot, resolved) {
-		return workspaceSet{}, fmt.Errorf("%w: %s; this directory is outside the workspace and cannot be read with workspace tools", ErrAgentDirPath, path)
-	}
-	for _, candidate := range h.workspaceSets() {
-		if fspath.Within(candidate.root, resolved) {
-			return candidate, nil
-		}
-	}
-	return set, nil
-}
-
-const cwdKey = "cwd"
-
-var workspacePathKeys = append(slices.Clip(policy.InputPathKeys), cwdKey)
-
-var spillReaders = []string{toolloop.ReadToolName, toolloop.ReadFileToolName, toolloop.GrepSearchToolName}
-
-func (h *Host) outsideGate(ctx context.Context, resolved string, mode guard.Access) error {
-	if mode == guard.ReadAccess && h.attached.Readable(resolved) {
-		return nil
-	}
-	if mode == guard.ReadAccess && spill.Readable(resolved) {
-		return nil
-	}
-	return h.outside(ctx, resolved, mode)
-}
-
-// hasRelativePath says whether input has a relative path workspaceParams
-// would change.
-func hasRelativePath(input map[string]any) bool {
-	for _, key := range workspacePathKeys {
-		if value, ok := input[key].(string); ok && value != "" && !filepath.IsAbs(fspath.ExpandHome(value)) {
-			return true
-		}
-	}
-	return false
-}
-
-func workspaceParams(input map[string]any, root string) map[string]any {
-	params := make(map[string]any, len(input))
-	maps.Copy(params, input)
-	for _, key := range workspacePathKeys {
-		value, ok := params[key].(string)
-		if !ok || value == "" {
-			continue
-		}
-		value = fspath.ExpandHome(value)
-		if filepath.IsAbs(value) {
-			params[key] = value
-			continue
-		}
-		params[key] = filepath.Join(root, value)
-	}
-	return params
-}
-
 func workspaceCanonical(name string) string {
 	return policy.WorkspaceCanonical(name)
 }
@@ -714,18 +462,18 @@ func (a bridgeHost) CallWorkspace(ctx context.Context, name string, args json.Ra
 	if rewritten != nil {
 		input = rewritten
 	}
-	base, ok := host.cwdWorkspace()
+	base, ok := host.workspaces.Cwd()
 	if !ok {
 		return mcp.Result{IsError: true, Text: toolloop.ErrNoWorkspace.Error()}, nil
 	}
-	set, err := host.workspaceFor(name, input)
+	set, err := host.workspaces.For(name, input)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return mcp.Result{}, ctxErr
 		}
 		return mcp.Result{IsError: true, Text: err.Error()}, nil
 	}
-	tool, ok := set.index[name]
+	tool, ok := set.Index[name]
 	if !ok {
 		return mcp.Result{IsError: true, Text: fmt.Sprintf("%s: %s", ErrUnknownTool.Error(), name)}, nil
 	}
@@ -733,13 +481,13 @@ func (a bridgeHost) CallWorkspace(ctx context.Context, name string, args json.Ra
 	// to change: rewritten by the workflow, or a relative path that has to
 	// name the working directory for a tool rooted elsewhere.
 	params := args
-	if rewritten != nil || set.root != base.root && hasRelativePath(input) {
-		if params, err = json.Marshal(workspaceParams(input, base.root)); err != nil {
+	if rewritten != nil || set.Root != base.Root && workspaces.HasRelativePath(input) {
+		if params, err = json.Marshal(workspaces.Rebase(input, base.Root)); err != nil {
 			return mcp.Result{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 		}
 	}
 	// Placeholders in what it writes become values again here.
-	ctx, params, err = toolloop.RestoreArgs(ctx, host.toModel, set.root, name, params)
+	ctx, params, err = toolloop.RestoreArgs(ctx, host.toModel, set.Root, name, params)
 	if err != nil {
 		return mcp.Result{IsError: true, Text: err.Error()}, nil
 	}
@@ -930,11 +678,11 @@ func (a bridgeHost) DriverExecute(ctx context.Context, name, id string, params j
 }
 
 func (a bridgeHost) WorkspaceTools() []toolloop.Tool {
-	set, ok := a.h.cwdWorkspace()
+	set, ok := a.h.workspaces.Cwd()
 	if !ok {
 		return nil
 	}
-	return set.tools
+	return set.Tools
 }
 
 func (a bridgeHost) WorkspaceCallable(name string) bool { return workspaceCallable(name) }
@@ -974,8 +722,8 @@ func (a bridgeHost) InactiveTool(name string) string { return a.h.inactiveTool(n
 
 func (a bridgeHost) ToolParallel(name string) bool {
 	if workspaceCallable(name) {
-		set, ok := a.h.cwdWorkspace()
-		return ok && set.index[name].Parallel
+		set, ok := a.h.workspaces.Cwd()
+		return ok && set.Index[name].Parallel
 	}
 	if tool, ok := a.h.passthrough[name]; ok {
 		return tool.Parallel
@@ -985,8 +733,8 @@ func (a bridgeHost) ToolParallel(name string) bool {
 
 func (a bridgeHost) ToolReadOnly(name string) bool {
 	if workspaceCallable(name) {
-		set, ok := a.h.cwdWorkspace()
-		return ok && set.index[name].Parallel
+		set, ok := a.h.workspaces.Cwd()
+		return ok && set.Index[name].Parallel
 	}
 	if tool, ok := a.h.passthrough[name]; ok {
 		return tool.Parallel

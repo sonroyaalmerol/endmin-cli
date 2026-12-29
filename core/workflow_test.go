@@ -1284,7 +1284,7 @@ func TestHomeAgentDirectoryIsRefusedWithoutAsking(t *testing.T) {
 	answers.mu.Lock()
 	answers.host = f.host
 	answers.mu.Unlock()
-	if err := f.host.pathAllowed(t.Context(), "~/endmin-agent/workflows/plan.toml", guard.ReadAccess); err == nil {
+	if err := f.host.workspaces.Allowed(t.Context(), "~/endmin-agent/workflows/plan.toml", guard.ReadAccess); err == nil {
 		t.Fatal("a read of ~/endmin-agent/workflows/plan.toml was allowed, want a refusal")
 	}
 	answers.mu.Lock()
@@ -1311,7 +1311,7 @@ func TestHomePathsAreRefusedWithoutAskingWhenSecret(t *testing.T) {
 	answers.mu.Lock()
 	answers.host = f.host
 	answers.mu.Unlock()
-	if err := f.host.pathAllowed(t.Context(), "~/.ssh/id_rsa", guard.ReadAccess); err == nil {
+	if err := f.host.workspaces.Allowed(t.Context(), "~/.ssh/id_rsa", guard.ReadAccess); err == nil {
 		t.Fatal("a read of ~/.ssh/id_rsa was allowed, want a refusal")
 	}
 	answers.mu.Lock()
@@ -1343,7 +1343,7 @@ func TestHomePathInsideAnAddedDirectoryIsAllowedWithoutAsking(t *testing.T) {
 	answers.mu.Lock()
 	answers.host = f.host
 	answers.mu.Unlock()
-	if err := f.host.pathAllowed(t.Context(), "~/projects/notes.md", guard.ReadAccess); err != nil {
+	if err := f.host.workspaces.Allowed(t.Context(), "~/projects/notes.md", guard.ReadAccess); err != nil {
 		t.Fatalf("a read of ~/projects/notes.md inside an added directory was refused: %v", err)
 	}
 	answers.mu.Lock()
@@ -1388,7 +1388,7 @@ func TestHomePathOutsideTheAddedDirectoryIsAsked(t *testing.T) {
 	answers.mu.Lock()
 	answers.host = f.host
 	answers.mu.Unlock()
-	if err := f.host.pathAllowed(t.Context(), "~/elsewhere/notes.md", guard.ReadAccess); err != nil {
+	if err := f.host.workspaces.Allowed(t.Context(), "~/elsewhere/notes.md", guard.ReadAccess); err != nil {
 		t.Fatalf("a read of ~/elsewhere/notes.md was refused: %v", err)
 	}
 	answers.mu.Lock()

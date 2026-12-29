@@ -787,13 +787,13 @@ func TestTheWorkspaceFollowsTheAddDirsSetting(t *testing.T) {
 		opts.AddDirsNow = func() []string { return dirs }
 	})
 	input := map[string]any{"path": filepath.Join(extra, "a.txt")}
-	if set, err := f.host.workspaceFor("read", input); err == nil && set.root == fspath.ResolveLenient(extra) {
+	if set, err := f.host.workspaces.For("read", input); err == nil && set.Root == fspath.ResolveLenient(extra) {
 		t.Fatal("a directory outside the run is a workspace before the setting names it")
 	}
 	dirs = []string{extra}
-	set, err := f.host.workspaceFor("read", input)
-	if err != nil || set.root != fspath.ResolveLenient(extra) {
-		t.Fatalf("a directory the setting names now: %+v %v", set.root, err)
+	set, err := f.host.workspaces.For("read", input)
+	if err != nil || set.Root != fspath.ResolveLenient(extra) {
+		t.Fatalf("a directory the setting names now: %+v %v", set.Root, err)
 	}
 	if !slices.Contains(f.host.sessionDirs(), fspath.ResolveLenient(extra)) && !slices.Contains(f.host.sessionDirs(), extra) {
 		t.Fatalf("session dirs = %v, want %s", f.host.sessionDirs(), extra)

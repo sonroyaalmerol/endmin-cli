@@ -107,13 +107,13 @@ func TestAwayAnswersOutsideReadsWithinTheRiskLimitOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.host.requestAway("medium")
-	if err := f.host.pathAllowed(t.Context(), notes, guard.ReadAccess); err != nil {
+	if err := f.host.workspaces.Allowed(t.Context(), notes, guard.ReadAccess); err != nil {
 		t.Fatalf("a read within the limit was declined: %v", err)
 	}
 	if f.model.count() != 1 {
 		t.Fatalf("the model saw %d questions for the read, want 1", f.model.count())
 	}
-	if err := f.host.pathAllowed(t.Context(), filepath.Join(outside, "out.md"), guard.WriteAccess); err == nil {
+	if err := f.host.workspaces.Allowed(t.Context(), filepath.Join(outside, "out.md"), guard.WriteAccess); err == nil {
 		t.Fatal("a write above the limit was answered, want it declined")
 	}
 	if f.model.count() != 1 {

@@ -89,10 +89,10 @@ var errOutsideDenied = errors.New("denied by the test")
 
 func denyOutside(host *Host) *[]string {
 	asked := new([]string)
-	host.outside = func(_ context.Context, path string, _ guard.Access) error {
+	host.workspaces = host.newWorkspaces(func(_ context.Context, path string, _ guard.Access) error {
 		*asked = append(*asked, path)
 		return errOutsideDenied
-	}
+	})
 	return asked
 }
 

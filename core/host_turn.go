@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/workspaces"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -522,21 +521,25 @@ func (h *Host) sessionDirs() []string {
 	return fspath.NormalizeDirs(append(h.workDirs(), h.opts.AgentDir))
 }
 
-// workspaceSets are the workspace tools for the directories and shell guard
-// the settings hold now, built again only when either changed.
-func (h *Host) workspaceSets() []workspaceSet {
-	dirs := h.workDirs()
-	guardMode := h.models().ShellGuardConfig().Mode
-	key := guardMode + "\x00" + strings.Join(dirs, "\x00")
-	h.dirsMu.Lock()
-	defer h.dirsMu.Unlock()
-	if h.workspaces != nil && key == h.dirsKey {
-		return h.workspaces
-	}
-	h.workspaces = newWorkspaceSets(h.log, h.opts.Cwd, h.opts.AgentDir, dirs, guardMode, h.outsideGate, guard.Ask(h), h.background)
-	h.dirsKey = key
-	return h.workspaces
+func (h *Host) newWorkspaces(outside guard.Outside) *workspaces.Table {
+	return workspaces.New(workspaceHost{h: h}, workspaces.Options{
+		Cwd: h.opts.Cwd, AgentDir: h.opts.AgentDir, Outside: outside, Approve: guard.Ask(h), Background: h.background, Log: h.log,
+	})
 }
+
+type workspaceHost struct{ h *Host }
+
+func (w workspaceHost) SessionID() string { return w.h.SessionID() }
+
+func (w workspaceHost) WorkDirs() []string { return w.h.workDirs() }
+
+func (w workspaceHost) ShellGuard() string { return w.h.models().ShellGuardConfig().Mode }
+
+func (w workspaceHost) Attached(resolved string) bool { return w.h.attached.Readable(resolved) }
+
+func (w workspaceHost) RunFile(absolute string) bool { return w.h.Contains(absolute) }
+
+func (w workspaceHost) RunFiles() *toolloop.Mount { return toolloop.WithMount(w.h.driver.RunFiles()) }
 
 func (h *Host) markPermission(callID string) {
 	if callID == "" {
@@ -682,40 +685,6 @@ func (h *Host) bridgeToolCatalog() policy.Tools {
 
 func (h *Host) stagePolicy(profile *agent.AgyProfile) *policy.StagePolicy {
 	return policy.New(policyHost{h: h}, profile)
-}
-
-func (h *Host) pathAllowed(ctx context.Context, path string, mode guard.Access) error {
-	if path == "" {
-		return nil
-	}
-	cwd, dirs := h.opts.Cwd, h.workDirs()
-	candidate := fspath.ExpandHome(path)
-	if !filepath.IsAbs(candidate) {
-		if runtime.GOOS == "windows" && policy.RootedLikeUnix(candidate) {
-			candidate = filepath.Join(filepath.VolumeName(cwd)+string(filepath.Separator), candidate)
-		} else {
-			candidate = filepath.Join(cwd, candidate)
-		}
-	}
-	absolute, err := filepath.Abs(candidate)
-	if err != nil {
-		return err
-	}
-	resolved := fspath.ResolveLenient(absolute)
-	for i := -1; i < len(dirs); i++ {
-		root := cwd
-		if i >= 0 {
-			root = dirs[i]
-		}
-		rootResolved := fspath.ResolveLenient(root)
-		if fspath.Within(rootResolved, resolved) {
-			return nil
-		}
-	}
-	if mode == guard.ReadAccess && (h.agyOwned(resolved) || h.Contains(resolved)) {
-		return nil
-	}
-	return h.outsideGate(ctx, resolved, mode)
 }
 
 func (h *Host) watch(sub *agent.Subscription) {
@@ -1009,7 +978,7 @@ func (p policyHost) ToolActive(name string) bool { return p.h.toolActive(name) }
 func (p policyHost) InactiveTool(name string) string { return p.h.inactiveTool(name) }
 
 func (p policyHost) PathAllowed(ctx context.Context, path string, mode guard.Access) error {
-	return p.h.pathAllowed(ctx, path, mode)
+	return p.h.workspaces.Allowed(ctx, path, mode)
 }
 
 func (p policyHost) OnToolCall(ctx context.Context, event adapter.ToolCallEvent) *adapter.Block {

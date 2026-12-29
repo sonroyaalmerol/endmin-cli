@@ -97,20 +97,20 @@ func TestAttachedFileIsReadableButNotWritable(t *testing.T) {
 		t.Fatal(err)
 	}
 	var asked []guard.Access
-	f.host.outside = func(ctx context.Context, path string, mode guard.Access) error {
+	f.host.workspaces = f.host.newWorkspaces(func(ctx context.Context, path string, mode guard.Access) error {
 		asked = append(asked, mode)
 		return errors.New("refused by the test")
-	}
+	})
 	if _, err := f.host.attached.Refer("read it", []Attachment{{Label: "[File #1: report.txt]", Path: own}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.host.pathAllowed(t.Context(), own, guard.ReadAccess); err != nil {
+	if err := f.host.workspaces.Allowed(t.Context(), own, guard.ReadAccess); err != nil {
 		t.Fatalf("a read of the attached file was refused: %v", err)
 	}
 	if len(asked) != 0 {
 		t.Fatalf("a read of the attached file asked the gate %d times, want 0", len(asked))
 	}
-	if err := f.host.pathAllowed(t.Context(), own, guard.WriteAccess); err == nil {
+	if err := f.host.workspaces.Allowed(t.Context(), own, guard.WriteAccess); err == nil {
 		t.Fatal("a write to the attached file was allowed, want the gate to decide")
 	}
 	if !slices.Equal(asked, []guard.Access{guard.WriteAccess}) {
@@ -126,14 +126,14 @@ func TestSpilledTextIsReadableButNotWritable(t *testing.T) {
 		t.Fatal(err)
 	}
 	var asked []guard.Access
-	f.host.outside = func(ctx context.Context, path string, mode guard.Access) error {
+	f.host.workspaces = f.host.newWorkspaces(func(ctx context.Context, path string, mode guard.Access) error {
 		asked = append(asked, mode)
 		return errors.New("refused by the test")
-	}
-	if err := f.host.pathAllowed(t.Context(), path, guard.ReadAccess); err != nil {
+	})
+	if err := f.host.workspaces.Allowed(t.Context(), path, guard.ReadAccess); err != nil {
 		t.Fatalf("a read of the spilled text was refused: %v", err)
 	}
-	if err := f.host.pathAllowed(t.Context(), path, guard.WriteAccess); err == nil {
+	if err := f.host.workspaces.Allowed(t.Context(), path, guard.WriteAccess); err == nil {
 		t.Fatal("a write to the spilled text was allowed, want the gate to decide")
 	}
 	if !slices.Equal(asked, []guard.Access{guard.WriteAccess}) {
