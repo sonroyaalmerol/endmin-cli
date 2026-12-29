@@ -32,6 +32,7 @@ const (
 	EventOutputRejected = "output_rejected"
 	EventOutputAccepted = "output_accepted"
 	EventRecovery       = "recovery"
+	EventReviewed       = "reviewed"
 	EventTransition     = "transition"
 )
 
@@ -47,6 +48,14 @@ type OutputAcceptedData struct {
 	Path     string `json:"path"`
 	Outcome  string `json:"outcome"`
 	Markdown string `json:"markdown,omitempty"`
+}
+
+// ReviewedData is a reviewer's verdict on a pass or on the whole change, and
+// what became of the findings of the review before it.
+type ReviewedData struct {
+	Kind     string `json:"kind"`
+	Verdict  string `json:"verdict"`
+	Findings string `json:"findings,omitempty"`
 }
 
 // RecoveryData says a blocked stage sent the run back to Research.

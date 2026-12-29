@@ -132,6 +132,26 @@ func writeInsights(w io.Writer, in metrics.Insights) error {
 		}
 	}
 
+	section("REFUSALS AND FAILURES BY TOOL", "tool", "reason", "count")
+	for _, t := range in.Tools {
+		for _, r := range t.Reasons {
+			row(t.Tool, r.Key, r.Count)
+		}
+	}
+
+	section("REVIEWS", "of", "reviews", "asked for changes", "no verdict", "fixed", "repeated", "withdrawn")
+	events := map[string]int64{}
+	for _, e := range in.Events {
+		if e.Kind == metrics.EventReview || e.Kind == metrics.EventFindings {
+			events[e.Subject] += e.Count
+		}
+	}
+	for _, kind := range []string{metrics.ReviewPass, metrics.ReviewFinal} {
+		of := func(result string) int64 { return events[metrics.ReviewSubject(kind, result)] }
+		changes, blocked, none := of("changes"), of("blocked"), of("none")
+		row(kind, of("approve")+changes+blocked+none, changes, blocked+none, of(metrics.FindingsFixed), of(metrics.FindingsRepeated), of(metrics.FindingsWithdrawn))
+	}
+
 	put("\nSkill reads in %d of %d runs and sessions\n", in.Total.SkillUnits, in.Units)
 	section("SKILLS BY MODEL", "skill", "model", "reads", "failed/denied", "user invocations")
 	for _, s := range in.Skills {

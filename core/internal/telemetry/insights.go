@@ -116,6 +116,11 @@ func (i *Insights) RecordWorkflowEvent(data any) {
 		i.RecordEvent(metrics.EventHandoffAccepted, d.Outcome, "")
 	case coding.OutputRejectedData:
 		i.RecordEvent(metrics.EventHandoffRejected, "", strings.Join(d.Violations, "; "))
+	case coding.ReviewedData:
+		i.RecordEvent(metrics.EventReview, metrics.ReviewSubject(d.Kind, d.Verdict), "")
+		if d.Findings != "" {
+			i.RecordEvent(metrics.EventFindings, metrics.ReviewSubject(d.Kind, d.Findings), "")
+		}
 	case coding.RecoveryData:
 		i.RecordEvent(metrics.EventRecovery, d.Stage, "")
 	case coding.CheckFinishedData:

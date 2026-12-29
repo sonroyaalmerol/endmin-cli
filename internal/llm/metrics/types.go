@@ -184,7 +184,29 @@ const (
 	EventTurnEnd         = "turn_end"
 	EventSteering        = "steering"
 	EventRunFinished     = "run_finished"
+	// EventReview is a reviewer's verdict on a change, EventFindings what
+	// became of the findings it asked to settle; see ReviewSubject.
+	EventReview   = "review"
+	EventFindings = "findings"
 )
+
+// What a review looks at.
+const (
+	ReviewPass  = "pass"
+	ReviewFinal = "final"
+)
+
+// What became of a review's findings by the next review of the same kind.
+// Withdrawn ones were approved without an edit, so they asked for nothing
+// that was needed.
+const (
+	FindingsFixed     = "fixed"
+	FindingsWithdrawn = "withdrawn"
+	FindingsRepeated  = "repeated"
+)
+
+// ReviewSubject joins what was reviewed with how it went.
+func ReviewSubject(kind, result string) string { return kind + "_" + result }
 
 // Check event subjects.
 const (

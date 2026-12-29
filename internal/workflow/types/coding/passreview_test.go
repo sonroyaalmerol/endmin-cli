@@ -2,6 +2,7 @@ package coding
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -110,5 +111,27 @@ func TestAPassReviewIsToldOfItsOwnUnplannedFiles(t *testing.T) {
 	_, listed, _ := strings.Cut((*calls)[0].prompt, "the plan does not name\n")
 	if listed != "README" {
 		t.Fatalf("unplanned files told to the reviewer = %q, want only the one under review", listed)
+	}
+}
+
+func TestAReviewRecordsWhatBecameOfTheFindingsBeforeIt(t *testing.T) {
+	e, marker, _ := verifying(t, spec.OutcomeChanges, spec.OutcomeApprove, spec.OutcomeChanges, spec.OutcomeChanges, spec.OutcomeApprove)
+	var got []string
+	e.cfg.Events = func(_ string, data any) {
+		if review, ok := data.(ReviewedData); ok {
+			got = append(got, review.Kind+" "+review.Verdict+" "+review.Findings)
+		}
+	}
+	passReviewed(t, e, marker.ID, "README")
+	passReviewed(t, e, marker.ID, "README")
+	writeFile(t, e.host.Cwd(), "README", "x\n1\n")
+	passReviewed(t, e, marker.ID, "README")
+	writeFile(t, e.host.Cwd(), "README", "x\n2\n")
+	passReviewed(t, e, marker.ID, "README")
+	writeFile(t, e.host.Cwd(), "README", "x\n3\n")
+	passReviewed(t, e, marker.ID, "README")
+	want := []string{"pass changes ", "pass approve withdrawn", "pass changes ", "pass changes repeated", "pass approve fixed"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("reviews = %q, want %q", got, want)
 	}
 }

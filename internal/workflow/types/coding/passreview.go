@@ -1,12 +1,15 @@
 package coding
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -14,7 +17,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/approved"
 )
 
-const passReviewCallerLimit = 40
+const (
+	passReviewCallerLimit = 40
+	reviewNoVerdict       = "none"
+)
 
 // reviewPass waits for the independent reviewer before returning control to
 // the orchestrator. Only a reviewer can clear a pending pass across resumes.
@@ -61,6 +67,9 @@ func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	if err := e.recordReview(run, metrics.ReviewPass, verdict, diff); err != nil {
+		return err
+	}
 	pending := ""
 	switch {
 	case err != nil:
@@ -93,6 +102,37 @@ func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed
 		saveErr = errors.Join(saveErr, seen.Keep(e.store, run, approved.Reviewed))
 	}
 	return saveErr
+}
+
+func (e *Engine) recordReview(run, kind string, verdict spec.Outcome, diff string) error {
+	data := ReviewedData{Kind: kind, Verdict: cmp.Or(string(verdict), reviewNoVerdict)}
+	change := progress.Key(diff)
+	if _, err := e.store.UpdateState(run, func(st *workflow.State) {
+		data.Findings = ""
+		open, had := st.OpenFindings[kind]
+		switch verdict {
+		case spec.OutcomeApprove:
+			if had {
+				data.Findings = metrics.FindingsFixed
+				if open == change {
+					data.Findings = metrics.FindingsWithdrawn
+				}
+				delete(st.OpenFindings, kind)
+			}
+		case spec.OutcomeChanges:
+			if had {
+				data.Findings = metrics.FindingsRepeated
+			}
+			if st.OpenFindings == nil {
+				st.OpenFindings = map[string]string{}
+			}
+			st.OpenFindings[kind] = change
+		}
+	}); err != nil {
+		return err
+	}
+	e.emit(EventReviewed, data)
+	return nil
 }
 
 func (e *Engine) passDiff(ctx context.Context, run string, files []string) (approved.Versions, string, error) {

@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/principles"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -88,6 +89,11 @@ func (e *Engine) verifyHandoff(ctx context.Context, marker spec.Marker, outcome 
 		return "", "", err
 	}
 	verdict, report, err := e.verify(ctx, marker.ID, prompt, VerifyInput{Handoff: markdown, Diff: diff, Approved: current}, onUpdate)
+	if ctx.Err() == nil {
+		if recordErr := e.recordReview(marker.ID, metrics.ReviewFinal, verdict, diff); recordErr != nil {
+			return "", "", recordErr
+		}
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", "", err
