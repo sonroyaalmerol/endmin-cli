@@ -37,6 +37,11 @@ func runHelper(args []string) error {
 		return err
 	case "write":
 		return os.WriteFile(args[1], []byte(args[2]), 0o600)
+	case "read":
+		_, err := os.ReadFile(args[1])
+		return err
+	case "rename":
+		return os.Rename(args[1], args[2])
 	case "dial":
 		conn, err := net.DialTimeout("tcp", args[1], 2*time.Second)
 		if err != nil {

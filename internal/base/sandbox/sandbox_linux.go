@@ -3,9 +3,12 @@
 package sandbox
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -27,6 +30,84 @@ func runRestricted(path string, argv []string, root string, write bool) (int, er
 	return 0, unix.Exec(path, argv, os.Environ())
 }
 
+const fileWrites = unix.LANDLOCK_ACCESS_FS_WRITE_FILE | unix.LANDLOCK_ACCESS_FS_REMOVE_DIR | unix.LANDLOCK_ACCESS_FS_REMOVE_FILE | unix.LANDLOCK_ACCESS_FS_MAKE_CHAR | unix.LANDLOCK_ACCESS_FS_MAKE_DIR | unix.LANDLOCK_ACCESS_FS_MAKE_REG | unix.LANDLOCK_ACCESS_FS_MAKE_SOCK | unix.LANDLOCK_ACCESS_FS_MAKE_FIFO | unix.LANDLOCK_ACCESS_FS_MAKE_BLOCK | unix.LANDLOCK_ACCESS_FS_MAKE_SYM | unix.LANDLOCK_ACCESS_FS_REFER | unix.LANDLOCK_ACCESS_FS_TRUNCATE
+
+var landlockABI = sync.OnceValue(func() int {
+	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
+	if errno != 0 {
+		return 0
+	}
+	return int(abi)
+})
+
+// Enforced says whether this system can hold commands to a Policy. ABI 3 is
+// the first that covers truncation.
+func Enforced() bool { return landlockABI() >= 3 }
+
+func runConfined(path string, argv []string, policy Policy) error {
+	runtime.LockOSThread()
+	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+		return err
+	}
+	mask := uint64(fileWrites | unix.LANDLOCK_ACCESS_FS_READ_FILE)
+	ruleset, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&mask)), unsafe.Sizeof(mask), 0)
+	if errno != 0 {
+		return errno
+	}
+	for _, dir := range policy.Write {
+		if err := allowBeneath(ruleset, dir, unix.O_DIRECTORY, fileWrites); err != nil && !skippable(err) {
+			return fmt.Errorf("allow writes in %s: %w", dir, err)
+		}
+	}
+	if err := allowReads(ruleset, "/", policy.Hide); err != nil {
+		return err
+	}
+	if _, _, errno := unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, ruleset, 0, 0); errno != 0 {
+		return errno
+	}
+	return unix.Exec(path, argv, os.Environ())
+}
+
+// allowReads allows dir but for what is hidden in it. Rules only ever allow,
+// so a directory with something hidden is allowed entry by entry.
+func allowReads(ruleset uintptr, dir string, hide []string) error {
+	var within []string
+	for _, hidden := range hide {
+		if hidden == dir {
+			return nil
+		}
+		if contains(dir, hidden) {
+			within = append(within, hidden)
+		}
+	}
+	if len(within) == 0 {
+		if err := allowBeneath(ruleset, dir, 0, unix.LANDLOCK_ACCESS_FS_READ_FILE); err != nil && !skippable(err) {
+			return fmt.Errorf("allow reads in %s: %w", dir, err)
+		}
+		return nil
+	}
+	found, err := os.ReadDir(dir)
+	if err != nil {
+		if skippable(err) {
+			return nil
+		}
+		return err
+	}
+	for _, entry := range found {
+		if entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		if err := allowReads(ruleset, filepath.Join(dir, entry.Name()), within); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func skippable(err error) bool {
+	return errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.EACCES) || errors.Is(err, unix.ELOOP)
+}
+
 func restrictWrites(root string, write bool) error {
 	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
 	if errno != 0 {
@@ -35,7 +116,7 @@ func restrictWrites(root string, write bool) error {
 	if abi < 3 {
 		return fmt.Errorf("Landlock ABI %d lacks truncate protection", abi)
 	}
-	const writes = unix.LANDLOCK_ACCESS_FS_WRITE_FILE | unix.LANDLOCK_ACCESS_FS_REMOVE_DIR | unix.LANDLOCK_ACCESS_FS_REMOVE_FILE | unix.LANDLOCK_ACCESS_FS_MAKE_CHAR | unix.LANDLOCK_ACCESS_FS_MAKE_DIR | unix.LANDLOCK_ACCESS_FS_MAKE_REG | unix.LANDLOCK_ACCESS_FS_MAKE_SOCK | unix.LANDLOCK_ACCESS_FS_MAKE_FIFO | unix.LANDLOCK_ACCESS_FS_MAKE_BLOCK | unix.LANDLOCK_ACCESS_FS_MAKE_SYM | unix.LANDLOCK_ACCESS_FS_REFER | unix.LANDLOCK_ACCESS_FS_TRUNCATE
+	const writes = fileWrites
 	// Only pass the original filesystem field, supported by all ABI versions.
 	mask := uint64(writes)
 	fd, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&mask)), unsafe.Sizeof(mask), 0)
@@ -62,8 +143,12 @@ func allowBeneath(ruleset uintptr, path string, flags int, access uint64) error 
 		return err
 	}
 	rule := unix.LandlockPathBeneathAttr{Allowed_access: access, Parent_fd: int32(parent)}
-	if _, _, e := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, ruleset, unix.LANDLOCK_RULE_PATH_BENEATH, uintptr(unsafe.Pointer(&rule)), 0, 0, 0); e != 0 {
-		return e
+	_, _, errno := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, ruleset, unix.LANDLOCK_RULE_PATH_BENEATH, uintptr(unsafe.Pointer(&rule)), 0, 0, 0)
+	if err := unix.Close(parent); err != nil {
+		return err
+	}
+	if errno != 0 {
+		return errno
 	}
 	return nil
 }

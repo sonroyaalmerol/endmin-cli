@@ -180,6 +180,9 @@ func runWired(ctx context.Context, dir string, argv []string, env []string, time
 	if runErr != nil {
 		if exitError, ok := errors.AsType[*exec.ExitError](runErr); ok {
 			result.Code = exitError.ExitCode()
+			if sandbox.Denied(actual, result.Stdout, result.Stderr) {
+				result.Stderr = strings.TrimLeft(result.Stderr+"\n"+sandbox.DeniedNote, "\n")
+			}
 		} else {
 			return RunResult{}, errors.Join(runErr, treeErr)
 		}

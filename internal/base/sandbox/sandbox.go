@@ -65,7 +65,7 @@ func ReadOnly(ctx context.Context) context.Context {
 func CommandArgs(ctx context.Context, dir string, argv []string) ([]string, error) {
 	s, ok := ctx.Value(sandboxKey{}).(sandbox)
 	if !ok {
-		return argv, nil
+		return policyArgs(ctx, dir, argv)
 	}
 	if dir == "" {
 		dir = s.root
@@ -105,6 +105,9 @@ func Main() {
 func sandboxChild(a []string) (int, error) {
 	if len(a) < 4 {
 		return 0, errors.New("invalid sandbox invocation")
+	}
+	if mode(a[0]) == confined {
+		return confineChild(a)
 	}
 	restriction, err := parseMode(a[0])
 	if err != nil {
