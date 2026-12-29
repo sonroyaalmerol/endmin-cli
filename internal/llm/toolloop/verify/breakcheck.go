@@ -2,12 +2,14 @@ package verify
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +54,18 @@ func (f *Focus) runnerFor(dir, filter string) string {
 			if cmd.Kind == projectcheck.KindTest && cmd.Argv[0] == f.runner {
 				return f.runner
 			}
+		}
+	}
+	return ""
+}
+
+// languageRunner is the test runner of path's language, for a project that also
+// offers others, such as a Makefile around go test.
+func languageRunner(dir, path string) string {
+	runner := map[string]string{".go": projectcheck.RunnerGo, ".rs": projectcheck.RunnerCargo}[filepath.Ext(path)]
+	for _, cmd := range projectcheck.Detect(dir) {
+		if runner != "" && cmd.Kind == projectcheck.KindTest && cmd.Argv[0] == runner {
+			return runner
 		}
 	}
 	return ""
@@ -132,7 +146,7 @@ func BreakCheckTool(w Workspace) tooldef.Tool {
 				return "", err
 			}
 			if args.Runner == "" && len(args.Packages) == 0 && !args.Race {
-				args.Runner = w.Focus.runnerFor(dir, args.Run)
+				args.Runner = cmp.Or(w.Focus.runnerFor(dir, args.Run), languageRunner(dir, args.Path))
 			}
 			argv, err := (projectcheck.Request{Runner: args.Runner, Kind: "test", Packages: args.Packages, Run: args.Run, Race: args.Race}).Argv(dir)
 			if err != nil {

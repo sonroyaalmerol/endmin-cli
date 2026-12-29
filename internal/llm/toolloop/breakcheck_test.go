@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 const breakSource = "package calc\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n\nfunc Double(n int) int {\n\treturn n * 2\n}\n"
@@ -259,7 +260,7 @@ func TestNestedVerificationNeedsTheWholeWorkspace(t *testing.T) {
 	}
 }
 
-func TestBreakCheckRemembersOnlyTheMatchingFocusedRunner(t *testing.T) {
+func TestBreakCheckRunsTheTestsOfTheFocusedRunner(t *testing.T) {
 	dir, original := breakModule(t)
 	if err := os.WriteFile(filepath.Join(dir, "Taskfile.yml"), []byte("tasks:\n  test:\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -271,12 +272,28 @@ func TestBreakCheckRemembersOnlyTheMatchingFocusedRunner(t *testing.T) {
 	if out, err := tools[ProjectCheckToolName].Run(t.Context(), json.RawMessage(`{"kind":"test","run":"TestAdd","runner":"go"}`)); err != nil || !strings.Contains(out, ": pass") {
 		t.Fatal(out, err)
 	}
-	if _, err := tools[BreakCheckToolName].Run(t.Context(), json.RawMessage(`{"path":"calc.go","old":"a + b","new":"a - b","run":"TestUnknown"}`)); err == nil || !strings.Contains(err.Error(), "multiple") {
-		t.Fatalf("unrelated runner %v", err)
-	}
 	out, err := tools[BreakCheckToolName].Run(t.Context(), json.RawMessage(`{"path":"calc.go","old":"a + b","new":"a - b","run":"TestAdd"}`))
 	if err != nil || !strings.HasPrefix(out, "caught") {
 		t.Fatal(out, err)
+	}
+	assertRestored(t, dir, original)
+}
+
+func TestBreakCheckTakesTheRunnerOfTheFilesLanguage(t *testing.T) {
+	dir, original := breakModule(t)
+	testkit.Must(t, os.WriteFile(filepath.Join(dir, "Taskfile.yml"), []byte("tasks:\n  test:\n"), 0600))
+	testkit.Must(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("one\n"), 0600))
+	for _, tool := range builtinTools(workspace{root: dir}) {
+		if tool.Name != BreakCheckToolName {
+			continue
+		}
+		out, err := tool.Run(t.Context(), json.RawMessage(`{"path":"calc.go","old":"a + b","new":"a - b","run":"TestAdd"}`))
+		if err != nil || !strings.HasPrefix(out, "caught") {
+			t.Errorf("a Go file beside a Taskfile = %q, %v; want go test to catch it", out, err)
+		}
+		if _, err := tool.Run(t.Context(), json.RawMessage(`{"path":"notes.txt","old":"one","new":"two"}`)); err == nil || !strings.Contains(err.Error(), "multiple") {
+			t.Errorf("a file of no language = %v, want a choice of runner", err)
+		}
 	}
 	assertRestored(t, dir, original)
 }

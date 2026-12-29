@@ -220,7 +220,7 @@ func editTarget(ctx context.Context, w Workspace, one fileEdit) (string, error) 
 		return "", errors.New("the new string is missing; give \"\" to delete the old string")
 	}
 	if strings.ReplaceAll(one.Old, "\r\n", "\n") == strings.ReplaceAll(*one.New, "\r\n", "\n") {
-		return "", errors.New("the old and new strings are identical")
+		return "", metrics.Because(metrics.RefusedArguments, errors.New("the old and new strings are identical, so this edit changes nothing. If the file already says what you want, go on; otherwise give the new text"))
 	}
 	if _, _, ok := w.MountKey(one.Path); ok {
 		return "", fmt.Errorf("%w: %s", tooldef.ErrMountReadOnly, one.Path)
