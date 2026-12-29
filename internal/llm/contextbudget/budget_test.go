@@ -106,6 +106,13 @@ func TestFitsCalibratesTheSchemasOfAnEmptyConversation(t *testing.T) {
 	}
 }
 
+func TestFitsAcceptsCalibratedSchemasThatFillTheWindow(t *testing.T) {
+	budget := contextbudget.Budget{Window: 1000, SchemaTokens: 500, Calibration: contextbudget.Calibration{Reported: 1000, Estimated: 500}}
+	if !budget.Fits(nil) {
+		t.Fatal("the schemas do not fit, want them accepted because the provider counts them as exactly 1000 of 1000 tokens")
+	}
+}
+
 func TestCalibrationAddsGrowthToTheReportedPrompt(t *testing.T) {
 	calibration := contextbudget.Calibration{Reported: 5000, Estimated: 500}
 	if got := calibration.Grown(8500); got != 13000 {

@@ -280,6 +280,9 @@ func TestCompactHistoryLeavesUncalibratedHistoryWithinBudget(t *testing.T) {
 	if got := s.promptTokens(); got != raw {
 		t.Fatalf("promptTokens = %d, want the raw estimate %d", got, raw)
 	}
+	if s.compactionGen != 0 {
+		t.Fatalf("compactionGen = %d, want 0 because unchanged history is not a compaction", s.compactionGen)
+	}
 }
 
 func TestCompactHistoryIgnoresObservationBelowEstimate(t *testing.T) {
@@ -296,6 +299,9 @@ func TestCompactHistoryIgnoresObservationBelowEstimate(t *testing.T) {
 	}
 	if got := s.promptTokens(); got != raw {
 		t.Fatalf("promptTokens = %d, want the unclamped raw estimate %d", got, raw)
+	}
+	if s.compactionGen != 0 {
+		t.Fatalf("compactionGen = %d, want 0 because unchanged history is not a compaction", s.compactionGen)
 	}
 }
 
