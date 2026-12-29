@@ -939,7 +939,7 @@ func TestUseAccountUpdatesLiveHostsAndEmitsTheChoice(t *testing.T) {
 	if err := c.UseAccount("antigravity", "work"); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.host.accountFor("antigravity"); got != "work" {
+	if got := f.host.accounts.For("antigravity"); got != "work" {
 		t.Fatalf("host account = %q, want work", got)
 	}
 	if got := llm.AccountFor(f.host.accountCtx(context.Background()), "antigravity"); got != "work" {
@@ -965,7 +965,7 @@ func TestClearingAnAccountReturnsTheHostToDefault(t *testing.T) {
 	if err := c.UseAccount("antigravity", ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.host.accountFor("antigravity"); got != "" {
+	if got := f.host.accounts.For("antigravity"); got != "" {
 		t.Fatalf("host account = %q, want the default after clearing", got)
 	}
 	events := log.all()
@@ -999,7 +999,7 @@ func TestUseAccountTellsALiveAgySessionToSwitchOnTheNextSession(t *testing.T) {
 
 func TestANewHostTakesTheAccountsFromItsOptions(t *testing.T) {
 	f := newFixture(t, func(opts *Options) { opts.Accounts = map[string]string{"antigravity": "work"} })
-	if got := f.host.accountFor("antigravity"); got != "work" {
+	if got := f.host.accounts.For("antigravity"); got != "work" {
 		t.Fatalf("host account = %q, want work from the options", got)
 	}
 }
@@ -1020,7 +1020,7 @@ func TestAnAccountChosenWhileARunStartsReachesTheNewHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := run.host.accountFor("antigravity"); got != "work" {
+	if got := run.host.accounts.For("antigravity"); got != "work" {
 		t.Fatalf("new run's host account = %q, want work chosen during startup", got)
 	}
 }

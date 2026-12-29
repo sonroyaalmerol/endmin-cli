@@ -23,6 +23,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/learning"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/leases"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/policy"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/quota"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/requests"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
@@ -311,8 +312,7 @@ type Host struct {
 	driverCancel context.CancelFunc
 	driverDone   chan struct{}
 
-	accountsMu sync.RWMutex
-	accounts   map[string]string
+	accounts quota.Choices
 
 	queue *conversation.RunQueue
 	sess  *sessionState
@@ -480,9 +480,9 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		perms:          &permSeen{callIDs: map[string]struct{}{}},
 		ledger:         failover.NewLedger(nil),
 		now:            time.Now,
-		accounts:       maps.Clone(opts.Accounts),
 		tracerProvider: opts.TracerProvider,
 	}
+	host.accounts.Replace(opts.Accounts)
 	host.away.Bind(awayAdapter{h: host}, CmdSecrets)
 	host.changes = undo.NewChangeLog(undoAdapter{h: host})
 	host.outside = guard.AskOutside(host, host.agentRoot)
@@ -570,7 +570,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	}
 	ctx = base.WithProgramGetter(ctx, host.programs.Get)
 	host.driverCtx, host.driverCancel = context.WithCancel(ctx)
-	host.driverCtx = llm.WithAccounts(host.driverCtx, host.accountFor)
+	host.driverCtx = llm.WithAccounts(host.driverCtx, host.accounts.For)
 	sessionSpec := spec.NewSessionSpec{}
 	if opts.Resume != nil {
 		sessionSpec.Entries = opts.Resume.Entries

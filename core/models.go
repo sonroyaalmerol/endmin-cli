@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"fmt"
-	"maps"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
@@ -147,7 +146,7 @@ type ModelStatus struct {
 func (h *Host) modelStatus() ModelStatus {
 	status := h.sess.modelStatus()
 	status.Worker = h.vitals.WorkerModel()
-	status.Accounts = h.accountChoices()
+	status.Accounts = h.accounts.All()
 	status.Role, status.Leader = h.leadRole().String(), h.leadLabel()
 	status.Lead = status.Pinned
 	if status.Lead == "" {
@@ -529,40 +528,6 @@ func (h *Host) leadLabel() string {
 	return h.titleOf(h.driver.TypeName()) + " " + strings.ToLower(role.Spec().Label)
 }
 
-func (h *Host) accountFor(provider string) string {
-	h.accountsMu.RLock()
-	defer h.accountsMu.RUnlock()
-	return h.accounts[provider]
-}
-
-func (h *Host) accountChoices() map[string]string {
-	h.accountsMu.RLock()
-	defer h.accountsMu.RUnlock()
-	if len(h.accounts) == 0 {
-		return nil
-	}
-	return maps.Clone(h.accounts)
-}
-
-func (h *Host) setAccountChoice(provider, account string) {
-	h.accountsMu.Lock()
-	defer h.accountsMu.Unlock()
-	if account == "" {
-		delete(h.accounts, provider)
-		return
-	}
-	if h.accounts == nil {
-		h.accounts = map[string]string{}
-	}
-	h.accounts[provider] = account
-}
-
-func (h *Host) setAccounts(accounts map[string]string) {
-	h.accountsMu.Lock()
-	defer h.accountsMu.Unlock()
-	h.accounts = maps.Clone(accounts)
-}
-
 func (h *Host) accountCtx(ctx context.Context) context.Context {
-	return llm.WithAccounts(ctx, h.accountFor)
+	return llm.WithAccounts(ctx, h.accounts.For)
 }

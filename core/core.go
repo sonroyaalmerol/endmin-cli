@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -119,7 +118,7 @@ type Core struct {
 	order    []string
 	closed   bool
 	starting sync.WaitGroup
-	accounts map[string]string
+	accounts quota.Choices
 	notices  *pubsub.Bus[RunNotice]
 	// stopFollow ends the runs following settings changes.
 	stopFollow func()
@@ -176,7 +175,7 @@ func (c *Core) ProviderQuota(ctx context.Context, provider, account string, fres
 }
 
 func (c *Core) quotaAccount(provider string) string {
-	choice := c.accountChoice(provider)
+	choice := c.accounts.For(provider)
 	source, ok := c.secrets().(llm.AccountSource)
 	if !ok {
 		return choice
@@ -184,18 +183,10 @@ func (c *Core) quotaAccount(provider string) string {
 	return quota.Account(choice, source, provider)
 }
 
-func (c *Core) accountChoice(provider string) string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.accounts[provider]
-}
-
 // Accounts are the accounts chosen for runs, by provider, where one other
 // than the default is.
 func (c *Core) Accounts() map[string]string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return maps.Clone(c.accounts)
+	return c.accounts.All()
 }
 
 // ContextWindow is the context window of model as the settings or models.dev
@@ -217,15 +208,7 @@ func (c *Core) UseAccount(provider, account string) error {
 	}
 	account = strings.TrimSpace(account)
 	c.mu.Lock()
-	old := c.accounts[provider]
-	if account == "" {
-		delete(c.accounts, provider)
-	} else {
-		if c.accounts == nil {
-			c.accounts = map[string]string{}
-		}
-		c.accounts[provider] = account
-	}
+	old := c.accounts.Set(provider, account)
 	runs := make([]*Run, 0, len(c.order))
 	for _, id := range c.order {
 		if run := c.runs[id]; run != nil && run.host != nil {
@@ -235,7 +218,7 @@ func (c *Core) UseAccount(provider, account string) error {
 	c.mu.Unlock()
 	for _, run := range runs {
 		host := run.host
-		host.setAccountChoice(provider, account)
+		host.accounts.Set(provider, account)
 		host.emit(EventAccountUpdate, host.SessionID(), AccountUpdate{Provider: provider, Account: account, From: old})
 		if provider == spec.ProviderAntigravity && host.liveAgySession() {
 			label := account
@@ -590,7 +573,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 	if c.opts.runStore {
 		c.starting.Add(1)
 	}
-	host.setAccounts(c.accounts)
+	host.accounts.Replace(c.accounts.All())
 	c.mu.Unlock()
 	if c.opts.runStore {
 		func() {
