@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process/memory"
 )
 
 // slotPrefix names the temporary directories of commands.
@@ -21,6 +22,7 @@ var slots struct {
 	mu   sync.Mutex
 	root string
 	busy []bool
+	kept string
 }
 
 // UseTemp gives every command a temporary directory within root; an empty root
@@ -29,6 +31,12 @@ func UseTemp(root string) {
 	slots.mu.Lock()
 	defer slots.mu.Unlock()
 	slots.root, slots.busy = root, nil
+}
+
+func KeepTempWithin(parent string) {
+	slots.mu.Lock()
+	defer slots.mu.Unlock()
+	slots.kept = parent
 }
 
 // Temp is the temporary directory of one command.
@@ -41,9 +49,10 @@ type Temp struct {
 
 // NewTemp takes a temporary directory and names it in env.
 func NewTemp(env []string) ([]string, *Temp, error) {
+	named, _ := memory.LookupEnv(env, "TMPDIR")
 	slots.mu.Lock()
 	root := slots.root
-	if root == "" {
+	if root == "" || filepath.Dir(named) == slots.kept {
 		slots.mu.Unlock()
 		return env, nil, nil
 	}

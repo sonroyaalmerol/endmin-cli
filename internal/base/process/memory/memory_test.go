@@ -63,10 +63,11 @@ func TestBuildJobsKeepWhatIsSet(t *testing.T) {
 		{"GOENV=" + saved, "-mod=mod -p=1"},
 		{"GOFLAGS=-race", "-race -p=1"},
 		{"GOFLAGS=-p=3", "-p=3"},
+		{"GOFLAGS=--p 3", "--p 3"},
 	} {
 		got := withJobs([]string{c.env, "CARGO_BUILD_JOBS=8"}, "1")
-		flags, _ := lookup(got, "GOFLAGS")
-		cargo, _ := lookup(got, "CARGO_BUILD_JOBS")
+		flags, _ := LookupEnv(got, "GOFLAGS")
+		cargo, _ := LookupEnv(got, "CARGO_BUILD_JOBS")
 		if flags != c.want || cargo != "8" {
 			t.Errorf("%s gives GOFLAGS %q and %s cargo jobs, want %q and 8", c.env, flags, cargo, c.want)
 		}

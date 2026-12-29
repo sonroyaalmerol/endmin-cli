@@ -130,38 +130,51 @@ func (g *memoryGuard) check() bool {
 // BuildJobs is env with build tools told to run no more jobs at once than the
 // memory allows. What env already says about it stays.
 func BuildJobs(env []string) []string {
-	_, total, ok := memoryRoom()
-	if !ok || total >= roomyMemory {
-		return env
-	}
-	jobs := max(1, int(total/jobMemory))
-	if jobs >= runtime.NumCPU() {
+	jobs := JobLimit()
+	if jobs == 0 || jobs >= runtime.NumCPU() {
 		return env
 	}
 	return withJobs(env, strconv.Itoa(jobs))
 }
 
+func JobLimit() int {
+	_, total, ok := memoryRoom()
+	if !ok || total >= roomyMemory {
+		return 0
+	}
+	return max(1, int(total/jobMemory))
+}
+
 func withJobs(env []string, jobs string) []string {
 	env = env[:len(env):len(env)]
 	for _, name := range []string{"CARGO_BUILD_JOBS", "CMAKE_BUILD_PARALLEL_LEVEL"} {
-		if _, set := lookup(env, name); !set {
+		if _, set := LookupEnv(env, name); !set {
 			env = append(env, name+"="+jobs)
 		}
 	}
-	flags, set := lookup(env, "GOFLAGS")
-	if !set {
-		flags = savedGoFlags(env)
+	if HasGoParallel(env) {
+		return env
 	}
-	for _, flag := range strings.Fields(flags) {
-		if strings.HasPrefix(strings.TrimLeft(flag, "-"), "p=") {
-			return env
-		}
-	}
-	return append(env, "GOFLAGS="+strings.TrimSpace(flags+" -p="+jobs))
+	return append(env, "GOFLAGS="+strings.TrimSpace(goFlags(env)+" -p="+jobs))
 }
 
-// lookup is the value the last setting of name gives it.
-func lookup(env []string, name string) (string, bool) {
+func HasGoParallel(env []string) bool {
+	for _, flag := range strings.Fields(goFlags(env)) {
+		if name := strings.TrimLeft(flag, "-"); name == "p" || strings.HasPrefix(name, "p=") {
+			return true
+		}
+	}
+	return false
+}
+
+func goFlags(env []string) string {
+	if flags, set := LookupEnv(env, "GOFLAGS"); set {
+		return flags
+	}
+	return savedGoFlags(env)
+}
+
+func LookupEnv(env []string, name string) (string, bool) {
 	for i := len(env) - 1; i >= 0; i-- {
 		if value, ok := strings.CutPrefix(env[i], name+"="); ok {
 			return value, true
@@ -172,7 +185,7 @@ func lookup(env []string, name string) (string, bool) {
 
 // savedGoFlags are those of go env -w, which a variable would hide.
 func savedGoFlags(env []string) string {
-	path, set := lookup(env, "GOENV")
+	path, set := LookupEnv(env, "GOENV")
 	if !set {
 		dir, err := os.UserConfigDir()
 		if err != nil {
@@ -184,6 +197,6 @@ func savedGoFlags(env []string) string {
 	if err != nil {
 		return ""
 	}
-	flags, _ := lookup(strings.Split(strings.ReplaceAll(string(data), "\r", ""), "\n"), "GOFLAGS")
+	flags, _ := LookupEnv(strings.Split(strings.ReplaceAll(string(data), "\r", ""), "\n"), "GOFLAGS")
 	return flags
 }
