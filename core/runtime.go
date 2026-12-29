@@ -661,57 +661,14 @@ func (h *Host) subscribe(hr *hostRuntime, rt *agent.Runtime) {
 	}
 }
 
-// allRuntimes is a stable snapshot of the pool in creation order. Callers take
-// the snapshot so they never hold the pool lock while starting or closing a
-// runtime. An entry filed under two keys (a default runtime later aliased to the
-// key its manager reported) appears once.
-func (h *Host) allRuntimes() []*hostRuntime {
-	h.runtimesMu.Lock()
-	defer h.runtimesMu.Unlock()
-	out := make([]*hostRuntime, 0, len(h.runtimeOrder))
-	seen := make(map[*hostRuntime]bool, len(h.runtimeOrder))
-	for _, key := range h.runtimeOrder {
-		hr, ok := h.runtimes[key]
-		if !ok || seen[hr] {
-			continue
-		}
-		seen[hr] = true
-		out = append(out, hr)
-	}
-	return out
-}
-
-// primaryRuntime is the runtime the host was created with. It answers listings
-// and messages before any manager has started a backend.
-func (h *Host) primaryRuntime() *hostRuntime {
-	h.runtimesMu.Lock()
-	defer h.runtimesMu.Unlock()
-	return h.runtimes[primaryRuntimeKey]
-}
-
 // ensureRuntime returns the pool entry for a runtime key, creating it with the
 // supplied start function when the run has not used that backend yet. An entry
 // already started under another key that reports this key is reused, so a
 // default runtime and a model-resolved runtime share one process.
 func (h *Host) ensureRuntime(key string, start func(context.Context, string) (RuntimeHandle, error)) *hostRuntime {
-	h.runtimesMu.Lock()
-	if hr, ok := h.runtimes[key]; ok {
-		h.runtimesMu.Unlock()
-		return hr
-	}
-	for _, hr := range h.runtimes {
-		if hr.runtimeKey() == key {
-			h.runtimes[key] = hr
-			h.runtimeOrder = append(h.runtimeOrder, key)
-			h.runtimesMu.Unlock()
-			return hr
-		}
-	}
-	hr := &hostRuntime{key: key, start: start}
-	h.runtimes[key] = hr
-	h.runtimeOrder = append(h.runtimeOrder, key)
-	h.runtimesMu.Unlock()
-	return hr
+	return h.runtimes.Ensure(key, func(hr *hostRuntime) bool { return hr.runtimeKey() == key }, func() *hostRuntime {
+		return &hostRuntime{key: key, start: start}
+	})
 }
 
 // managerStart binds a runtime key to the manager that starts it, so every
@@ -766,13 +723,7 @@ func (h *Host) aliasRuntime(hr *hostRuntime) {
 	if key == "" || key == hr.key {
 		return
 	}
-	h.runtimesMu.Lock()
-	defer h.runtimesMu.Unlock()
-	if _, ok := h.runtimes[key]; ok {
-		return
-	}
-	h.runtimes[key] = hr
-	h.runtimeOrder = append(h.runtimeOrder, key)
+	h.runtimes.Add(key, hr)
 }
 
 // runtimeKeyFor reports which runtime a model key needs, without starting it.
@@ -809,7 +760,7 @@ func (h *Host) serves(hr *hostRuntime, modelKey string) bool {
 func (h *Host) runtimeForModel(ctx context.Context, modelKey string) (*hostRuntime, string, error) {
 	ctx = h.accountCtx(ctx)
 	if h.opts.Runtimes == nil {
-		hr := h.primaryRuntime()
+		hr := h.runtimes.Get(primaryRuntimeKey)
 		if hr == nil {
 			return nil, "", fmt.Errorf("%w: no runtime is configured for this run", ErrNoRuntime)
 		}
@@ -844,7 +795,7 @@ func (h *Host) activeRuntime() *hostRuntime {
 	if hr := h.sess.runtimeOf(); hr != nil && hr.runtime() != nil {
 		return hr
 	}
-	return h.primaryRuntime()
+	return h.runtimes.Get(primaryRuntimeKey)
 }
 
 func (h *Host) ActiveRuntime() *agent.Runtime {
@@ -881,7 +832,7 @@ func (h *Host) normalizeModel(id string) (string, bool) {
 }
 
 func (h *Host) profileFor(sessionID string) *agent.AgyProfile {
-	for _, hr := range h.allRuntimes() {
+	for _, hr := range h.runtimes.All() {
 		rt := hr.runtime()
 		profile := hr.profileOf()
 		if rt == nil || profile == nil {
@@ -907,15 +858,12 @@ func (h *Host) restartRuntimes(ctx context.Context) error {
 	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultTimeout)
 	defer cancel()
 	err := h.closeRuntimes(closeCtx)
-	h.runtimesMu.Lock()
-	h.runtimes = make(map[string]*hostRuntime, 2)
-	h.runtimeOrder = nil
-	h.runtimesMu.Unlock()
+	h.runtimes.Reset()
 	return err
 }
 
 func (h *Host) closeRuntimes(ctx context.Context) error {
-	entries := h.allRuntimes()
+	entries := h.runtimes.All()
 	for _, hr := range entries {
 		if sub := hr.takeSub(); sub != nil {
 			sub.Unsubscribe()

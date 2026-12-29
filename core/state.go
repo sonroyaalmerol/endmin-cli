@@ -1052,7 +1052,7 @@ func (a awayAdapter) Spawn(fn func(ctx context.Context)) {
 }
 
 func (a awayAdapter) RespondPermission(requestID, option string) {
-	for _, hr := range a.h.allRuntimes() {
+	for _, hr := range a.h.runtimes.All() {
 		if rt := hr.runtime(); rt != nil && rt.RespondPermission(requestID, option) == nil {
 			return
 		}

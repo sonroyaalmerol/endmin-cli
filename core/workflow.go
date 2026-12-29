@@ -23,6 +23,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/learning"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/leases"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/policy"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/pool"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/quota"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/requests"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
@@ -279,9 +280,9 @@ type Host struct {
 	pages        toolbridge.Pages
 	observations results.History
 	asked        questions
-	runtimesMu   sync.Mutex
-	runtimes     map[string]*hostRuntime
-	runtimeOrder []string
+	// runtimes are the agent processes of the run. The one the host was
+	// created with answers listings before any other starts.
+	runtimes pool.Pool[*hostRuntime]
 
 	// driver is the workflow in front: home, or the workflow home handed
 	// work to.
@@ -466,7 +467,6 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		opts.BridgeCommand.Args = []string{BridgeSubcommand}
 	}
 	host := &Host{
-		runtimes:       make(map[string]*hostRuntime, 2),
 		opts:           opts,
 		log:            opts.Logger,
 		driver:         &routing.Driver{},
@@ -502,8 +502,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	}()
 	host.openMetrics()
 	if rt != nil {
-		host.runtimes[primaryRuntimeKey] = &hostRuntime{profile: opts.AgentProfile, rt: rt}
-		host.runtimeOrder = append(host.runtimeOrder, primaryRuntimeKey)
+		host.runtimes.Add(primaryRuntimeKey, &hostRuntime{profile: opts.AgentProfile, rt: rt})
 	}
 	host.workspaceSets()
 	if err := host.openMemory(ctx); err != nil {
@@ -604,7 +603,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		host.resume.recovered = !reattached && host.homeInFront() && len(opts.Resume.transcript) > 0
 	}
 	if rt != nil {
-		host.subscribe(host.primaryRuntime(), rt)
+		host.subscribe(host.runtimes.Get(primaryRuntimeKey), rt)
 	}
 	host.leases.Arm()
 	host.wg.Go(func() {

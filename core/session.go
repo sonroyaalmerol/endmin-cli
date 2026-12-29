@@ -131,8 +131,8 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 	if live && !h.homeInFront() && stage == workflow.StageExecute {
 		options.CacheRetention = spec.CacheRetentionLong
 	}
-	offsets := make(map[*hostRuntime]int64, len(h.runtimeOrder))
-	for _, hr := range h.allRuntimes() {
+	offsets := map[*hostRuntime]int64{}
+	for _, hr := range h.runtimes.All() {
 		if profile := hr.profileOf(); profile != nil {
 			offsets[hr] = h.logSize(profile.LogFile)
 		}

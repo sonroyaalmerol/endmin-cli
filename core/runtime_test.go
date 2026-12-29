@@ -986,7 +986,7 @@ func TestClearingAnAccountReturnsTheHostToDefault(t *testing.T) {
 func TestUseAccountTellsALiveAgySessionToSwitchOnTheNextSession(t *testing.T) {
 	log := &eventLog{}
 	f := newFixture(t, func(opts *Options) { opts.Events = log.sink })
-	hr := f.host.primaryRuntime()
+	hr := f.host.runtimes.Get(primaryRuntimeKey)
 	hr.mu.Lock()
 	hr.key = spec.DriverProvider + ":gemini-4-neon-high"
 	hr.mu.Unlock()
