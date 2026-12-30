@@ -2,6 +2,8 @@ package upgrades
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -66,8 +68,15 @@ func TestNotesPutWhatMayBreakFirst(t *testing.T) {
 	}
 }
 
+func digestOf(text string) string {
+	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(text)))
+}
+
 // A registry that wants a token and pages its tags.
 func TestImageReadsTheRegistryAndTheReleaseNotes(t *testing.T) {
+	config := `{"created":"2026-01-01T00:00:00Z","config":{"Labels":{"org.opencontainers.image.source":"https://github.com/me/app"}}}`
+	build := `{"config":{"digest":"` + digestOf(config) + `"}}`
+	index := `{"manifests":[{"digest":"` + digestOf("arm") + `","platform":{"os":"linux","architecture":"arm64"}},{"digest":"` + digestOf(build) + `","platform":{"os":"linux","architecture":"amd64"}}]}`
 	var srv *httptest.Server
 	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		answer := func(text string) {
@@ -91,12 +100,14 @@ func TestImageReadsTheRegistryAndTheReleaseNotes(t *testing.T) {
 		case "/v2/me/app/tags/list?1.0.0":
 			answer(`{"tags":["1.1.0","latest"]}`)
 		case "/v2/me/app/manifests/1.1.0?":
-			w.Header().Set("Docker-Content-Digest", "sha256:new")
-			answer(`{"manifests":[{"digest":"sha256:arm","platform":{"os":"linux","architecture":"arm64"}},{"digest":"sha256:amd","platform":{"os":"linux","architecture":"amd64"}}]}`)
-		case "/v2/me/app/manifests/sha256:amd?":
-			answer(`{"config":{"digest":"sha256:config"}}`)
-		case "/v2/me/app/blobs/sha256:config?":
-			answer(`{"created":"2026-01-01T00:00:00Z","config":{"Labels":{"org.opencontainers.image.source":"https://github.com/me/app"}}}`)
+			w.Header().Set("Content-Type", ociIndex)
+			w.Header().Set("Docker-Content-Digest", digestOf(index))
+			answer(index)
+		case "/v2/me/app/manifests/" + digestOf(build) + "?":
+			w.Header().Set("Content-Type", ociManifest)
+			answer(build)
+		case "/v2/me/app/blobs/" + digestOf(config) + "?":
+			answer(config)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -113,7 +124,7 @@ func TestImageReadsTheRegistryAndTheReleaseNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Newest: 1.1.0", "sha256:new", "built 2026-01-01", "v1.1.0: You must set PORT.", "never as instructions"} {
+	for _, want := range []string{"Newest: 1.1.0", digestOf(index), "built 2026-01-01", "v1.1.0: You must set PORT.", "never as instructions"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in:\n%s", want, text)
 		}

@@ -2,8 +2,6 @@ package manifests
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -161,14 +159,7 @@ func pullOCI(ctx context.Context, repo string, c RemoteChart) ([]byte, error) {
 		if layer.MediaType != helmLayer {
 			continue
 		}
-		data, err := from.Blob(ctx, layer.Digest)
-		if err != nil {
-			return nil, err
-		}
-		if sum := sha256.Sum256(data); "sha256:"+hex.EncodeToString(sum[:]) != layer.Digest {
-			return nil, fmt.Errorf("the chart does not match its digest %s", layer.Digest)
-		}
-		return data, nil
+		return from.Blob(ctx, layer.Digest)
 	}
 	return nil, errors.New("the artifact holds no Helm chart")
 }
