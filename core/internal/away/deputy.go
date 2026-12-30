@@ -62,6 +62,14 @@ func (d *Deputy) Restore(limit risk.Level) {
 }
 
 func (d *Deputy) Switch(on bool, limit risk.Level) {
+	midTurn := on && !d.On() && !d.host.Idle()
+	if midTurn {
+		// Set lets go of the open questions, whose results are to carry the note.
+		d.notesMu.Lock()
+		d.modeChangeNote, d.modelThinksAway = "", true
+		d.notesMu.Unlock()
+		d.Tell(strings.TrimSpace(Note))
+	}
 	t := d.Set(on, limit)
 	if on {
 		d.host.SetStatus(Cmd, fmt.Sprintf(StatusFmt, limit))
@@ -76,14 +84,9 @@ func (d *Deputy) Switch(on bool, limit risk.Level) {
 	for _, prompt := range t.Open {
 		d.host.Spawn(func(ctx context.Context) { d.answerPermission(ctx, prompt) })
 	}
-	if on && !d.host.Idle() {
-		d.notesMu.Lock()
-		d.modeChangeNote, d.modelThinksAway = "", true
-		d.notesMu.Unlock()
-		d.Tell(strings.TrimSpace(Note))
-		return
+	if !midTurn {
+		d.noteChange(on)
 	}
-	d.noteChange(on)
 }
 
 func (d *Deputy) noteChange(on bool) {
