@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"go.opentelemetry.io/otel/trace"
 
@@ -35,6 +34,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/access"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	codegraphtools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/codegraph"
@@ -107,17 +107,10 @@ type ScopeTurn interface {
 	Turn(ctx context.Context, stage, contract, summary string) (bool, string, error)
 }
 
-type queuedTask struct {
-	Task      string
-	SessionID string
-	Stage     int
-	Context   *string
-	// Earlier is the finished run a follow-up refers to; its last handoff
-	// goes to the new run's Research.
-	Earlier string
-}
-
+// Engine runs the session of a coding run: the stage engine with the workers,
+// tools and safeguards of the workflow.
 type Engine struct {
+	*engine.Engine
 	host spec.Host
 	// browser is the session's web browser, for the primary model and the
 	// implementer.
@@ -127,9 +120,7 @@ type Engine struct {
 	semantic codegraphtools.Semantic
 	// look is whether the primary model has looked at the UI the implementer
 	// changed.
-	look *frontend.Look
-	// overNote is what the next stage is told of a handoff that was too long.
-	overNote string
+	look     *frontend.Look
 	runner   adapter.Runner
 	cfg      Config
 	agentDir string
@@ -141,15 +132,9 @@ type Engine struct {
 	evidence *evidence.Recorder
 	fast     *fastbreaker.Breaker
 
-	mu              sync.Mutex
-	queued          *queuedTask
-	handoffReady    string
-	seenCalls       map[string]struct{}
-	repairFresh     bool
-	plansChecked    map[string]bool // by run, see frontendGate
-	baseTools       []string
-	scope           *scope.Tracker
-	remainingTokens atomic.Int64
+	mu           sync.Mutex
+	plansChecked map[string]bool // by run, see frontendGate
+	scope        *scope.Tracker
 }
 
 func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engine {
@@ -190,6 +175,10 @@ func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engi
 		impl:     NewImplementWorker(deps),
 		ledger:   failover.NewLedger(nil),
 	}
+	e.Engine = engine.New(engine.Config{
+		Name: Name, Title: Title, Flow: workflow.Coding, Host: host, Store: deps.Store, Files: e.files(),
+		Models: cfg.Models, Memory: cfg.Memory, Tools: StageTools, Events: e.emit, Finish: cfg.Finish, Hooks: safeguards{e: e},
+	})
 	e.discover.treeKey = func(ctx context.Context, runID, diff string) string {
 		return e.treeKey(ctx, runID, []string{diff})
 	}
@@ -198,9 +187,9 @@ func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engi
 		Store:            deps.Store,
 		AgentDir:         agentDir,
 		Env:              cfg.Env,
-		Emit:             e.emit,
+		Emit:             e.Emit,
 		EvidenceConfig:   func() spec.EvidenceConfig { return cfg.ModelConfig().EvidenceConfig() },
-		LiveMarker:       e.liveMarker,
+		LiveMarker:       e.LiveMarker,
 		RunCwd:           e.runCwd,
 		PendingDiff:      e.pendingDiff,
 		CodeGraphOptions: e.codeGraphOptions,
@@ -221,13 +210,13 @@ func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engi
 		Store:      deps.Store,
 		Allowed:    fastBreakerAllowed,
 		Changes:    changes,
-		LiveMarker: e.liveMarker,
-		Emit:       e.emit,
+		LiveMarker: e.LiveMarker,
+		Emit:       e.Emit,
 		Notify:     func(level, msg string) { e.host.Notify(level, msg) },
 		Steer:      func(msg string) { e.host.SendUserMessage(msg, spec.SendOpts{DeliverAs: DeliverAsSteer}) },
 		Revise: func(marker spec.Marker, reason string) {
-			if err := e.reviseStage(marker, reason); err != nil {
-				e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
+			if err := e.ReviseStage(marker, reason); err != nil {
+				e.host.Notify(spec.LevelWarning, fmt.Sprintf(engine.NotifyCannotAdvanceFmt, err))
 			}
 		},
 	})
@@ -240,16 +229,16 @@ func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engi
 		Changes: func(tool string, input map[string]any) bool {
 			return changes(adapter.ToolCallEvent{ToolName: tool, Input: input})
 		},
-		Emit:         e.emit,
+		Emit:         e.Emit,
 		Notify:       func(level, msg string) { e.host.Notify(level, msg) },
-		LiveMarker:   e.liveMarker,
-		Jump:         e.jumpLocked,
+		LiveMarker:   e.LiveMarker,
+		Jump:         e.JumpTo,
 		SessionID:    func() string { return e.host.SessionID() },
 		Idle:         func() bool { return e.host.IsIdle() },
-		Transition:   e.emitTransition,
-		HandoffReady: e.setHandoffReady,
-		TakeReady:    e.takeHandoffReady,
-		SendAuto:     func() { e.host.SendUserMessage(NextAuto, spec.SendOpts{ExpandTemplates: true}) },
+		Transition:   e.EmitTransition,
+		HandoffReady: e.SetHandoffReady,
+		TakeReady:    e.TakeHandoffReady,
+		SendAuto:     func() { e.host.SendUserMessage(engine.NextAuto, spec.SendOpts{ExpandTemplates: true}) },
 		Control:      fastBreakerControl,
 		Allowed:      fastBreakerAllowed,
 		StageName:    stageName,
@@ -295,7 +284,7 @@ func Describe(models spec.ModelConfig) adapter.Description {
 
 func (e *Engine) Describe() adapter.Description {
 	desc := Describe(e.cfg.ModelConfig())
-	marker, live := e.liveMarker()
+	marker, live := e.LiveMarker()
 	if !live {
 		return desc
 	}
@@ -305,20 +294,19 @@ func (e *Engine) Describe() adapter.Description {
 		if spec.Name != ToolWorkflowHandoff {
 			continue
 		}
-		desc.Tools[i].Parameters = handoffSchema(schema.OutcomeEnum())
+		desc.Tools[i].Parameters = engine.HandoffSchema(schema.OutcomeEnum())
 	}
 	return desc
 }
 
 func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.RawMessage, onUpdate adapter.Update) (adapter.ToolResult, error) {
+	if res, own, err := e.Engine.Execute(ctx, tool, params, onUpdate); own {
+		return res, err
+	}
 	switch tool {
-	case ToolWorkflowControl:
-		return e.workflowControl(ctx, params)
-	case ToolWorkflowHandoff:
-		return e.workflowHandoff(ctx, params, onUpdate)
 	case ToolWorkflowCheck:
 		result, err := e.workflowCheck(ctx, params)
-		if marker, ok := e.liveMarker(); ok && err == nil && marker.Stage == workflow.StageExecute {
+		if marker, ok := e.LiveMarker(); ok && err == nil && marker.Stage == workflow.StageExecute {
 			result.Text += rules.Open(rules.CheckFmt, e.impl.Rules().Findings(ctx, marker.ID))
 		}
 		return result, err
@@ -371,7 +359,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 			return adapter.ToolResult{}, err
 		}
 		if p.RunID == "" {
-			if marker, live := e.liveMarker(); live {
+			if marker, live := e.LiveMarker(); live {
 				p.RunID = marker.ID
 			}
 		}
@@ -383,7 +371,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 			return adapter.ToolResult{}, err
 		}
 		if p.RunID == "" {
-			if marker, live := e.liveMarker(); live {
+			if marker, live := e.LiveMarker(); live {
 				p.RunID = marker.ID
 			}
 		}
@@ -394,7 +382,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 			return adapter.ToolResult{}, err
 		}
 		if p.RunID == "" {
-			if marker, live := e.liveMarker(); live {
+			if marker, live := e.LiveMarker(); live {
 				p.RunID = marker.ID
 			}
 		}
@@ -418,23 +406,25 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 	return adapter.ToolResult{}, fmt.Errorf(ErrUnknownToolFmt, tool)
 }
 
+func (e *Engine) emit(kind string, data any) {
+	if e.cfg.Events != nil {
+		e.cfg.Events(kind, data)
+	}
+}
+
 func (e *Engine) memorySession() memorytool.Session {
 	session := memorytool.Session{Store: e.cfg.Memory, Root: memorytool.GlossaryRoot(projectRoot(e.host)), Handoffs: e.store.Artifacts()}
-	if marker, live := e.liveMarker(); live {
+	if marker, live := e.LiveMarker(); live {
 		session.RunID, session.Stage = marker.ID, marker.Stage
 	}
 	return session
 }
 
 func (e *Engine) RunCommand(ctx context.Context, name, args string) error {
-	switch name {
-	case CmdWorkflow:
-		return e.cmdWorkflow(ctx, args)
-	case CmdWorkflowBegin:
-		return e.cmdWorkflowBegin(ctx, args)
-	case CmdWorkflowNext:
-		return e.cmdWorkflowNext(ctx, args)
-	case worker.LogsCommand:
+	if own, err := e.Engine.RunCommand(ctx, name, args); own {
+		return err
+	}
+	if name == worker.LogsCommand {
 		return e.discover.BrowseLogs(ctx)
 	}
 	return fmt.Errorf(ErrUnknownCommandFmt, name)
@@ -509,175 +499,6 @@ func (e *Engine) inGit(ctx context.Context, cwd string) bool {
 	return err == nil
 }
 
-func (e *Engine) queuedFor(sessionID string) *queuedTask {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.queued == nil || e.queued.SessionID != sessionID {
-		return nil
-	}
-	task := *e.queued
-	return &task
-}
-
-func (e *Engine) hasQueued() bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.queued != nil
-}
-
-func (e *Engine) setQueued(task *queuedTask) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.queued = task
-}
-
-func (e *Engine) clearQueued() {
-	e.setQueued(nil)
-}
-
-func (e *Engine) takeHandoffReady(sessionID string) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.handoffReady != sessionID {
-		return false
-	}
-	e.handoffReady = ""
-	return true
-}
-
-// setHandoffReady also drops the steering queued for the stage: each would
-// start a turn after the handoff, and the agent answers it by handing off again.
-func (e *Engine) setHandoffReady(sessionID string) {
-	e.mu.Lock()
-	e.handoffReady = sessionID
-	e.mu.Unlock()
-	e.host.DropSteering()
-}
-
-// RestoresSession says the run's store is what a lost session is carried on
-// from: OnResume starts the stage again, or moves on from its saved outcome.
-func (e *Engine) RestoresSession() bool { return true }
-
-// RestartsOnResume says a run resumed without its agent session starts its
-// stage again in a new one, so the host need not open a session before.
-func (e *Engine) RestartsOnResume() bool {
-	marker, ok := workflow.StageMarker(e.host)
-	if !ok {
-		return false
-	}
-	saved, err := e.store.ReadState(marker.ID)
-	if err != nil || !workflow.ValidStage(saved.Stage) {
-		return false
-	}
-	return !saved.Completed && !saved.Cancelled && !saved.Escalated && saved.Outcome == "" && !pendingJump(saved)
-}
-
-func (e *Engine) OnResume(ctx context.Context, ev adapter.ResumeEvent) bool {
-	e.resetRuntimeState()
-	e.syncSession()
-	marker, ok := workflow.StageMarker(e.host)
-	if !ok {
-		return ev.Interrupted
-	}
-	saved, err := e.store.ReadState(marker.ID)
-	if err != nil {
-		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyResumeReadFmt, err))
-		return false
-	}
-	if !workflow.ValidStage(saved.Stage) {
-		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyResumeReadFmt, fmt.Sprintf("invalid stage %d", saved.Stage)))
-		return false
-	}
-	if saved.Waiting != "" {
-		// The host carries a run that waited for a call on with Resume.
-		return false
-	}
-	if saved.Completed || saved.Cancelled || saved.Escalated {
-		switch {
-		case saved.Completed:
-			e.host.SetStatus(workflow.StatusKey, workflow.StatusComplete(marker.ID))
-		case saved.Cancelled:
-			e.host.SetStatus(workflow.StatusKey, workflow.StatusClosed(marker.ID))
-		default:
-			if marker.Stage == saved.Stage && saved.SessionID != e.host.SessionID() && e.host.SessionID() != "" {
-				if err := e.rebindSession(marker.ID); err != nil {
-					e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
-					return false
-				}
-				e.activateStage(marker)
-			}
-			e.host.SetStatus(workflow.StatusKey, workflow.StatusEscalated(marker.ID))
-		}
-		return false
-	}
-	if saved.Stage == workflow.StageExecute && !ev.Reattached {
-		saved, err = e.reconcileWorker(ctx, marker.ID, saved)
-		if err != nil {
-			e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyResumeReadFmt, err))
-			return false
-		}
-	}
-	m2 := marker
-	m2.Stage = saved.Stage
-	same := ev.Reattached && saved.SessionID == e.host.SessionID()
-	moving := saved.Outcome != "" || pendingJump(saved)
-	if !same && !moving {
-		e.host.Notify(spec.LevelInfo, fmt.Sprintf(NotifyResumeRestartFmt, workflow.Stages[m2.Stage].Label, m2.ID))
-		// There is no live session to inherit from. The saved model may
-		// have been a temporary fallback. NewSession already applies the
-		// current pool and any explicit pin.
-		if _, err := e.openStage(ctx, m2, resumeState(saved), nil); err != nil {
-			e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCouldNotStartFmt, err))
-		}
-		return false
-	}
-	if !same {
-		if err := e.rebindSession(m2.ID); err != nil {
-			e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
-			return false
-		}
-		if marker.Stage != saved.Stage {
-			e.host.AppendEntry(workflow.MarkerType, m2)
-		}
-		if saved.Paused && !pendingJump(saved) {
-			e.host.SetStatus(workflow.StatusKey, workflow.StatusPausedAfter(m2.ID, m2.Stage))
-			return false
-		}
-		e.transition(ctx, m2, true)
-		return false
-	}
-	if moving && (!saved.Paused || pendingJump(saved)) {
-		e.transition(ctx, m2, true)
-		return false
-	}
-	return ev.Interrupted
-}
-
-func (e *Engine) rebindSession(id string) error {
-	release, err := e.store.AcquireAdvanceLock(id)
-	if err != nil {
-		return err
-	}
-	_, updateErr := e.store.UpdateState(id, func(st *workflow.State) {
-		st.SessionID = e.host.SessionID()
-	})
-	return errors.Join(updateErr, release())
-}
-
-// resumeState is what a stage opened again in a new session keeps: all its
-// progress, without what only the session that ended could act on.
-func resumeState(saved workflow.State) workflow.State {
-	saved.Waiting, saved.Outcome, saved.Jump = "", "", nil
-	saved.Escalated, saved.FastTripped, saved.FastSent = false, false, false
-	saved.FastContext = 0
-	return saved
-}
-
-// pendingJump says the run left its stage before the move was made.
-func pendingJump(saved workflow.State) bool {
-	return saved.Jump != nil && workflow.ValidStage(*saved.Jump)
-}
-
 func (e *Engine) preExecuteBlock(marker spec.Marker, tool string) *workflow.Block {
 	allowed := workflow.SortedTools(e.host.Active())
 	reason := workflow.RefusalText(workflow.ErrPreExecuteToolBlocked, workflow.StageName(marker.Stage), allowed, workflow.NextStep(tool, marker.Stage, allowed))
@@ -746,39 +567,7 @@ func ExposedToolNames() []string {
 	return slices.Clone(exposedToolNames)
 }
 
-var defaultHandoffOutcomes = []string{"advance", "fast", "done", "blocked"}
-
-var handoffOutcomePhrases = map[string]string{
-	"advance": "continue to the next stage",
-	"fast":    "Research only: the change is small and concrete; skip Plan and go straight to Execute. Include a ## Plan with files, exact changes and checks",
-	"done":    "the run is complete (Research for audit-only tasks, or Execute after review)",
-	"blocked": "the approach cannot work; record the evidence so a recovery pass can find another safe approach",
-}
-
-func handoffOutcomeDesc(enum []string) string {
-	parts := make([]string, 0, len(enum))
-	for _, outcome := range enum {
-		phrase, ok := handoffOutcomePhrases[outcome]
-		if !ok {
-			continue
-		}
-		parts = append(parts, outcome+": "+phrase+".")
-	}
-	if len(parts) == 0 {
-		return ParamHandoffOutcomeDesc
-	}
-	return strings.Join(parts, " ")
-}
-
 const (
-	ParamControlStageDesc   = "Target stage for jump."
-	ParamControlBriefDesc   = "For jump: when skipping ahead, everything the target stage relies on; when going back, what to change or redo."
-	ParamHandoffOutcomeDesc = "advance: continue to the next stage. fast: Research only: the change is small and concrete; skip Plan and go straight to Execute. Include a ## Plan with files, exact changes and checks. done: the run is complete (Research for audit-only tasks, or Execute after review). blocked: the approach cannot work; record the evidence so a recovery pass can find another safe approach."
-)
-
-const (
-	schemaWorkflowControl  = `{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["jump","pause","resume","stop"]},"stage":{"type":"string","enum":["research","plan","execute"],"description":%s},"brief":{"type":"string","description":%s}}}`
-	schemaWorkflowHandoff  = `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":%s,"description":%s}}}`
 	schemaDiscoverWorker   = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"description":%s},"model":{"type":"string","minLength":1,"maxLength":200,"description":%s},"stage":{"type":"string","enum":["discover","review"],"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s},"reviewPaths":{"type":"array","items":{"type":"string","minLength":1,"maxLength":240},"minItems":1,"maxItems":16,"description":%s},"background":{"type":"boolean","description":%s}},"additionalProperties":false}`
 	schemaImplementWorker  = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
 	schemaImplementPlan    = `{"type":"object","additionalProperties":false,"properties":{"from":{"type":"integer","minimum":1,"description":%s},"notes":{"type":"string","description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
@@ -837,22 +626,9 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 			Parameters:  design.ToolSpec().Parameters,
 			Deferred:    true,
 		},
-		{
-			Name:          ToolWorkflowControl,
-			Label:         workflow.ToolWorkflowControlLabel,
-			Description:   workflow.ToolWorkflowControlDesc.Text(),
-			DefaultActive: inactive(),
-			Parameters: schema(schemaWorkflowControl,
-				ParamControlStageDesc, ParamControlBriefDesc,
-			),
-		},
-		{
-			Name:          ToolWorkflowHandoff,
-			Label:         workflow.ToolWorkflowHandoffLabel,
-			Description:   workflow.ToolWorkflowHandoffDesc.Text(),
-			DefaultActive: inactive(),
-			Parameters:    handoffSchema(defaultHandoffOutcomes),
-		},
+	}
+	specs = append(specs, engine.Tools(workflow.Coding, -1)...)
+	specs = append(specs, []adapter.ToolSpec{
 		{
 			Name:        ToolDiscoverWorkerName,
 			Label:       ToolDiscoverWorkerLabel,
@@ -913,7 +689,7 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 			Parameters:    json.RawMessage(schemaWorkflowEvidence),
 		},
 		glossarytool.Spec(),
-	}
+	}...)
 	for _, spec := range memorytool.Specs() {
 		if spec.Name == memorytool.HandoffName {
 			spec.DefaultActive = inactive()
@@ -931,12 +707,7 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 }
 
 func commandSpecs() []adapter.CommandSpec {
-	return []adapter.CommandSpec{
-		{Name: CmdWorkflow, Description: workflow.CmdWorkflowDesc},
-		{Name: CmdWorkflowBegin, Description: workflow.CmdWorkflowBeginDesc},
-		{Name: CmdWorkflowNext, Description: workflow.CmdWorkflowNextDesc},
-		worker.LogsCommandSpec,
-	}
+	return append(engine.Commands(), worker.LogsCommandSpec)
 }
 
 const (
@@ -955,15 +726,11 @@ const (
 )
 
 func (e *Engine) OnUsage(ctx context.Context, ev adapter.UsageEvent) {
-	marker, live := e.liveMarker()
+	marker, live := e.LiveMarker()
 	if !live {
 		return
 	}
-	var remaining int64
-	if ev.ContextWindow > 0 {
-		remaining = max(1, ev.ContextWindow-ev.PromptTokens-ev.CompletionTokens)
-	}
-	e.remainingTokens.Store(remaining)
+	e.Used(ev)
 	e.scope.Usage(marker)
 	e.fast.OnUsage(ctx, marker, ev)
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/discovery"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/implement"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/rules"
@@ -679,10 +680,10 @@ func (w *DiscoverWorker) recordReview(ctx context.Context, runID, report, diff s
 	}
 	stop := false
 	_, err := w.deps.Store.UpdateState(runID, func(s *workflow.State) {
-		if !addTrail(s, "review", progress.Key("report", progress.Normalize(report))) {
+		if !engine.AddTrail(s, "review", progress.Key("report", progress.Normalize(report))) {
 			stop = true
 		}
-		if !addTrail(s, "review", progress.Key("tree", tree)) {
+		if !engine.AddTrail(s, "review", progress.Key("tree", tree)) {
 			stop = true
 		}
 	})
@@ -774,7 +775,7 @@ func (e *Engine) verifyCitations(ctx context.Context, marker spec.Marker, markdo
 	if len(unverified) == 0 {
 		return
 	}
-	e.emit(EventEvidence, EvidenceReportData{Stage: stageName(marker.Stage), Unverified: unverified})
+	e.Emit(EventEvidence, EvidenceReportData{Stage: stageName(marker.Stage), Unverified: unverified})
 }
 
 func feedSummary(err error, result adapter.Result) string {

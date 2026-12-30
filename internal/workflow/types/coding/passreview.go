@@ -155,7 +155,7 @@ func (e *Engine) recordReview(run, kind string, verdict spec.Outcome, diff strin
 	}); err != nil {
 		return err
 	}
-	e.emit(EventReviewed, data)
+	e.Emit(EventReviewed, data)
 	return nil
 }
 

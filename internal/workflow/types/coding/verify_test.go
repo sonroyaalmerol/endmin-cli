@@ -50,11 +50,11 @@ func verifying(t *testing.T, outcomes ...spec.Outcome) (*Engine, spec.Marker, *[
 
 func handOff(t *testing.T, e *Engine, markdown string) adapter.ToolResult {
 	t.Helper()
-	raw, err := json.Marshal(handoffParams{Markdown: markdown, Outcome: string(workflow.OutcomeDone)})
+	raw, err := json.Marshal(map[string]string{"markdown": markdown, "outcome": string(workflow.OutcomeDone)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := e.workflowHandoff(t.Context(), raw, nil)
+	res, err := e.Execute(t.Context(), ToolWorkflowHandoff, "", raw, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,9 @@ func TestAnUnverifiedChangeIsCommittedOnlyWhenTheUserAgrees(t *testing.T) {
 			if res := handOff(t, e, handoff); res.IsError {
 				t.Fatal(res.Text)
 			}
-			e.transition(t.Context(), marker, true)
+			if err := e.RunCommand(t.Context(), CmdWorkflowNext, "--auto"); err != nil {
+				t.Fatal(err)
+			}
 			status := uncommitted(t, e.host.Cwd())
 			if committed := !strings.Contains(status, "cache"); asked != tc.asked || committed != tc.committed {
 				t.Fatalf("asked %v, committed %v, want %v, %v; status:\n%s", asked, committed, tc.asked, tc.committed, status)

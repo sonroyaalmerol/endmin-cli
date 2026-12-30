@@ -37,6 +37,9 @@ type Stage struct {
 	// Questions is how many questions the stage may ask the user in one pass;
 	// zero is no limit.
 	Questions int
+	// AllTools says the stage keeps the session's own tools besides those the
+	// workflow offers there.
+	AllTools bool
 	// Now names the stage that does the work of a former one. Runs save their
 	// stage by its number, so a former stage keeps its place and no run
 	// enters it.
@@ -131,6 +134,14 @@ func (d *Definition) Names() []string {
 		}
 	}
 	return names
+}
+
+// Name is the name of a stage; empty when a run cannot be in it.
+func (d *Definition) Name(stage int) string {
+	if !d.Valid(stage) {
+		return ""
+	}
+	return d.stages[stage].Name
 }
 
 // Valid says whether a run can be in the stage.

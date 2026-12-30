@@ -86,7 +86,7 @@ func TestGuardrails_PlanTransition(t *testing.T) {
 		{3, OutcomeBlocked, false, true, Transition{Kind: TransitionRecover}},
 	}
 	for _, tc := range cases {
-		got := PlanTransition(tc.stage, tc.outcome, tc.progressed, tc.override)
+		got := PlanTransition(Coding, tc.stage, tc.outcome, tc.progressed, tc.override)
 		if got != tc.want {
 			t.Fatalf("PlanTransition(%d, %q, %v, %v) = %+v, want %+v", tc.stage, tc.outcome, tc.progressed, tc.override, got, tc.want)
 		}
@@ -95,28 +95,25 @@ func TestGuardrails_PlanTransition(t *testing.T) {
 
 func TestGuardrails_HandoffProblem(t *testing.T) {
 	for _, outcome := range []Outcome{OutcomeAdvance, OutcomeDone, OutcomeFast, OutcomeBlocked} {
-		if got := HandoffProblem(StageResearch, outcome, true); got != "" {
+		if got := HandoffProblem(Coding, StageResearch, outcome); got != "" {
 			t.Fatalf("HandoffProblem(research, %s) = %q, want empty: Research needs no worker", outcome, got)
 		}
 	}
 	for _, stage := range []int{StagePlan, StageExecute} {
-		if got := HandoffProblem(stage, OutcomeFast, true); got != ErrFastResearchOnly {
+		if got := HandoffProblem(Coding, stage, OutcomeFast); got != ErrFastResearchOnly {
 			t.Fatalf("HandoffProblem(%d, fast) = %q, want %q", stage, got, ErrFastResearchOnly)
 		}
 	}
 	for _, stage := range []int{StagePlan} {
-		if got := HandoffProblem(stage, OutcomeDone, true); got != ErrMidStageCannotEnd {
+		if got := HandoffProblem(Coding, stage, OutcomeDone); got != ErrMidStageCannotEnd {
 			t.Fatalf("HandoffProblem(%d, done) = %q, want %q", stage, got, ErrMidStageCannotEnd)
 		}
 	}
-	if got := HandoffProblem(StageExecute, OutcomeDone, false); got != ErrExecuteNeedsImplement {
-		t.Fatalf("HandoffProblem(execute, done, not implemented) = %q, want %q", got, ErrExecuteNeedsImplement)
-	}
-	if got := HandoffProblem(StageExecute, OutcomeBlocked, false); got != "" {
+	if got := HandoffProblem(Coding, StageExecute, OutcomeBlocked); got != "" {
 		t.Fatalf("HandoffProblem(execute, blocked) = %q, want empty", got)
 	}
-	if got := HandoffProblem(StageExecute, OutcomeDone, true); got != "" {
-		t.Fatalf("HandoffProblem(execute, done, implemented) = %q, want empty", got)
+	if got := HandoffProblem(Coding, StageExecute, OutcomeDone); got != "" {
+		t.Fatalf("HandoffProblem(execute, done) = %q, want empty", got)
 	}
 }
 

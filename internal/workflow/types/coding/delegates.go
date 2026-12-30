@@ -126,7 +126,7 @@ func (e *Engine) codeGraphOptions() codegraph.Options {
 }
 
 func (e *Engine) codeCwd() (string, error) {
-	marker, ok := e.liveMarker()
+	marker, ok := e.LiveMarker()
 	return inspect.CodeCwd(e.store, marker.ID, ok)
 }
 
@@ -175,7 +175,7 @@ func (e *Engine) workflowDelta(ctx context.Context, raw json.RawMessage) (adapte
 		Kept:         e.keeper(),
 		GraphOptions: e.codeGraphOptions(),
 		LiveRun: func() (string, bool) {
-			marker, live := e.liveMarker()
+			marker, live := e.LiveMarker()
 			return marker.ID, live
 		},
 		NoStage:   ErrNoActiveStage,
@@ -188,7 +188,7 @@ func (e *Engine) workflowDelta(ctx context.Context, raw json.RawMessage) (adapte
 func (e *Engine) keeper() kept.Keeper { return kept.Keeper{Host: e.host, Store: e.store} }
 
 func (e *Engine) Changed(ctx context.Context, ev adapter.ToolCallEvent, files []string) ([]string, string) {
-	marker, gated := e.gatedMarker()
+	marker, gated := e.GatedMarker()
 	if !gated || len(files) == 0 || stageAccess.Leaves(access.Call{Stage: marker.Stage, Tool: ev.ToolName, Input: ev.Input}) {
 		return nil, ""
 	}
@@ -256,7 +256,7 @@ func (e *Engine) nativeVirtualProblem(marker spec.Marker, tool, path string) str
 }
 
 func (e *Engine) RunFiles() (string, fs.FS) {
-	marker, ok := e.liveMarker()
+	marker, ok := e.LiveMarker()
 	if !ok || e.store.FS == nil {
 		return "", nil
 	}
@@ -268,7 +268,7 @@ func (e *Engine) files() vfs.StoreFiles { return vfs.StoreFiles{Store: e.store} 
 func (e *Engine) ContainsVirtual(path string) bool { return vfs.Contains(e.store, path) }
 
 func (e *Engine) ReadVirtual(path string) ([]byte, error) {
-	marker, ok := e.liveMarker()
+	marker, ok := e.LiveMarker()
 	if !ok {
 		return nil, errors.New(ErrNoActiveStage)
 	}

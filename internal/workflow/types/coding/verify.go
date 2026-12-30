@@ -24,6 +24,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/approved"
@@ -140,8 +141,8 @@ func (e *Engine) verifyHandoff(ctx context.Context, marker spec.Marker, outcome 
 			if slices.Contains(st.Trails[trailVerifyReport], reportKey) || slices.Contains(st.Trails[trailVerifyTree], treeKey) {
 				return
 			}
-			addTrail(st, trailVerifyReport, reportKey)
-			addTrail(st, trailVerifyTree, treeKey)
+			engine.AddTrail(st, trailVerifyReport, reportKey)
+			engine.AddTrail(st, trailVerifyTree, treeKey)
 			fresh = true
 			returns = len(st.Trails[trailVerifyTree])
 			if strings.TrimSpace(prior) != "" {
@@ -417,7 +418,7 @@ func ReadChangeNote(store workflow.Store, path string) (string, error) {
 }
 
 func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
-	marker, live := e.liveMarker()
+	marker, live := e.LiveMarker()
 	if !live || marker.Stage != workflow.StageExecute {
 		return e.evidence.WorkflowCheck(ctx, raw)
 	}

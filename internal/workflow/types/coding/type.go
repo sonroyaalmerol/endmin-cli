@@ -10,6 +10,7 @@ package coding
 
 import (
 	"embed"
+	"encoding/json"
 	"io/fs"
 	"sync"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	codegraphtools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
@@ -38,9 +40,25 @@ import (
 // Name identifies the coding workflow in settings and run state.
 const Name = "coding"
 
+// Title names it to the user.
+const Title = "Coding"
+
+// What the stage engine reports, for the callers of this package.
 const (
-	ToolWorkflowControl  = "workflow_control"
-	ToolWorkflowHandoff  = "workflow_handoff"
+	EventOutputRejected = engine.EventOutputRejected
+	EventOutputAccepted = engine.EventOutputAccepted
+)
+
+type (
+	OutputRejectedData = engine.OutputRejectedData
+	OutputAcceptedData = engine.OutputAcceptedData
+	RecoveryData       = engine.RecoveryData
+	TransitionData     = engine.TransitionData
+)
+
+const (
+	ToolWorkflowControl  = engine.ToolControl
+	ToolWorkflowHandoff  = engine.ToolHandoff
 	ToolWorkflowCheck    = "workflow_check"
 	ToolWorkflowEvidence = "workflow_evidence"
 	ToolWorkflowDelta    = "workflow_delta"
@@ -49,20 +67,14 @@ const (
 	ToolWorkflowEvidenceLabel = "Read workflow evidence"
 	ToolWorkflowDeltaLabel    = "Show changes since a check or review"
 
-	CmdWorkflow      = "workflow"
-	CmdWorkflowBegin = "workflow-begin"
-	CmdWorkflowNext  = "workflow-next"
+	CmdWorkflow      = engine.CmdStart
+	CmdWorkflowBegin = engine.CmdBegin
+	CmdWorkflowNext  = engine.CmdNext
 
-	SourceExtension   = "extension"
 	SourceInteractive = "interactive"
 	DeliverAsSteer    = "steer"
-	StopReasonError   = "error"
-	StopReasonAborted = "aborted"
-
-	BeginInherit     = "--inherit"
-	BeginCommand     = "/workflow-begin --inherit"
-	DispatchWorkflow = "/workflow"
-	NextAuto         = "/workflow-next --auto"
+	StopReasonError   = engine.StopReasonError
+	StopReasonAborted = engine.StopReasonAborted
 
 	gitProbeTimeout = 2500 * time.Millisecond
 	gitProbeBuffer  = 4096
@@ -71,54 +83,21 @@ const (
 const (
 	ErrUnknownToolFmt    = "unknown tool %q"
 	ErrUnknownCommandFmt = "unknown command %q"
-	ErrInvalidStageFmt   = "unknown stage %q"
 
-	ErrStageAlreadyActive     = "A workflow stage is already active here; use workflow_control to change course."
-	ErrWorkflowQueued         = "A workflow is already queued."
-	ErrTaskInvalid            = "The workflow requires a nonempty task."
 	ErrRecoveryUncommittedFmt = "Not saved: this recovery pass follows an Execute that did not finish, and the run's %d changed files are not committed yet. Hand off advance, or fast with a ## Plan, so Execute can finish them and commit."
 	ErrBlockedWithCommits     = "Not saved: outcome blocked commits nothing, yet this handoff lists commits under ## Commits. If the change is complete and its checks pass, hand off done; if the approach cannot work, drop ## Commits and give the evidence under Remaining risks."
-	NeedsContextFmt           = "Starting at %s needs context: the findings and decisions it relies on."
+	NeedsContextFmt           = engine.NeedsContextFmt
 	ErrNoGitHead              = "This workspace has no Git HEAD for the workflow; handle the request directly instead."
-	NotifyNotStartedFmt       = "%s session was not started. Task saved in %s."
 
-	NotifyInheritFailedFmt = "Could not inherit %s/%s. No prompt was sent. Choose a model with /model; your next message starts the stage."
-	NotifyCouldNotStartFmt = "Could not start stage: %s"
-	NotifyCannotAdvanceFmt = "Cannot advance the workflow: %s"
-	NotifySwitchingFmt     = "Switching to %s as requested."
-	NotifyPausedFmt        = "The workflow paused after %s. Your next message continues it."
-	NotifyCompleteFmt      = "Workflow complete: %s"
 	NotifyNoImplementerFmt = "Execute is blocked: no implementation model could run: %s. Set one up or wait until one is free; your next message starts another recovery pass."
-	NotifyEscalatedFmt     = "The workflow is still blocked and the tree has not changed since the last recovery pass: %s. Your next message is kept as guidance for every later stage and starts another recovery pass."
-	NotifyRecoveryFmt      = "%s was blocked. Starting recovery pass %d in Research."
-	NotifyModelStoppedFmt  = "The model stopped %s with an error. Your next message continues the stage."
-	NotifyCannotResumeFmt  = "Cannot resume the workflow: %s"
-	NotifyResumeReadFmt    = "Could not read the workflow state on resume: %s"
-	NotifyResumeRestartFmt = "Restarting %s of %s in a new agent session."
+	NotifyEscalatedFmt     = engine.NotifyEscalatedFmt
 	NotifyMemoryJournalFmt = "Could not record this run in persistent memory: %s"
 
-	NextOperator = "/workflow-next"
-	BeginStage   = "/workflow-begin"
-
-	ErrNoActiveStage     = evidence.ErrNoActiveStage
-	ErrNoStageActive     = "No workflow stage is active."
-	ReplyPausingFmt      = "The workflow will pause after %s."
-	ReplyResumingNow     = "Resuming; endmin continues when this turn settles. Stop now."
-	ReplyResumed         = "Resumed; finish this stage normally."
-	ReplyStopped         = "Workflow stopped. All tools are available again; continue the conversation normally."
-	RedoNoteFmt          = "- %s\n"
-	ExecuteRecordFmt     = "\n## What Execute left in the project\n\n%s\n"
-	ReplySwitchingFmt    = "Switching to %s when this turn settles. Stop now."
-	ReplyHandoffSavedFmt = "Handoff saved: %s. Stop now; endmin applies outcome \"%s\" automatically when this turn settles."
+	ErrNoActiveStage = evidence.ErrNoActiveStage
+	ExecuteRecordFmt = "\n## What Execute left in the project\n\n%s\n"
 )
 
 var ImplementerBuiltins = implement.ImplementerBuiltins
-
-type repairRecord struct {
-	ID      *string `json:"id"`
-	Stage   *int    `json:"stage"`
-	Attempt *int    `json:"attempt"`
-}
 
 type ImplementParams = implement.ImplementParams
 
@@ -400,7 +379,7 @@ func Type() adapter.Type {
 	return adapter.Type{
 		Name:         Name,
 		Lead:         spec.CodingOrchestrator,
-		Title:        "Coding",
+		Title:        Title,
 		Description:  "Changes to software in a Git repository: features, bug fixes, refactors, tests, and reviews or audits of code. Not the configuration of live systems kept in Git, such as GitOps manifests and Helm values: that is ops.",
 		Prompt:       prompt.Join(routingPrompt.Text(), codecheck.Rules.Text(), principles.Rules(principles.ForLeads), prosecheck.WriterRules()),
 		Contracts:    Contracts(),
@@ -439,6 +418,16 @@ func Type() adapter.Type {
 }
 
 var _ adapter.Driver = (*Engine)(nil)
+
+// HandoffSchema is the parameters of the handoff tool in a stage.
+func HandoffSchema(stage int) (json.RawMessage, bool) {
+	if !workflow.ValidStage(stage) {
+		return nil, false
+	}
+	return engine.HandoffSchema(workflow.Stages[stage].Schema.OutcomeEnum()), true
+}
+
+func stageName(stage int) string { return workflow.Coding.Name(stage) }
 
 // Entries are the stages a coding run can start at.
 var Entries = entries()

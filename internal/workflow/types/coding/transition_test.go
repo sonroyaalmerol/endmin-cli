@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/engine"
 )
 
 func TestBlockedWithoutAnImplementerGoesToTheUser(t *testing.T) {
@@ -20,7 +21,7 @@ func TestBlockedWithoutAnImplementerGoesToTheUser(t *testing.T) {
 		{"no model to run escalates", workflow.StageExecute, noModel, false, workflow.TransitionEscalate},
 		{"the user's word after escalation recovers", workflow.StageExecute, noModel, true, workflow.TransitionRecover},
 	} {
-		if got := runTransition(c.stage, c.saved, true, c.override).Kind; got != c.want {
+		if got := engine.Route(workflow.Coding, safeguards{}, c.stage, c.saved, true, c.override).Kind; got != c.want {
 			t.Errorf("%s: kind = %v, want %v", c.name, got, c.want)
 		}
 	}

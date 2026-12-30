@@ -70,8 +70,9 @@ var Coding = flow.Must(research.Name,
 	},
 	flow.Stage{
 		Name: execute.Name, Label: execute.Label, Artifact: execute.Artifact, Contract: execute.Contract,
-		Starts: "the change is concrete enough to make now",
-		Routes: map[Outcome]string{OutcomeDone: flow.End, OutcomeBlocked: flow.Recover},
+		Starts:   "the change is concrete enough to make now",
+		Routes:   map[Outcome]string{OutcomeDone: flow.End, OutcomeBlocked: flow.Recover},
+		AllTools: true,
 	},
 )
 
@@ -140,6 +141,8 @@ const (
 	TransitionFinish   TransitionKind = "finish"
 	TransitionRecover  TransitionKind = "recover"
 	TransitionEscalate TransitionKind = "escalate"
+	// TransitionJump is a move the model or the user asked for.
+	TransitionJump TransitionKind = "jump"
 )
 
 type Transition struct {
@@ -168,30 +171,27 @@ func ValidRunID(id string) bool {
 	return runIDPattern.MatchString(id)
 }
 
-func PlanTransition(stage int, outcome Outcome, progressed, override bool) Transition {
+// PlanTransition is where a workflow goes from a stage that ended.
+func PlanTransition(def *flow.Definition, stage int, outcome Outcome, progressed, override bool) Transition {
 	if outcome == OutcomeBlocked {
 		if progressed || override {
 			return Transition{Kind: TransitionRecover}
 		}
 		return Transition{Kind: TransitionEscalate}
 	}
-	if next, ok := Coding.Next(stage, outcome); ok {
+	if next, ok := def.Next(stage, outcome); ok {
 		return Transition{Kind: TransitionAdvance, Stage: next}
 	}
 	return Transition{Kind: TransitionFinish}
 }
 
-// HandoffProblem is what keeps a handoff from being saved. implemented says
-// the implementation worker ran, or that the run changed no project file and
-// so had nothing for it to do.
-func HandoffProblem(stage int, outcome Outcome, implemented bool) string {
-	if outcome == OutcomeFast && !Coding.Has(stage, outcome) {
+// HandoffProblem is why a stage of the workflow cannot end with the outcome.
+func HandoffProblem(def *flow.Definition, stage int, outcome Outcome) string {
+	switch {
+	case def.Has(stage, outcome):
+	case outcome == OutcomeFast:
 		return ErrFastResearchOnly
-	}
-	if stage == StageExecute && outcome != OutcomeBlocked && !implemented {
-		return ErrExecuteNeedsImplement
-	}
-	if outcome == OutcomeDone && !Coding.Has(stage, outcome) {
+	case outcome == OutcomeDone:
 		return ErrMidStageCannotEnd
 	}
 	return ""

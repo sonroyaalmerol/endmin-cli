@@ -23,13 +23,14 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/checks"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/engine"
 )
 
 const (
 	EventCheckStarted      = "check_started"
 	EventCheckFinished     = "check_finished"
 	EventEvidence          = "evidence_report"
-	ErrNoActiveStage       = "No active workflow stage here. For new work use workflow_start."
+	ErrNoActiveStage       = engine.ErrNoActiveStage
 	ErrCheckScope          = "scope must be impacted or all."
 	ErrProjectChecksDenied = "Project checks from .endmin/checks.json need an approval and none was recorded; run workflow_check in Execute."
 	ErrChecksDisabled      = "Evidence checks are disabled by the evidence.enabled config."

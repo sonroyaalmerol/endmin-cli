@@ -45,6 +45,8 @@ var layers = map[string][]string{
 	"internal/workflow/types/coding/inspect": {"internal/agent", "core"},
 	"internal/workflow/types/coding/scope":   {"internal/agent", "core"},
 	"internal/workflow/tools":                {"internal/workflow/types"},
+	"internal/workflow/flow":                 {"internal/workflow", "internal/llm", "internal/agent", "core"},
+	"internal/workflow/engine":               {"internal/workflow/types", "internal/workflow/worker", "internal/llm", "internal/agent", "core"},
 	"internal/workflow/worker":               {"internal/workflow/types"},
 	"core":                                   {"internal/ui/app", "internal/ui/daemon", "internal/ui/tui", "internal/ui/web"},
 	"internal/ui/app":                        {"internal/ui/daemon", "internal/ui/tui", "internal/ui/web"},
