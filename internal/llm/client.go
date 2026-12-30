@@ -9,13 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget/output"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/wire"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io"
 	"net/http"
 	"net/url"
@@ -24,6 +17,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget/output"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/wire"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -449,22 +450,33 @@ func (c *Client) completeSighted(ctx context.Context, req ChatRequest) (ChatResp
 }
 
 func (c *Client) complete(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+	return c.persist(ctx, req, false, func(prepared preparedRequest, _ time.Time) (ChatResponse, time.Duration, bool, time.Duration, error) {
+		response, retry, delay, err := c.attempt(ctx, prepared)
+		return response, 0, retry, delay, err
+	})
+}
+
+// persist makes a request until it is answered or trying again cannot help.
+// try gives the answer, the time to its first token, and whether and after
+// how long a failed attempt may be repeated.
+func (c *Client) persist(ctx context.Context, req ChatRequest, stream bool, try func(prepared preparedRequest, started time.Time) (ChatResponse, time.Duration, bool, time.Duration, error)) (ChatResponse, error) {
 	req.Messages = gateMessages(ctx, c.Gate, req.Model, req.Messages)
-	prepared, err := c.prepare(ctx, req, false)
+	prepared, err := c.prepare(ctx, req, stream)
 	if err != nil {
 		return ChatResponse{}, err
 	}
 	started := time.Now()
 	recorder := metrics.OrNop(c.Metrics)
 	var last error
+	var lastTTFT time.Duration
 	recoveredVersion := false
 	for attempt := 0; ; {
-		response, retry, delay, err := c.attempt(ctx, prepared)
+		response, ttft, retry, delay, err := try(prepared, started)
 		if err == nil {
-			recorder.RecordCall(ctx, callRecord(req, response, started, 0))
+			recorder.RecordCall(ctx, callRecord(req, response, started, ttft))
 			return response, nil
 		}
-		last = err
+		last, lastTTFT = err, ttft
 		if floor, ok := claudeCodeVersionRefusal(prepared, err); ok {
 			// A version refusal is deterministic, so retry once with the
 			// required version without waiting, spending retries or recording
@@ -474,7 +486,7 @@ func (c *Client) complete(ctx context.Context, req ChatRequest) (ChatResponse, e
 				break
 			}
 			recoveredVersion = true
-			prepared, err = c.recoverVersion(ctx, req, false, floor, last)
+			prepared, err = c.recoverVersion(ctx, req, stream, floor, last)
 			if err != nil {
 				last = err
 				break
@@ -494,7 +506,7 @@ func (c *Client) complete(ctx context.Context, req ChatRequest) (ChatResponse, e
 		}
 		attempt++
 	}
-	recorder.RecordCall(ctx, failedCallRecord(req, prepared, last, started, 0))
+	recorder.RecordCall(ctx, failedCallRecord(req, prepared, last, started, lastTTFT))
 	return ChatResponse{}, last
 }
 
@@ -667,21 +679,7 @@ func (c *Client) wait(ctx context.Context, delay time.Duration) error {
 	if c.Wait != nil {
 		return c.Wait(ctx, delay)
 	}
-	return waitFor(ctx, delay)
-}
-
-func waitFor(ctx context.Context, delay time.Duration) error {
-	if delay <= 0 {
-		return ctx.Err()
-	}
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
+	return base.Sleep(ctx, delay)
 }
 
 func backoff(attempt int) time.Duration {

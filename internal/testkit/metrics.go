@@ -21,102 +21,77 @@ type MetricsRecorder struct {
 	scopes      []metrics.CallScope
 }
 
-func (m *MetricsRecorder) recordScope(ctx context.Context) {
+func record[T any](ctx context.Context, m *MetricsRecorder, list *[]T, r T) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.scopes = append(m.scopes, metrics.ScopeFromContext(ctx))
+	if list != nil {
+		*list = append(*list, r)
+	}
+}
+
+func recorded[T any](m *MetricsRecorder, list *[]T) []T {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(*list)
 }
 
 func (m *MetricsRecorder) RecordCall(ctx context.Context, r metrics.CallRecord) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.recordScope(ctx)
-	m.calls = append(m.calls, r)
+	record(ctx, m, &m.calls, r)
 }
 
 func (m *MetricsRecorder) RecordRetry(ctx context.Context, r metrics.RetryRecord) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.recordScope(ctx)
-	m.retries = append(m.retries, r)
+	record(ctx, m, &m.retries, r)
 }
 
 func (m *MetricsRecorder) RecordFailover(ctx context.Context, r metrics.FailoverRecord) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.recordScope(ctx)
-	m.failover = append(m.failover, r)
+	record(ctx, m, &m.failover, r)
 }
 
 func (m *MetricsRecorder) RecordCompaction(ctx context.Context, r metrics.CompactionRecord) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.recordScope(ctx)
-	m.compactions = append(m.compactions, r)
+	record(ctx, m, &m.compactions, r)
 }
 
 func (m *MetricsRecorder) RecordToolCall(ctx context.Context, r metrics.ToolRecord) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.recordScope(ctx)
-	m.tools = append(m.tools, r)
+	record(ctx, m, &m.tools, r)
 }
 
-func (m *MetricsRecorder) RecordCacheTransition(ctx context.Context, _ metrics.CacheTransition) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.recordScope(ctx)
+func (m *MetricsRecorder) RecordCacheTransition(ctx context.Context, r metrics.CacheTransition) {
+	record(ctx, m, nil, r)
 }
 
 func (m *MetricsRecorder) RecordEvent(ctx context.Context, r metrics.HarnessEvent) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.recordScope(ctx)
-	m.events = append(m.events, r)
+	record(ctx, m, &m.events, r)
 }
 
-func (m *MetricsRecorder) RecordRunInfo(ctx context.Context, _ metrics.RunInfo) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.recordScope(ctx)
+func (m *MetricsRecorder) RecordRunInfo(ctx context.Context, r metrics.RunInfo) {
+	record(ctx, m, nil, r)
 }
 
 func (m *MetricsRecorder) EventRecords() []metrics.HarnessEvent {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.events)
+	return recorded(m, &m.events)
 }
 
 func (m *MetricsRecorder) CompactionRecords() []metrics.CompactionRecord {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.compactions)
+	return recorded(m, &m.compactions)
 }
 
 func (m *MetricsRecorder) ToolRecords() []metrics.ToolRecord {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.tools)
+	return recorded(m, &m.tools)
 }
 
 func (m *MetricsRecorder) ScopeRecords() []metrics.CallScope {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.scopes)
+	return recorded(m, &m.scopes)
 }
 
 func (m *MetricsRecorder) CallRecords() []metrics.CallRecord {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.calls)
+	return recorded(m, &m.calls)
 }
 
 func (m *MetricsRecorder) RetryRecords() []metrics.RetryRecord {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.retries)
+	return recorded(m, &m.retries)
 }
 
 func (m *MetricsRecorder) FailoverRecords() []metrics.FailoverRecord {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.failover)
+	return recorded(m, &m.failover)
 }

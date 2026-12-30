@@ -16,7 +16,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/wire"
 )
 
@@ -130,55 +129,9 @@ func (c *Client) Stream(ctx context.Context, req ChatRequest, onDelta func(Delta
 }
 
 func (c *Client) stream(ctx context.Context, req ChatRequest, onDelta func(Delta)) (ChatResponse, error) {
-	req.Messages = gateMessages(ctx, c.Gate, req.Model, req.Messages)
-	prepared, err := c.prepare(ctx, req, true)
-	if err != nil {
-		return ChatResponse{}, err
-	}
-	started := time.Now()
-	recorder := metrics.OrNop(c.Metrics)
-	var last error
-	var lastTTFT time.Duration
-	recoveredVersion := false
-	for attempt := 0; ; {
-		response, ttft, retry, delay, err := c.streamAttempt(ctx, prepared, onDelta, started)
-		if err == nil {
-			recorder.RecordCall(ctx, callRecord(req, response, started, ttft))
-			return response, nil
-		}
-		last = err
-		lastTTFT = ttft
-		if floor, ok := claudeCodeVersionRefusal(prepared, err); ok {
-			// A version refusal is deterministic, so retry once with the
-			// required version without waiting, spending retries or recording
-			// a retry.
-			if recoveredVersion {
-				last = versionTooOldHint(err)
-				break
-			}
-			recoveredVersion = true
-			prepared, err = c.recoverVersion(ctx, req, true, floor, last)
-			if err != nil {
-				last = err
-				break
-			}
-			continue
-		}
-		if !retry || attempt >= maxRetries {
-			break
-		}
-		if delay <= 0 {
-			delay = backoff(attempt)
-		}
-		recorder.RecordRetry(ctx, retryRecord(req, last, attempt+1, delay))
-		if err := c.wait(ctx, delay); err != nil {
-			last = errors.Join(last, err)
-			break
-		}
-		attempt++
-	}
-	recorder.RecordCall(ctx, failedCallRecord(req, prepared, last, started, lastTTFT))
-	return ChatResponse{}, last
+	return c.persist(ctx, req, true, func(prepared preparedRequest, started time.Time) (ChatResponse, time.Duration, bool, time.Duration, error) {
+		return c.streamAttempt(ctx, prepared, onDelta, started)
+	})
 }
 
 func (c *Client) streamAttempt(ctx context.Context, prepared preparedRequest, onDelta func(Delta), started time.Time) (ChatResponse, time.Duration, bool, time.Duration, error) {

@@ -96,12 +96,12 @@ func WrapRecorder(base metrics.Recorder, tp trace.TracerProvider) metrics.Record
 	if existing, ok := base.(spanRecorder); ok && existing.tp == tp {
 		return base
 	}
-	return spanRecorder{base: metrics.OrNop(base), tp: tp}
+	return spanRecorder{Recorder: metrics.OrNop(base), tp: tp}
 }
 
 type spanRecorder struct {
-	base metrics.Recorder
-	tp   trace.TracerProvider
+	metrics.Recorder
+	tp trace.TracerProvider
 }
 
 type callPricer interface {
@@ -109,10 +109,10 @@ type callPricer interface {
 }
 
 func (r spanRecorder) RecordCall(ctx context.Context, rec metrics.CallRecord) {
-	r.base.RecordCall(ctx, rec)
+	r.Recorder.RecordCall(ctx, rec)
 	cost, priced := rec.Cost, rec.Cost != (spec.CostBreakdown{})
 	if !priced {
-		if pricer, ok := r.base.(callPricer); ok {
+		if pricer, ok := r.Recorder.(callPricer); ok {
 			cost, priced = pricer.EstimateCallCost(rec)
 		}
 	}
@@ -147,20 +147,8 @@ func (r spanRecorder) RecordCall(ctx context.Context, rec metrics.CallRecord) {
 	span.End(trace.WithTimestamp(now))
 }
 
-func (r spanRecorder) RecordRetry(ctx context.Context, rec metrics.RetryRecord) {
-	r.base.RecordRetry(ctx, rec)
-}
-
-func (r spanRecorder) RecordFailover(ctx context.Context, rec metrics.FailoverRecord) {
-	r.base.RecordFailover(ctx, rec)
-}
-
-func (r spanRecorder) RecordCompaction(ctx context.Context, rec metrics.CompactionRecord) {
-	r.base.RecordCompaction(ctx, rec)
-}
-
 func (r spanRecorder) RecordToolCall(ctx context.Context, rec metrics.ToolRecord) {
-	r.base.RecordToolCall(ctx, rec)
+	r.Recorder.RecordToolCall(ctx, rec)
 	now := time.Now()
 	_, span := tracer(r.tp).Start(ctx, operationExecuteTool+" "+rec.Name,
 		trace.WithTimestamp(now.Add(-rec.Duration)),
@@ -175,18 +163,6 @@ func (r spanRecorder) RecordToolCall(ctx context.Context, rec metrics.ToolRecord
 		span.SetStatus(codes.Error, rec.Status)
 	}
 	span.End(trace.WithTimestamp(now))
-}
-
-func (r spanRecorder) RecordCacheTransition(ctx context.Context, rec metrics.CacheTransition) {
-	r.base.RecordCacheTransition(ctx, rec)
-}
-
-func (r spanRecorder) RecordEvent(ctx context.Context, rec metrics.HarnessEvent) {
-	r.base.RecordEvent(ctx, rec)
-}
-
-func (r spanRecorder) RecordRunInfo(ctx context.Context, rec metrics.RunInfo) {
-	r.base.RecordRunInfo(ctx, rec)
 }
 
 func tracer(tp trace.TracerProvider) trace.Tracer {
