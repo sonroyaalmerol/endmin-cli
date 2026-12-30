@@ -657,7 +657,7 @@ func TestSearchDDG(t *testing.T) {
 func TestSearchDDGCapsCount(t *testing.T) {
 	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		_, _ = fmt.Fprint(w, `<a class="result__a" href="https://a.test/">A</a><a class="result__snippet">a</a><a class="result__a" href="https://b.test/">B</a><a class="result__snippet">b</a><a class="result__a" href="https://c.test/">C</a><a class="result__snippet">c</a><a class="result__a" href="https://d.test/">D</a><a class="result__snippet">d</a>`)
+		_, _ = fmt.Fprint(w, `<div class="result"><a class="result__a" href="https://a.test/">A</a><a class="result__snippet">a</a></div><div class="result"><a class="result__a" href="https://b.test/">B</a><a class="result__snippet">b</a></div><div class="result"><a class="result__a" href="https://c.test/">C</a><a class="result__snippet">c</a></div><div class="result"><a class="result__a" href="https://d.test/">D</a><a class="result__snippet">d</a></div>`)
 	})
 	client := toolloop.NewWebClient()
 	client.DDGURL = server.URL

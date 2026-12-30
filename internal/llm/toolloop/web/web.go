@@ -2,20 +2,25 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/JohannesKaufmann/html-to-markdown/v2/converter"
+	htmlbase "github.com/JohannesKaufmann/html-to-markdown/v2/plugin/base"
+	"github.com/JohannesKaufmann/html-to-markdown/v2/plugin/commonmark"
+	"github.com/JohannesKaufmann/html-to-markdown/v2/plugin/table"
+	"github.com/PuerkitoBio/goquery"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/tooldef"
@@ -38,18 +43,11 @@ var (
 	ErrWebStatus     = errors.New("web: the server returned an unexpected status")
 	ErrWebEmptyQuery = errors.New("web: the search query is empty")
 	ErrWebNoResults  = errors.New("web: the search returned no results")
-
-	scriptPattern  = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	stylePattern   = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	tagPattern     = regexp.MustCompile(`(?s)<[^>]*>`)
-	spacePattern   = regexp.MustCompile(`[ \t\r\f\v]+`)
-	linkPattern    = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
-	snippetPattern = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>`)
 )
 
 var (
 	webSearchDescription = prompt.New("toolloop/web_search", `Search the web and return numbered titles, URLs and snippets. Uses Brave when {{.BraveKeyEnv}} is set, otherwise keyless DuckDuckGo HTML.`, "BraveKeyEnv")
-	webFetchDescription  = prompt.New("toolloop/fetch_content", `Fetch an http or https URL and return it as text. HTML is reduced to readable text.`)
+	webFetchDescription  = prompt.New("toolloop/fetch_content", `Fetch an http or https URL and return it as text. HTML comes back as Markdown, with its links.`)
 )
 
 type WebClient struct {
@@ -163,7 +161,9 @@ func (c *WebClient) Fetch(ctx context.Context, rawURL string) (text string, err 
 	}
 	text = string(body)
 	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "html") {
-		text = cleanHTML(text)
+		if text, err = readable(ctx, body, resp.Request.URL); err != nil {
+			return "", err
+		}
 	}
 	return c.trim(text), nil
 }
@@ -231,7 +231,7 @@ func (c *WebClient) braveSearch(ctx context.Context, query string, count int) (o
 	}
 	results := make([]searchResult, 0, len(payload.Web.Results))
 	for _, item := range payload.Web.Results {
-		results = append(results, searchResult{Title: cleanText(item.Title), URL: item.URL, Snippet: cleanText(item.Description)})
+		results = append(results, searchResult{Title: plainText(item.Title), URL: item.URL, Snippet: plainText(item.Description)})
 	}
 	return formatResults(results)
 }
@@ -256,7 +256,10 @@ func (c *WebClient) ddgSearch(ctx context.Context, query string, count int) (str
 	if err != nil {
 		return "", err
 	}
-	results := parseDDG(body)
+	results, err := parseDDG(body)
+	if err != nil {
+		return "", err
+	}
 	if len(results) > count {
 		results = results[:count]
 	}
@@ -337,26 +340,24 @@ func formatResults(results []searchResult) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-func parseDDG(data []byte) []searchResult {
-	links := linkPattern.FindAllSubmatch(data, -1)
-	snippets := snippetPattern.FindAllSubmatch(data, -1)
-	results := make([]searchResult, 0, len(links))
-	for index, link := range links {
-		snippet := ""
-		if index < len(snippets) {
-			snippet = cleanText(string(snippets[index][1]))
-		}
-		results = append(results, searchResult{
-			Title:   cleanText(string(link[2])),
-			URL:     decodeDDG(string(link[1])),
-			Snippet: snippet,
-		})
+func parseDDG(data []byte) ([]searchResult, error) {
+	page, err := goquery.NewDocumentFromReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
 	}
-	return results
+	var results []searchResult
+	page.Find("a.result__a[href]").Each(func(_ int, link *goquery.Selection) {
+		results = append(results, searchResult{
+			Title:   words(link),
+			URL:     decodeDDG(link.AttrOr("href", "")),
+			Snippet: words(link.Closest(".result").Find(".result__snippet").First()),
+		})
+	})
+	return results, nil
 }
 
 func decodeDDG(href string) string {
-	raw := html.UnescapeString(strings.TrimSpace(href))
+	raw := strings.TrimSpace(href)
 	if strings.HasPrefix(raw, "//") {
 		raw = "https:" + raw
 	}
@@ -370,24 +371,36 @@ func decodeDDG(href string) string {
 	return raw
 }
 
-func cleanText(text string) string {
-	stripped := tagPattern.ReplaceAllString(text, " ")
-	unescaped := html.UnescapeString(stripped)
-	return strings.TrimSpace(spacePattern.ReplaceAllString(unescaped, " "))
+func words(s *goquery.Selection) string {
+	return strings.Join(strings.Fields(s.Text()), " ")
 }
 
-func cleanHTML(text string) string {
-	text = scriptPattern.ReplaceAllString(text, " ")
-	text = stylePattern.ReplaceAllString(text, " ")
-	text = tagPattern.ReplaceAllString(text, " ")
-	text = html.UnescapeString(text)
-	lines := make([]string, 0, 64)
-	for line := range strings.SplitSeq(text, "\n") {
-		line = strings.TrimSpace(spacePattern.ReplaceAllString(line, " "))
-		if line == "" {
-			continue
-		}
-		lines = append(lines, line)
+// plainText is text without the markup a search engine puts in it.
+func plainText(text string) string {
+	fragment, err := goquery.NewDocumentFromReader(strings.NewReader(text))
+	if err != nil {
+		return text
 	}
-	return strings.Join(lines, "\n")
+	return words(fragment.Selection)
+}
+
+var markdown = converter.NewConverter(converter.WithPlugins(htmlbase.NewBasePlugin(), commonmark.NewCommonmarkPlugin(), table.NewTablePlugin()))
+
+// readable is a page as Markdown, with its links made absolute.
+func readable(ctx context.Context, body []byte, address *url.URL) (string, error) {
+	page, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	title := words(page.Find("head title").First())
+	// An inlined picture is a wall of base64 to a model.
+	page.Find(`svg, img[src^="data:"]`).Remove()
+	text, err := markdown.ConvertNode(page.Nodes[0], converter.WithContext(ctx), converter.WithDomain(address.String()))
+	if err != nil {
+		return "", err
+	}
+	if title == "" {
+		return string(text), nil
+	}
+	return title + "\n\n" + string(text), nil
 }
