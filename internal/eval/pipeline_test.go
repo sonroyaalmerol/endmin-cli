@@ -51,10 +51,11 @@ func (v variant) config(models spec.ModelConfig) spec.ModelConfig {
 	lead := models.Roles[spec.CodingOrchestrator]
 	models.Roles = maps.Clone(models.Roles)
 	for _, role := range spec.AllRoles {
-		if role != spec.Reviewer && role != spec.PassReviewer {
+		if role != spec.Reviewer {
 			models.Roles[role] = lead
 		}
 	}
+	delete(models.Roles, spec.PassReviewer)
 	return models
 }
 
