@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -47,7 +49,7 @@ func TestForcedCompactionKeepsTheTaskAndFitsTheWindow(t *testing.T) {
 	in.metrics = recorder
 	model.script(func(turn int, _ chatRequest) string { return readEveryLog(turn) })
 	result, err := implementTask(t.Context(), in)
-	testkit.Must(t, err)
+	must.OK(t, err)
 	if !result.OK || len(recorder.CompactionRecords()) == 0 {
 		t.Fatalf("result = %+v with %d compactions, want an accepted report after at least one", result, len(recorder.CompactionRecords()))
 	}
@@ -75,7 +77,7 @@ func TestRepeatedCompactionKeepsTheTask(t *testing.T) {
 		return testkit.LLMSubmit(doneReport, "done")
 	})
 	result, err := implementTask(t.Context(), in)
-	testkit.Must(t, err)
+	must.OK(t, err)
 	if compactions := len(recorder.CompactionRecords()); !result.OK || compactions < 2 {
 		t.Fatalf("result = %+v with %d compactions, want an accepted report after several", result, compactions)
 	}

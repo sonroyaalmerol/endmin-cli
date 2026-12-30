@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
@@ -57,9 +59,7 @@ func newEnvWith(t *testing.T, script testkit.Script, d app.Daemon) *env {
 	t.Helper()
 	agentDir := t.TempDir()
 	store, err := settings.Open(agentDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	starter := testkit.NewACPHost()
 	starter.SetScript(script)
@@ -73,10 +73,8 @@ func newEnvWith(t *testing.T, script testkit.Script, d app.Daemon) *env {
 func (e *env) boot(t *testing.T) {
 	t.Helper()
 	c, err := core.New(core.WithAgentDir(e.dir), core.WithStarter(e.starter.Starter()), core.WithSettings(e.store), core.WithRunStore(),
-		core.WithLogger(slog.New(slog.DiscardHandler)), core.WithCancelGrace(500*time.Millisecond))
-	if err != nil {
-		t.Fatal(err)
-	}
+		core.WithLogger(slog.New(slog.DiscardHandler)), core.WithCancelGrace(100*time.Millisecond))
+	must.OK(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	screens := app.NewScreens(ctx, app.Options{
 		Backend: app.CoreBackend(c), Config: settings.NewConfigService(e.store, e.dir, t.TempDir(), nil), Metrics: app.CoreMetrics(c),
@@ -142,9 +140,7 @@ func (e *env) client(t *testing.T) *client.Client {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	c, err := client.Dial(ctx, client.Options{Dial: e.dial, Name: "test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = c.Close() })
 	return c
 }
@@ -241,6 +237,7 @@ func (e *env) runs() []*core.Run {
 }
 
 func TestEachFrontendHasItsOwnScreen(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"Look", "ing"}})
 	folder := testkit.GitRepo(t)
 	one, two := e.page(t, e.client(t), view.Begin{Cwd: folder}), e.page(t, e.client(t), view.Begin{Cwd: folder})
@@ -264,6 +261,7 @@ func TestEachFrontendHasItsOwnScreen(t *testing.T) {
 }
 
 func TestALinkThatDropsPicksUpWhereItLeftOff(t *testing.T) {
+	t.Parallel()
 	chunks := make([]string, 200)
 	var want strings.Builder
 	for i := range chunks {
@@ -301,27 +299,20 @@ func TestALinkThatDropsPicksUpWhereItLeftOff(t *testing.T) {
 }
 
 func TestADaemonOfAnotherReleaseSaysSoAndStillStops(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, testkit.Script{})
 	nc, err := e.dial(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	defer func() { _ = nc.Close() }()
 	params, err := wire.Marshal(wire.HelloParams{Version: wire.Version + 1, Client: "future"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	frame, err := wire.Marshal(wire.Frame{ID: 1, Method: wire.Hello, Params: params})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if _, err := nc.Write(frame); err != nil {
 		t.Fatal(err)
 	}
 	var reply wire.Frame
-	if err := wire.NewDecoder(nc).Decode(&reply); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, wire.NewDecoder(nc).Decode(&reply))
 	if reply.Error == nil || !errors.Is(reply.Error, wire.ErrVersion) {
 		t.Fatalf("reply to a hello of another version = %+v, want ErrVersion", reply.Error)
 	}
@@ -335,15 +326,14 @@ func TestADaemonOfAnotherReleaseSaysSoAndStillStops(t *testing.T) {
 		once.Do(func() { conn, err = e.dial(ctx) })
 		return conn, err
 	}
-	if err := client.Stop(ctx, dialOnce); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, client.Stop(ctx, dialOnce))
 	if !e.stopped.Load() {
 		t.Fatal("stop without a hello did not stop the daemon")
 	}
 }
 
 func TestAFloodOverASlowLinkArrivesWhole(t *testing.T) {
+	t.Parallel()
 	chunks := make([]string, 1500)
 	var want strings.Builder
 	for i := range chunks {
@@ -358,19 +348,16 @@ func TestAFloodOverASlowLinkArrivesWhole(t *testing.T) {
 }
 
 func TestIdleRunsWithNobodyAttachedCloseAndStaySaved(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond})
-	if err := e.store.Set("daemon.idle_close", "1s"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.store.Set("daemon.idle_close", "1s"))
 	p := e.page(t, e.client(t), view.Begin{})
 	p.say("Watched")
 	p.until("the run", 10*time.Second, func() bool { return len(e.runs()) == 1 })
 	watched := e.runs()[0]
 	folder := testkit.GitRepo(t)
 	alone, err := e.core.StartRun(context.Background(), core.Task{Text: "Alone", Cwd: folder})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	testkit.WaitFor(t, 15*time.Second, func() bool {
 		_, err := e.core.Run(alone.ID())
 		return err != nil
@@ -388,6 +375,7 @@ func TestIdleRunsWithNobodyAttachedCloseAndStaySaved(t *testing.T) {
 }
 
 func TestAFrontendFollowsItsRunAcrossADaemonRestart(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"done"}})
 	p := e.page(t, e.client(t), view.Begin{})
 	p.say("Ship the parser rewrite")
@@ -406,6 +394,7 @@ func TestAFrontendFollowsItsRunAcrossADaemonRestart(t *testing.T) {
 }
 
 func TestJSONRPCIsOneMoreFrontend(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"Look", "ing"}})
 	c := e.client(t)
 	ctx := context.Background()
@@ -438,9 +427,7 @@ func TestJSONRPCIsOneMoreFrontend(t *testing.T) {
 		return nil
 	}
 	cwd, err := json.Marshal(testkit.GitRepo(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	send(`{"id":"1","type":"start_run","text":"Ship the parser rewrite","cwd":` + string(cwd) + `}`)
 	started := next(func(r map[string]any) bool { return r["command"] == "start_run" })
 	if started["success"] != true {
@@ -469,22 +456,16 @@ func TestJSONRPCIsOneMoreFrontend(t *testing.T) {
 		for lines.Scan() {
 		}
 	}()
-	if err := inW.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, inW.Close())
 	defer func() { <-drained }()
-	if err := <-served; err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, <-served)
 }
 
 // remoteClient links a frontend to the daemon over TCP, as another machine does.
 func (e *env) remoteClient(t *testing.T, name string) *client.Client {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	served := make(chan error, 1)
 	go func() { served <- e.server.ServeRemote(e.ctx, ln) }()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -493,14 +474,13 @@ func (e *env) remoteClient(t *testing.T, name string) *client.Client {
 		var d net.Dialer
 		return d.DialContext(ctx, "tcp", ln.Addr().String())
 	}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = c.Close() })
 	return c
 }
 
 func TestAFrontendOnAnotherMachineIsCompressedAndNotLocal(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"Look", "ing"}})
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -517,6 +497,7 @@ func TestAFrontendOnAnotherMachineIsCompressedAndNotLocal(t *testing.T) {
 }
 
 func TestWhatAFrontendSaidLastIsHeardWhenItLeaves(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"ok"}})
 	for i := range 5 {
 		c := e.client(t)
@@ -527,9 +508,7 @@ func TestWhatAFrontendSaidLastIsHeardWhenItLeaves(t *testing.T) {
 		p.say(fmt.Sprint("the last word ", i))
 		p.screen.Close()
 		start := time.Now()
-		if err := c.Close(); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, c.Close())
 		if took := time.Since(start); took > 30*time.Second {
 			t.Fatalf("leaving took %s", took)
 		}
@@ -564,6 +543,7 @@ func hasDialog(p *page, label string) bool {
 }
 
 func TestDaemonStopFromALocalConnectionAsksForConfirmation(t *testing.T) {
+	t.Parallel()
 	d := &fakeDaemon{}
 	e := newEnvWith(t, testkit.Script{}, d)
 	p := e.page(t, e.client(t), view.Begin{})
@@ -575,6 +555,7 @@ func TestDaemonStopFromALocalConnectionAsksForConfirmation(t *testing.T) {
 }
 
 func TestDaemonStopFromARemoteConnectionIsRefused(t *testing.T) {
+	t.Parallel()
 	d := &fakeDaemon{}
 	e := newEnvWith(t, testkit.Script{}, d)
 	p := e.page(t, e.remoteClient(t, "remote"), view.Begin{})

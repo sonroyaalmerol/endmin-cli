@@ -10,6 +10,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -22,27 +25,22 @@ import (
 func TestMain(m *testing.M) {
 	sandbox.Main()
 	gorun.Main()
+	fallbackWait = time.Millisecond
 	os.Exit(m.Run())
 }
 
 func bridgeScript(t *testing.T, host *Host, code string) string {
 	t.Helper()
 	args, err := json.Marshal(map[string]string{"code": code})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	result, err := newBridgeHandler(host).Call(t.Context(), toolloop.RunScriptToolName, args, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return result.Text
 }
 
 func TestBridgeScriptCallsWorkspaceAndBorrowedTools(t *testing.T) {
 	f := newFixture(t, nil)
-	if err := os.WriteFile(filepath.Join(f.host.Cwd(), "main.go"), []byte("package main\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(f.host.Cwd(), "main.go"), []byte("package main\n"), 0o600))
 	got := bridgeScript(t, f.host, `read, _, err := tool("read_file", "{\"path\":\"main.go\"}")
 if err != nil { panic(err) }
 _, _, err = tool("history", "{\"action\":\"sessions\"}")
@@ -65,17 +63,13 @@ fmt.Println(err)`)
 func TestBridgeScriptCallIsRefusedWithoutApproval(t *testing.T) {
 	f := newFixture(t, nil)
 	outside := filepath.Join(filepath.Dir(f.host.Cwd()), "outside.txt")
-	if err := os.WriteFile(outside, []byte("private-line\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(outside, []byte("private-line\n"), 0o600))
 	inRun(t, f.host, workflow.StagePlan)
 	asked := denyOutside(f.host)
 	got := bridgeScript(t, f.host, `out, _, err := tool("read_file", "{\"path\":\"../outside.txt\"}")
 fmt.Printf("%q %v", out, err)`)
 	resolved, err := filepath.EvalSymlinks(outside)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !slices.Equal(*asked, []string{resolved}) {
 		t.Fatalf("approval requests = %v, want one for %s", *asked, resolved)
 	}
@@ -113,20 +107,14 @@ fmt.Printf("%q %v", out, err)`
 
 func TestBridgeScriptCallRefusedByPreToolUseHookNeverRuns(t *testing.T) {
 	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	dir := t.TempDir()
 	config := filepath.Join(dir, "harness.json")
 	data, err := json.Marshal(map[string]map[string][][]string{"hooks": {
 		"PreToolUse": {{exe, "-test.run=^TestHarnessHelper$", "--", filepath.Join(dir, "hooks.log")}},
 	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(config, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, os.WriteFile(config, data, 0o600))
 	t.Setenv("ENDMIN_HARNESS", config)
 	f := newFixture(t, nil)
 	asked := denyOutside(f.host)
@@ -151,9 +139,7 @@ func TestBridgeScriptCallFillsSecretsAndRedactsTheOutput(t *testing.T) {
 	if _, ok := f.host.vault.Keep("service", "k3y-9fA2bC7d"); !ok {
 		t.Fatal("the vault did not keep the value the script's placeholder stands for")
 	}
-	if err := os.WriteFile(filepath.Join(f.host.Cwd(), "app.conf"), []byte("token = k3y-9fA2bC7d\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(f.host.Cwd(), "app.conf"), []byte("token = k3y-9fA2bC7d\n"), 0o600))
 	got := bridgeScript(t, f.host, `out, _, err := tool("grep_search", "{\"pattern\":\"{{sec" + "ret:service}}\"}")
 fmt.Println(strings.Contains(out, "token = {{sec" + "ret:service"), strings.Contains(out, "k3y-9f" + "A2bC7d"), err)`)
 	if !strings.Contains(got, "true false <nil>") {

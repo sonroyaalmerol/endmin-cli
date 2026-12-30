@@ -6,9 +6,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
@@ -71,9 +72,7 @@ func expectStatuses(t *testing.T, err error, want ...Status) *Failure {
 	for _, file := range failure.Files {
 		got = append(got, file.Status)
 	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("statuses = %q, want %q", got, want)
-	}
+	must.EqualSlices(t, got, want)
 	return failure
 }
 
@@ -94,18 +93,12 @@ func TestApplyWritesEveryFileAndKeepsLineEndingsAndMode(t *testing.T) {
 	p := newProject(t, "a.txt")
 	p.put("crlf.txt", "old\r\nline\r\n")
 	info, err := os.Stat(filepath.Join(p.root, "crlf.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := Apply(t.Context(), p.edited("a.txt", "crlf.txt")); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, Apply(t.Context(), p.edited("a.txt", "crlf.txt")))
 	p.expect("a.txt", "new a.txt\n")
 	p.expect("crlf.txt", "new\r\nline\r\n")
 	after, err := os.Stat(filepath.Join(p.root, "crlf.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if after.Mode() != info.Mode() {
 		t.Errorf("mode = %v, want %v kept", after.Mode(), info.Mode())
 	}

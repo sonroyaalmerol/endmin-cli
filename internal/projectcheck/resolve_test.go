@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestMixedProjectRequiresRunner(t *testing.T) {
@@ -19,9 +21,7 @@ func TestMixedProjectRequiresRunner(t *testing.T) {
 		"Taskfile.yml": "tasks:\n  test:\n",
 		"pytest.ini":   "[pytest]\n",
 	} {
-		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(root, name), []byte(body), 0600))
 	}
 	if _, err := (Request{Kind: "test"}).Argv(root); err == nil || !strings.Contains(err.Error(), "multiple") {
 		t.Fatalf("ambiguous choice: %v", err)
@@ -52,12 +52,8 @@ func TestMixedProjectRequiresRunner(t *testing.T) {
 
 func TestWorkspaceChecksDoNotRunUnapprovedOverrides(t *testing.T) {
 	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, ".endmin"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, ".endmin", "checks.json"), []byte(`[{"name":"test","kind":"test","argv":["custom"]}]`), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(filepath.Join(root, ".endmin"), 0700))
+	must.OK(t, os.WriteFile(filepath.Join(root, ".endmin", "checks.json"), []byte(`[{"name":"test","kind":"test","argv":["custom"]}]`), 0600))
 	if _, err := (Request{Kind: "test"}).Argv(root); err == nil {
 		t.Fatal("a project-defined command was offered outside the workflow approval path")
 	}
@@ -72,15 +68,11 @@ func TestLintUsesGolangciWhenTheProjectConfiguresIt(t *testing.T) {
 		t.Setenv(name, "")
 	}
 	t.Setenv("PATH", bin)
-	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module calc\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module calc\n"), 0600))
 	if got, err := (Request{Kind: "lint"}).Argv(root); err != nil || !slices.Equal(got, []string{"go", "vet", "./..."}) {
 		t.Fatalf("no golangci config: %q, %v", got, err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".golangci.yml"), []byte("version: \"2\"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, ".golangci.yml"), []byte("version: \"2\"\n"), 0600))
 	// The command is named even when missing, so running it reaches the
 	// installer rather than go vet running instead.
 	if got, err := (Request{Kind: "lint"}).Argv(root); err != nil || !slices.Equal(got, []string{"golangci-lint", "run", "./..."}) {
@@ -96,9 +88,7 @@ func TestLintUsesGolangciWhenTheProjectConfiguresIt(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0700))
 	got, err := (Request{Kind: "lint", Packages: []string{"./internal/..."}}).Argv(root)
 	if err != nil || !slices.Equal(got, []string{"golangci-lint", "run", "./internal/..."}) {
 		t.Fatalf("configured: %q, %v", got, err)
@@ -113,16 +103,12 @@ func TestLintUsesGolangciWhenTheProjectConfiguresIt(t *testing.T) {
 
 func TestMixedProjectGoOptionsSelectOnlyAvailableGo(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "Taskfile.yml"), []byte("tasks:\n  test:\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "Taskfile.yml"), []byte("tasks:\n  test:\n"), 0600))
 	focused := Request{Kind: KindTest, Packages: []string{"./calc"}, Run: "TestAdd"}
 	if _, err := focused.Argv(root); err == nil {
 		t.Fatal("inferred Go without a Go project")
 	}
-	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/calc\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/calc\n"), 0600))
 	got, err := focused.Argv(root)
 	if err != nil || !slices.Equal(got, []string{"go", "test", "-count=1", "-run", "TestAdd", "./calc"}) {
 		t.Fatalf("focused %q %v", got, err)

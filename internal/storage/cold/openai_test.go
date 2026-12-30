@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/cold"
 )
 
@@ -92,9 +94,7 @@ func TestAnOpenAIEmbedderFusesItsVectorRankWithTheWordRank(t *testing.T) {
 	server := serveEmbeddings(t, vectorsFor(t, map[string][]float32{"b": {1, 0}, "v": {0.9, 0.1}, "w": {0, 1}, "zebra": {1, 0}}))
 	e := newOpenAI(t, cold.OpenAIConfig{BaseURL: server.url, Model: "small", APIKey: "key"})
 	uris := []string{document("both").String(), document("vector").String(), document("words").String()}
-	if err := cold.NewRecall(f.db, f.dir, e).Index(t.Context(), uris, []string{"b", "v", "w"}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, cold.NewRecall(f.db, f.dir, e).Index(t.Context(), uris, []string{"b", "v", "w"}))
 
 	got := search(t, f, e, "zebra")
 
@@ -293,9 +293,7 @@ func insertDocuments(t *testing.T, f fixture, count int) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 }
 
 func batchSizes(asked []embeddingRequest) []int {

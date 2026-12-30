@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
@@ -47,12 +49,8 @@ func scopeOfALibraryChange(t *testing.T, built bool) Scope {
 		"app/app.go": "package app\n\nimport \"example.com/m/lib\"\n\nfunc Use() int { return lib.Value() }\n",
 	} {
 		path := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		must.OK(t, os.WriteFile(path, []byte(body), 0o600))
 	}
 	if built {
 		if _, err := codegraph.Build(t.Context(), root, codegraph.Options{}); err != nil {
@@ -60,9 +58,7 @@ func scopeOfALibraryChange(t *testing.T, built bool) Scope {
 		}
 	}
 	store, err := workflow.Open(t.TempDir(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
 			t.Error(err)

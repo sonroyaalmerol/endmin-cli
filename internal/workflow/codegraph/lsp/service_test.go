@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/jsonrpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph/lsp"
@@ -31,9 +33,7 @@ func workspace(t *testing.T) (lsp.Command, lsp.Position) {
 	t.Helper()
 	root := t.TempDir()
 	path := filepath.Join(root, "a.go")
-	if err := os.WriteFile(path, []byte("package a\n\nfunc Old() {}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, []byte("package a\n\nfunc Old() {}\n"), 0o600))
 	return lsp.Command{Root: root}, lsp.Position{Path: path, Point: lsp.Point{Line: 2, Character: 5}}
 }
 
@@ -73,9 +73,7 @@ func service(t *testing.T, served fake.Script, config lsp.Config) (*lsp.Service,
 func methods(t *testing.T, served fake.Script) []string {
 	t.Helper()
 	received, err := served.Received()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for i, line := range received {
 		received[i], _, _ = strings.Cut(line, " ")
 	}
@@ -119,9 +117,7 @@ func TestAChangedFileIsReportedBeforeTheNextQuestion(t *testing.T) {
 	if _, err := asked.References(t.Context(), command, at); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(command.Root, "b.go"), []byte("package a\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(command.Root, "b.go"), []byte("package a\n"), 0o600))
 	if _, err := asked.References(t.Context(), command, at); err != nil {
 		t.Fatal(err)
 	}
@@ -349,14 +345,10 @@ func TestLiveGoplsFindsAReference(t *testing.T) {
 	}
 	command, at := workspace(t)
 	for name, content := range map[string]string{"go.mod": "module a\n\ngo 1.22\n", "b.go": "package a\n\nfunc use() { Old() }\n"} {
-		if err := os.WriteFile(filepath.Join(command.Root, name), []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(command.Root, name), []byte(content), 0o600))
 	}
 	root, err := filepath.EvalSymlinks(command.Root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	command.Root, command.Argv, at.Path = root, []string{"gopls", "serve"}, filepath.Join(root, "a.go")
 	asked := lsp.NewService(lsp.Config{Launch: lsp.Process})
 	defer func() {
@@ -372,9 +364,7 @@ func TestLiveGoplsFindsAReference(t *testing.T) {
 	if err != nil || len(renamed) != 2 {
 		t.Fatalf("Rename = %v (%v), want edits for both files", renamed, err)
 	}
-	if err := os.WriteFile(at.Path, []byte("package a\n\nfunc Old() { missing() }\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(at.Path, []byte("package a\n\nfunc Old() { missing() }\n"), 0o600))
 	problems, err := asked.Diagnostics(t.Context(), command, []string{at.Path})
 	if err != nil || len(problems) == 0 || !strings.Contains(problems[0].Msg, "missing") {
 		t.Fatalf("Diagnostics = %v (%v), want the undefined name", problems, err)

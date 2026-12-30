@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/clock"
 )
 
@@ -26,9 +28,7 @@ func TestWaitsReadFinerAsTheyShorten(t *testing.T) {
 func TestCountdownChangesPrecisionAtTheHour(t *testing.T) {
 	now := time.Now()
 	c := clock.Frame{Now: now}
-	if got := c.Until(now.Add(time.Hour)); got != "1h 00m" {
-		t.Fatalf("countdown = %q", got)
-	}
+	must.Equal(t, c.Until(now.Add(time.Hour)), "1h 00m")
 	if got := c.Next.Sub(now); got != time.Second {
 		t.Fatalf("next update in %s, want one second for 59m 59s", got)
 	}

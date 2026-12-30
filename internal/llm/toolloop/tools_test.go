@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -55,15 +57,8 @@ type runScriptToolInput struct {
 func callInlineScript(t *testing.T, workspace string, input runScriptToolInput, mutate func(*toolloop.Loop)) (*recorder[wireRequest], *toolloop.Loop) {
 	t.Helper()
 	encoded, err := json.Marshal(input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv, hts := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return toolReply("call_go", toolloop.RunScriptToolName, string(encoded))
-		}
-		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
-	})
+	must.OK(t, err)
+	srv, hts := newScript(t, inOrder(toolReply("call_go", toolloop.RunScriptToolName, string(encoded)), discoverDone))
 	return srv, testLoop(t, hts.URL, workspace, spec.StageDiscover, mutate)
 }
 
@@ -116,9 +111,7 @@ func TestLoopRunScriptWriteRequiresTheGate(t *testing.T) {
 func TestLoopRunScriptWriteHitsTheGateAndWrites(t *testing.T) {
 	workspace := t.TempDir()
 	gated := 0
-	if err := os.WriteFile(filepath.Join(workspace, "out.txt"), []byte("old"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(workspace, "out.txt"), []byte("old"), 0600))
 	const rewrite = `b, err := os.ReadFile("out.txt")
 if err != nil { panic(err) }
 if err := os.WriteFile("out.txt", bytes.ReplaceAll(b, []byte("old"), []byte("hello")), 0600); err != nil { panic(err) }`
@@ -131,9 +124,7 @@ if err := os.WriteFile("out.txt", bytes.ReplaceAll(b, []byte("old"), []byte("hel
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if gated != 1 {
-		t.Fatalf("gate calls = %d, want 1", gated)
-	}
+	must.Equal(t, gated, 1)
 	results := srv.request(1).toolResults()
 	if len(results) != 1 || !strings.Contains(results[0], "exit code: 0") {
 		t.Fatalf("tool results = %v, want a successful write", results)
@@ -159,9 +150,7 @@ func TestLoopRunScriptTimeoutReportsTheKill(t *testing.T) {
 func TestLoopRunsTheBuiltinTools(t *testing.T) {
 	workspace := t.TempDir()
 	exit3, err := json.Marshal(programCall{Argv: helperArgv(t, "exit", "3", "out", "err")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	steps := []struct {
 		tool string
 		args string
@@ -178,16 +167,14 @@ func TestLoopRunsTheBuiltinTools(t *testing.T) {
 		if index < len(steps) {
 			return toolReply(indexString(index), steps[index].tool, steps[index].args)
 		}
-		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
+		return discoverDone
 	})
 	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) { l.Gate = toolloop.AllowAll })
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	results := srv.request(len(steps)).toolResults()
-	if len(results) != len(steps) {
-		t.Fatalf("tool results = %d, want %d", len(results), len(steps))
-	}
+	must.Equal(t, len(results), len(steps))
 	for index, want := range map[int]string{
 		0: "wrote pkg/a.txt (17 bytes)",
 		1: "beta",
@@ -208,9 +195,7 @@ func TestLoopRunsTheBuiltinTools(t *testing.T) {
 		t.Errorf("run_program result = %q", results[6])
 	}
 	data, err := os.ReadFile(filepath.Join(workspace, "pkg", "a.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if string(data) != "alpha\ngamma\nalpha\n" {
 		t.Fatalf("file = %q", data)
 	}
@@ -219,16 +204,9 @@ func TestLoopRunsTheBuiltinTools(t *testing.T) {
 func TestLoopGatesAndWatchesAListOfEditsWithEveryPath(t *testing.T) {
 	workspace := t.TempDir()
 	for _, name := range []string{"a.txt", "b.txt"} {
-		if err := os.WriteFile(filepath.Join(workspace, name), []byte("old\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(workspace, name), []byte("old\n"), 0o644))
 	}
-	srv, hts := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return toolReply("edit", toolloop.EditFileToolName, `{"edits":[{"file_path":"a.txt","old":"old","new":"new"},{"path":"b.txt","old":"old","new":"new"}]}`)
-		}
-		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
-	})
+	srv, hts := newScript(t, inOrder(toolReply("edit", toolloop.EditFileToolName, `{"edits":[{"file_path":"a.txt","old":"old","new":"new"},{"path":"b.txt","old":"old","new":"new"}]}`), discoverDone))
 	var gated, watched []string
 	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) {
 		l.Gate = func(_ context.Context, call llm.ToolCall) error {
@@ -259,15 +237,8 @@ func TestLoopGatesAndWatchesAListOfEditsWithEveryPath(t *testing.T) {
 
 func TestLoopRejectsAnAmbiguousEdit(t *testing.T) {
 	workspace := t.TempDir()
-	if err := os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("x\nx\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	srv, hts := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return toolReply("edit", toolloop.EditFileToolName, `{"path":"a.txt","old":"x","new":"y"}`)
-		}
-		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
-	})
+	must.OK(t, os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("x\nx\n"), 0o644))
+	srv, hts := newScript(t, inOrder(toolReply("edit", toolloop.EditFileToolName, `{"path":"a.txt","old":"x","new":"y"}`), discoverDone))
 	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) { l.Gate = toolloop.AllowAll })
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
@@ -277,9 +248,7 @@ func TestLoopRejectsAnAmbiguousEdit(t *testing.T) {
 		t.Fatalf("tool results = %v", results)
 	}
 	data, err := os.ReadFile(filepath.Join(workspace, "a.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if string(data) != "x\nx\n" {
 		t.Fatalf("file = %q, want it unchanged", data)
 	}
@@ -290,23 +259,14 @@ func indexString(index int) string {
 }
 
 func TestLoopNudgesWithTheSameToolsAfterPlainText(t *testing.T) {
-	srv, hts := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return textReply("I am done thinking.")
-		}
-		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
-	})
+	srv, hts := newScript(t, inOrder(textReply("I am done thinking."), discoverDone))
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
 	output, err := loop.Run(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if output.Outcome != spec.OutcomeAdvance {
 		t.Fatalf("output = %+v", output)
 	}
-	if srv.count() != 2 {
-		t.Fatalf("requests = %d, want 2", srv.count())
-	}
+	must.Equal(t, srv.count(), 2)
 	if !srv.request(0).autoChoice() || !srv.request(1).autoChoice() {
 		t.Fatalf("tool_choice = %s and %s, want both auto so the cached prefix stays the same", srv.request(0).ToolChoice, srv.request(1).ToolChoice)
 	}
@@ -326,7 +286,7 @@ func TestLoopNormalizesAToolCallIDReturnedByANudge(t *testing.T) {
 		case 1:
 			return textReply("I am done thinking.")
 		}
-		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
+		return discoverDone
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
 	if _, err := loop.Run(context.Background()); err != nil {
@@ -360,25 +320,19 @@ func TestLoopForcesASubmitAfterASecondProseAnswer(t *testing.T) {
 		if index < 2 {
 			return textReply("I am still thinking.")
 		}
-		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
+		return discoverDone
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
 	output, err := loop.Run(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if output.Outcome != spec.OutcomeAdvance {
 		t.Fatalf("output = %+v", output)
 	}
-	if srv.count() != 3 {
-		t.Fatalf("requests = %d, want 3", srv.count())
-	}
+	must.Equal(t, srv.count(), 3)
 	if !srv.request(1).autoChoice() {
 		t.Fatalf("the first nudge must let the model choose: %s", srv.request(1).ToolChoice)
 	}
-	if got := srv.request(2).forcedTool(); got != toolloop.SubmitToolName {
-		t.Fatalf("forced tool after the second prose answer = %q, want %s", got, toolloop.SubmitToolName)
-	}
+	must.Equal(t, srv.request(2).forcedTool(), toolloop.SubmitToolName)
 	for i := 1; i < srv.count(); i++ {
 		if !sameTools(srv.request(0), srv.request(i)) {
 			t.Fatalf("tools on request %d = %v, want the same list as the first call %v", i, srv.request(i).Tools, srv.request(0).Tools)
@@ -396,7 +350,7 @@ func TestLoopOffersTheSameToolsOnEveryRequest(t *testing.T) {
 		case 3:
 			return submitReply("no headings at all", "advance")
 		default:
-			return submitValueReply(discoverMarkdown(), "advance", discoverValue)
+			return discoverDone
 		}
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) { l.MaxTurns = 2 })
@@ -404,9 +358,7 @@ func TestLoopOffersTheSameToolsOnEveryRequest(t *testing.T) {
 	if err != nil || output.Outcome != spec.OutcomeAdvance {
 		t.Fatalf("output = %+v, err = %v", output, err)
 	}
-	if srv.count() != 5 {
-		t.Fatalf("requests = %d, want 5", srv.count())
-	}
+	must.Equal(t, srv.count(), 5)
 	for i := 1; i < srv.count(); i++ {
 		if !sameTools(srv.request(0), srv.request(i)) {
 			t.Fatalf("tools on request %d = %v, want the same list as the first call %v", i, srv.request(i).Tools, srv.request(0).Tools)
@@ -415,12 +367,7 @@ func TestLoopOffersTheSameToolsOnEveryRequest(t *testing.T) {
 }
 
 func TestLoopRepairsAnInvalidSubmission(t *testing.T) {
-	srv, hts := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return submitValueReply("## Paths\nonly paths\n", "advance", discoverValue)
-		}
-		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
-	})
+	srv, hts := newScript(t, inOrder(submitValueReply("## Paths\nonly paths\n", "advance", discoverValue), discoverDone))
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
@@ -430,24 +377,15 @@ func TestLoopRepairsAnInvalidSubmission(t *testing.T) {
 		t.Fatalf("tool results = %v", results)
 	}
 	for _, want := range []string{"missing heading \"Findings\"", "Findings"} {
-		if !strings.Contains(results[0], want) {
-			t.Fatalf("repair text = %q, want %q", results[0], want)
-		}
+		must.Contain(t, results[0], want)
 	}
 }
 
 func TestLoopRejectsADisallowedOutcome(t *testing.T) {
-	srv, hts := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return submitReply("## Approach\nA\n\n## Decisions\nNone open.\n\n## Steps\n1. B\n\n## Verification\nD\n\n## Risks\nC\n", "done")
-		}
-		return submitReply("## Approach\nA\n\n## Decisions\nNone open.\n\n## Steps\n1. B\n\n## Verification\nD\n\n## Risks\nC\n", "advance")
-	})
+	srv, hts := newScript(t, inOrder(submitReply("## Approach\nA\n\n## Decisions\nNone open.\n\n## Steps\n1. B\n\n## Verification\nD\n\n## Risks\nC\n", "done"), submitReply("## Approach\nA\n\n## Decisions\nNone open.\n\n## Steps\n1. B\n\n## Verification\nD\n\n## Risks\nC\n", "advance")))
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StagePlan, nil)
 	output, err := loop.Run(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if output.Outcome != spec.OutcomeAdvance {
 		t.Fatalf("output = %+v", output)
 	}
@@ -472,12 +410,7 @@ func TestLoopStopsWhenTheSameSubmissionIsRejectedAgain(t *testing.T) {
 }
 
 func TestLoopRefusesAValueThatBreaksItsSchemaWithThePath(t *testing.T) {
-	srv, hts := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return submitValueReply(discoverMarkdown(), "advance", `{"paths":[{"lines":"1-2"}]}`)
-		}
-		return submitValueReply(discoverMarkdown(), "advance", `{"paths":[{"path":"internal/cache.go"}]}`)
-	})
+	srv, hts := newScript(t, inOrder(submitValueReply(discoverMarkdown(), "advance", `{"paths":[{"lines":"1-2"}]}`), submitValueReply(discoverMarkdown(), "advance", `{"paths":[{"path":"internal/cache.go"}]}`)))
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
@@ -492,12 +425,7 @@ func TestLoopRefusesAValueThatBreaksItsSchemaWithThePath(t *testing.T) {
 }
 
 func TestLoopRefusesAnAdvanceWithoutTheValueItNeeds(t *testing.T) {
-	srv, hts := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return submitReply(discoverMarkdown(), "advance")
-		}
-		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
-	})
+	srv, hts := newScript(t, inOrder(submitReply(discoverMarkdown(), "advance"), discoverDone))
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
@@ -512,12 +440,7 @@ func TestLoopRefusesAnAdvanceWithoutTheValueItNeeds(t *testing.T) {
 }
 
 func TestLoopRejectsAMalformedSubmission(t *testing.T) {
-	srv, hts := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return toolReply("bad", toolloop.SubmitToolName, `{"markdown":42}`)
-		}
-		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
-	})
+	srv, hts := newScript(t, inOrder(toolReply("bad", toolloop.SubmitToolName, `{"markdown":42}`), discoverDone))
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
@@ -529,12 +452,7 @@ func TestLoopRejectsAMalformedSubmission(t *testing.T) {
 }
 
 func TestLoopReturnsUnknownToolCallsToTheModel(t *testing.T) {
-	srv, hts := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return toolReply("unknown", "teleport", `{}`)
-		}
-		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
-	})
+	srv, hts := newScript(t, inOrder(toolReply("unknown", "teleport", `{}`), discoverDone))
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
@@ -549,22 +467,16 @@ func TestWorkspaceMountServesTheStoreReadOnly(t *testing.T) {
 	agentDir := t.TempDir()
 	prefix := filepath.Join(agentDir, "workflows", "workflow")
 	engine, err := storage.OpenEngine(t.Context(), agentDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := engine.Close(); err != nil {
 			t.Error(err)
 		}
 	})
 	fsys, err := workflow.NewVFS(engine, prefix, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	taskPath := filepath.Join(prefix, "runs", "run-abc123", "task.md")
-	if err := fsys.WriteFile(taskPath, []byte("alpha\nbeta\nalpha\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, fsys.WriteFile(taskPath, []byte("alpha\nbeta\nalpha\n"), 0o600))
 	workspace := t.TempDir()
 	steps := []struct {
 		tool string
@@ -582,7 +494,7 @@ func TestWorkspaceMountServesTheStoreReadOnly(t *testing.T) {
 		if index < len(steps) {
 			return toolReply(indexString(index), steps[index].tool, steps[index].args)
 		}
-		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
+		return discoverDone
 	})
 	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) {
 		l.Gate = toolloop.AllowAll
@@ -592,9 +504,7 @@ func TestWorkspaceMountServesTheStoreReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	results := srv.request(len(steps)).toolResults()
-	if len(results) != len(steps) {
-		t.Fatalf("tool results = %d, want %d", len(results), len(steps))
-	}
+	must.Equal(t, len(results), len(steps))
 	for index, want := range map[int]string{
 		0: "beta",
 		1: "task.md",
@@ -609,9 +519,7 @@ func TestWorkspaceMountServesTheStoreReadOnly(t *testing.T) {
 		}
 	}
 	data, err := fsys.ReadFile(taskPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if string(data) != "alpha\nbeta\nalpha\n" {
 		t.Fatalf("mounted file changed: %q", data)
 	}
@@ -643,12 +551,8 @@ func TestSearchDDG(t *testing.T) {
 	client.DDGURL = server.URL
 	client.Env = func(string) string { return "" }
 	text, err := client.Search(context.Background(), "golang", 3)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if text != "1. Go & More\n   https://go.dev/\n   The Go language & tools" {
-		t.Fatalf("search text = %q", text)
-	}
+	must.OK(t, err)
+	must.Equal(t, text, "1. Go & More\n   https://go.dev/\n   The Go language & tools")
 	if got := <-seen; got.Query != "golang" {
 		t.Fatalf("query = %q", got.Query)
 	}
@@ -663,15 +567,9 @@ func TestSearchDDGCapsCount(t *testing.T) {
 	client.DDGURL = server.URL
 	client.Env = func(string) string { return "" }
 	text, err := client.Search(context.Background(), "letters", 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if text != "1. A\n   https://a.test/\n   a\n2. B\n   https://b.test/\n   b" {
-		t.Fatalf("search text = %q", text)
-	}
-	if got := strings.Count(text, "\n   https://"); got != 2 {
-		t.Fatalf("results = %d", got)
-	}
+	must.OK(t, err)
+	must.Equal(t, text, "1. A\n   https://a.test/\n   a\n2. B\n   https://b.test/\n   b")
+	must.Equal(t, strings.Count(text, "\n   https://"), 2)
 }
 
 func TestSearchClampsCount(t *testing.T) {
@@ -686,15 +584,11 @@ func TestSearchClampsCount(t *testing.T) {
 	if _, err := client.Search(context.Background(), "a", 99); err != nil {
 		t.Fatal(err)
 	}
-	if got := <-counts; got != "10" {
-		t.Fatalf("count = %q", got)
-	}
+	must.Equal(t, <-counts, "10")
 	if _, err := client.Search(context.Background(), "a", 0); err != nil {
 		t.Fatal(err)
 	}
-	if got := <-counts; got != "5" {
-		t.Fatalf("count = %q", got)
-	}
+	must.Equal(t, <-counts, "5")
 }
 
 func TestSearchEmptyQuery(t *testing.T) {
@@ -741,12 +635,8 @@ func TestFetchTruncates(t *testing.T) {
 	client := toolloop.NewWebClient()
 	client.MaxText = 10
 	text, err := client.Fetch(context.Background(), server.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if text != "0123456789\n[truncated]" {
-		t.Fatalf("text = %q", text)
-	}
+	must.OK(t, err)
+	must.Equal(t, text, "0123456789\n[truncated]")
 }
 
 func TestFetchCancelled(t *testing.T) {
@@ -762,12 +652,7 @@ func TestFetchCancelled(t *testing.T) {
 }
 
 func TestLoopReportsEachToolCallAndItsFailure(t *testing.T) {
-	_, hts := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return toolReply("call_a", toolloop.ReadFileToolName, `{"path":"missing.txt"}`)
-		}
-		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
-	})
+	_, hts := newScript(t, inOrder(toolReply("call_a", toolloop.ReadFileToolName, `{"path":"missing.txt"}`), discoverDone))
 	var events []toolloop.LoopEvent
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
 		l.OnEvent = func(event toolloop.LoopEvent) { events = append(events, event) }
@@ -810,13 +695,9 @@ func runScriptAskingIn(t *testing.T, workspace string, input runScriptToolInput,
 		return answer
 	}))
 	tools, err := toolloop.WorkspaceTools(workspace, opts...)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	args, err := json.Marshal(input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	index := slices.IndexFunc(tools, func(tool toolloop.Tool) bool { return tool.Name == toolloop.RunScriptToolName })
 	out, err := tools[index].Run(t.Context(), args)
 	return out, asked, err
@@ -825,9 +706,7 @@ func runScriptAskingIn(t *testing.T, workspace string, input runScriptToolInput,
 func resolvedTempDir(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return dir
 }
 
@@ -867,9 +746,7 @@ func TestRunScriptRefusesARootHoldingTheAgentDirectory(t *testing.T) {
 
 func TestRunScriptRefusesAFileRootWithoutAsking(t *testing.T) {
 	file := filepath.Join(resolvedTempDir(t), "notes.md")
-	if err := os.WriteFile(file, []byte("notes"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(file, []byte("notes"), 0o600))
 	_, asked, err := runScriptWithRoot(t, file, false, nil)
 	if !errors.Is(err, toolloop.ErrScriptRoot) || !errors.Is(err, toolloop.ErrNotDirectory) || len(asked) != 0 {
 		t.Fatalf("asked = %v, err = %v, want a file root refused before its folder is granted", asked, err)
@@ -880,9 +757,7 @@ func rootHoldingTMPDIR(t *testing.T) string {
 	t.Helper()
 	root := resolvedTempDir(t)
 	temp := filepath.Join(root, "tmp")
-	if err := os.Mkdir(temp, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(temp, 0o700))
 	for _, name := range scratch.TempEnv {
 		t.Setenv(name, temp)
 	}
@@ -925,9 +800,7 @@ func TestRunScriptExpandsTheHomeDirectoryInRoots(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	notes := filepath.Join(home, "notes")
-	if err := os.Mkdir(notes, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(notes, 0o700))
 	out, asked, err := runScriptAsking(t, runScriptToolInput{Code: "fmt.Println()", Roots: []string{"~/notes"}}, nil)
 	if want := []outsideRequest{{notes, guard.MountReadAccess}}; err != nil || !strings.Contains(out, "exit code: 0") || !slices.Equal(asked, want) {
 		t.Fatalf("out = %q, asked = %v, err = %v, want %v", out, asked, err, want)
@@ -951,9 +824,7 @@ func TestScriptReadsAndInspectsThroughTheSessionTools(t *testing.T) {
 	testkit.RequireGit(t)
 	dir := t.TempDir()
 	testkit.Git(t, dir, "init", "-q")
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("needle\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("needle\n"), 0o600))
 	testkit.Git(t, dir, "add", "-A")
 	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "fix the reader")
 	got := scriptResult(t, dir, `read, _, err := tool("read_file", "{\"path\":\"a.txt\"}")
@@ -993,9 +864,7 @@ fmt.Println(err)`, func(l *toolloop.Loop) { l.Builtins = []string{toolloop.RunSc
 
 func TestScriptExampleInTheDescriptionRuns(t *testing.T) {
 	tools, err := toolloop.WorkspaceTools(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	tool := tools[slices.IndexFunc(tools, func(tool toolloop.Tool) bool { return tool.Name == toolloop.RunScriptToolName })]
 	_, example, ok := strings.Cut(tool.Description.String(), " Example: ")
 	if !ok {
@@ -1012,13 +881,9 @@ func TestScriptExampleInTheDescriptionRuns(t *testing.T) {
 
 func TestScriptExampleForASessionWithoutGitInspectRuns(t *testing.T) {
 	workspace := t.TempDir()
-	if err := os.WriteFile(filepath.Join(workspace, "notes.md"), []byte("notes"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(workspace, "notes.md"), []byte("notes"), 0o600))
 	tools, err := toolloop.WorkspaceTools(workspace)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	tool := toolloop.FitDescription(tools[slices.IndexFunc(tools, func(tool toolloop.Tool) bool { return tool.Name == toolloop.RunScriptToolName })],
 		func(name string) bool { return name != toolloop.GitInspectToolName })
 	_, example, ok := strings.Cut(tool.Description.String(), " Example: ")

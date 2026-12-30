@@ -10,6 +10,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/packed"
@@ -47,9 +49,7 @@ func (f *segmentFile) add(t *testing.T, payload []byte) (offset, length int) {
 	frame := append([]byte("EMSG"), 0, 0, 0, 0, 1, 0)
 	frame = binary.BigEndian.AppendUint32(frame, uint32(len(payload)))
 	body, err := packed.Pack(payload)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	frame = binary.BigEndian.AppendUint32(frame, uint32(len(body)))
 	frame = append(frame, body...)
 	binary.BigEndian.PutUint32(frame[4:], crc32.Checksum(frame[8:], crc32.MakeTable(crc32.Castagnoli)))
@@ -61,9 +61,7 @@ func (f *segmentFile) add(t *testing.T, payload []byte) (offset, length int) {
 func (f *segmentFile) save(t *testing.T, dir string) string {
 	t.Helper()
 	path := filepath.Join(dir, "segments", "seg-000001.zst")
-	if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, f.data, 0o600)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, f.data, 0o600)))
 	return path
 }
 
@@ -102,9 +100,7 @@ func oldStore(t *testing.T) (agentDir string, artifacts string) {
 		_, err = tx.ExecContext(t.Context(), `INSERT INTO metric_tail (stream, at, line) VALUES ('metrics:run1', 6, 'metrics queued')`)
 		return err
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	files["streams"].save(t, filepath.Join(dir, "streams"))
 	files["metrics"].save(t, filepath.Join(dir, "metrics"))
 	return agentDir, files[""].save(t, dir)
@@ -118,9 +114,7 @@ func payloads(t *testing.T, engine *storage.Engine, stream string) (out []string
 			return err
 		}, `SELECT payload FROM stream_index WHERE stream = ? ORDER BY seq`, stream)
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return out
 }
 
@@ -141,9 +135,7 @@ func TestOpeningMovesTheSegmentFilesOfAnOlderVersion(t *testing.T) {
 		closeEngine(t, engine)
 	}
 	left, err := os.ReadDir(filepath.Dir(storage.StatePath(agentDir)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, entry := range left {
 		if entry.IsDir() {
 			t.Errorf("%s is left behind", entry.Name())
@@ -154,13 +146,9 @@ func TestOpeningMovesTheSegmentFilesOfAnOlderVersion(t *testing.T) {
 func TestARecordThatCannotBeMovedKeepsTheFiles(t *testing.T) {
 	agentDir, path := oldStore(t)
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	data[len(data)-1] ^= 1
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, data, 0o600))
 	engine := openEngine(t, agentDir)
 	if _, err := engine.Artifacts.Read(t.Context(), plan, 0); !errors.Is(err, packed.ErrCorrupt) {
 		t.Fatalf("read = %v, want ErrCorrupt", err)
@@ -173,9 +161,7 @@ func TestARecordThatCannotBeMovedKeepsTheFiles(t *testing.T) {
 		t.Fatalf("the file with the unread record: %v", err)
 	}
 	data[len(data)-1] ^= 1
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, data, 0o600))
 	engine = openEngine(t, agentDir)
 	defer closeEngine(t, engine)
 	if read, err := engine.Artifacts.Read(t.Context(), plan, 0); err != nil || string(read.Content) != "# first\n" {

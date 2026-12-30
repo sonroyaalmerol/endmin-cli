@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 // brokenPipe takes that many bytes and fails.
@@ -29,9 +31,7 @@ func TestACallOnALostConnectionIsUnsent(t *testing.T) {
 	reader, _ := io.Pipe()
 	_, writer := io.Pipe()
 	conn := NewConn(reader, writer, ServerInfo{})
-	if err := conn.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, conn.Close())
 	if err := conn.Initialize(context.Background()); !errors.Is(err, ErrUnsent) {
 		t.Fatalf("err = %v, want ErrUnsent", err)
 	}

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -346,9 +348,7 @@ func TestConfigServiceAccountsReportStatusAndHints(t *testing.T) {
 	if err := s.LoginAccount("openai", "work", "sk-work-secret-wxyz"); err != nil {
 		t.Fatalf("LoginAccount work: %v", err)
 	}
-	if err := s.Store.UpdateAccount("openai", "work", "work@example.test", settings.AccountKindKey, ""); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, s.Store.UpdateAccount("openai", "work", "work@example.test", settings.AccountKindKey, ""))
 	rows, err := s.Accounts("openai")
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("Accounts = %+v, %v, want two rows", rows, err)
@@ -395,9 +395,7 @@ func TestConfigServiceAntigravityAccountsReportConnectedState(t *testing.T) {
 	if err := os.WriteFile(path, []byte(token), 0o600); err != nil {
 		t.Fatalf("write work token: %v", err)
 	}
-	if err := s.Store.UpdateAccount(spec.ProviderAntigravity, "work", "", settings.AccountKindGrant, ""); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, s.Store.UpdateAccount(spec.ProviderAntigravity, "work", "", settings.AccountKindGrant, ""))
 	if err := s.AgySaveToken("pasted", "default"); err != nil {
 		t.Fatalf("AgySaveToken default: %v", err)
 	}

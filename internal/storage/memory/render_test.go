@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestRenderEmptyStoreIsEmpty(t *testing.T) {
@@ -32,9 +34,7 @@ func TestRenderOrderAndDeterminism(t *testing.T) {
 			t.Fatalf("rendered block is missing %q:\n%s", want, first)
 		}
 	}
-	if !strings.Contains(first, "- [user] user-rule: user content") {
-		t.Fatalf("a rule without globs must always apply:\n%s", first)
-	}
+	must.Contain(t, first, "- [user] user-rule: user content")
 }
 
 func TestRenderHardCaps(t *testing.T) {
@@ -76,12 +76,8 @@ func TestRenderWorkerOmitsUserScope(t *testing.T) {
 	if strings.Contains(block, "user-topic") {
 		t.Fatalf("worker block leaked user scope:\n%s", block)
 	}
-	if !strings.Contains(block, "repo-topic") {
-		t.Fatalf("worker block is missing repo scope:\n%s", block)
-	}
-	if mainBlock := renderText(snap, nil, ModeMain); !strings.Contains(mainBlock, "user-topic") {
-		t.Fatalf("main block is missing the user index:\n%s", mainBlock)
-	}
+	must.Contain(t, block, "repo-topic")
+	must.Contain(t, renderText(snap, nil, ModeMain), "user-topic")
 }
 
 func manyRules(scope string) []Rule {

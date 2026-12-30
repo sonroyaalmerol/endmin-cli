@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/stream"
 )
 
 func BenchmarkStream(b *testing.B) {
 	log, err := stream.Open(b.TempDir())
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	b.Cleanup(func() {
 		if err := log.Close(); err != nil {
 			b.Error(err)
@@ -45,9 +45,7 @@ func BenchmarkStream(b *testing.B) {
 		b.SetBytes(int64(events * len(event)))
 		for b.Loop() {
 			content, err := log.Reader(subject, math.MaxInt64)
-			if err != nil {
-				b.Fatal(err)
-			}
+			must.OK(b, err)
 			if n, err := io.Copy(io.Discard, content); err != nil || n != int64(events*len(event)) {
 				b.Fatal(n, err)
 			}

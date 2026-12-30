@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -67,9 +69,7 @@ func TestTheLeastThinkingIsFoundOnceAndRemembered(t *testing.T) {
 					t.Fatalf("%+v, %v", answer, err)
 				}
 			}
-			if !slices.Equal(asked, tc.want) {
-				t.Fatalf("asked with %q, want %q", asked, tc.want)
-			}
+			must.EqualSlices(t, asked, tc.want)
 		})
 	}
 }

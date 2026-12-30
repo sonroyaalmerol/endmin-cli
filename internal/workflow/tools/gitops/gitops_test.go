@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
@@ -31,13 +33,9 @@ func mainCommit(t *testing.T, dir string) *object.Commit {
 	t.Helper()
 	repo := testkit.GitOpen(t, dir)
 	ref, err := repo.Reference(plumbing.Main, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	commit, err := repo.CommitObject(ref.Hash())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return commit
 }
 
@@ -56,26 +54,18 @@ func remoteRepo(t *testing.T) (bare, clone string) {
 	testkit.GitInitBranch(t, clone, plumbing.Main.Short(), bare)
 	for name, text := range map[string]string{"apps/comet/deployment.yaml": deployment, "apps/comet/kustomization.yaml": "resources: [deployment.yaml]\n"} {
 		path := filepath.Join(clone, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		must.OK(t, os.WriteFile(path, []byte(text), 0o600))
 	}
 	testkit.GitCommitAll(t, clone, "add comet")
-	if err := testkit.GitOpen(t, clone).Push(&gogit.PushOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, testkit.GitOpen(t, clone).Push(&gogit.PushOptions{}))
 	return bare, clone
 }
 
 func call(t *testing.T, tools map[string]func(context.Context, json.RawMessage, adapter.Update) (adapter.ToolResult, error), name string, args map[string]any) adapter.ToolResult {
 	t.Helper()
 	raw, err := json.Marshal(args)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	result, err := tools[name](t.Context(), raw, nil)
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)

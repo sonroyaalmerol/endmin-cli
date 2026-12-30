@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/changes"
@@ -89,17 +91,11 @@ func TestTheStackIsTheRunsStillOpen(t *testing.T) {
 	l.Add(Item{Kind: Started, Workflow: "coding", RunID: "c1", Text: "add the test"})
 	l.Add(Item{Kind: Paused, RunID: "c1"})
 	l.Add(Item{Kind: Started, Workflow: "ops", RunID: "o1", By: "c1", Why: "needs a database", Text: "start postgres"})
-	if got := runs(l.Stack()); got != "c1,o1" {
-		t.Fatalf("stack = %s", got)
-	}
+	must.Equal(t, runs(l.Stack()), "c1,o1")
 	l.Add(Item{Kind: Ended, Workflow: "ops", RunID: "o1", By: "c1", Outcome: "done", Text: "postgres at db:5432"})
-	if got := runs(l.Stack()); got != "c1" {
-		t.Fatalf("after the call returned: %s", got)
-	}
+	must.Equal(t, runs(l.Stack()), "c1")
 	l.Add(Item{Kind: Ended, Workflow: "kube", By: "c1", Outcome: "blocked", Text: "no such workflow"})
-	if got := runs(l.Stack()); got != "c1" {
-		t.Fatalf("a call that never started changed the stack: %s", got)
-	}
+	must.Equal(t, runs(l.Stack()), "c1")
 	l.Add(Item{Kind: Ended, Workflow: "coding", RunID: "c1", Outcome: "done", Text: "test added"})
 	if got := l.Stack(); len(got) != 0 {
 		t.Fatalf("everything ended, yet %v", got)
@@ -112,13 +108,9 @@ func TestTheStackIsTheRunsStillOpen(t *testing.T) {
 func TestAnItemKeepsItsArgsAndValueThroughJSON(t *testing.T) {
 	item := Item{Kind: Ended, Workflow: "ops", RunID: "o1", Outcome: "done", Args: []byte(`{"target":"web1"}`), Value: []byte(`{"remaining":["x"]}`), Checks: []adapter.Check{{Command: "go test ./...", Passed: true}}, Before: &changes.Snapshot{Head: "abc", Prints: map[string]string{"a.go": "h1"}}}
 	raw, err := json.Marshal(item)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var back Item
-	if err := json.Unmarshal(raw, &back); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, json.Unmarshal(raw, &back))
 	if string(back.Args) != `{"target":"web1"}` || string(back.Value) != `{"remaining":["x"]}` || len(back.Checks) != 1 || back.Checks[0].Command != "go test ./..." || back.Before == nil || back.Before.Prints["a.go"] != "h1" {
 		t.Fatalf("item after JSON = %+v; want its args, value, checks and snapshot back", back)
 	}
@@ -126,9 +118,7 @@ func TestAnItemKeepsItsArgsAndValueThroughJSON(t *testing.T) {
 
 func TestAnItemWrittenBeforeTheNewFieldsStillRestores(t *testing.T) {
 	var old Item
-	if err := json.Unmarshal([]byte(`{"kind":"started","workflow":"coding","runId":"c1","text":"add the test"}`), &old); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, json.Unmarshal([]byte(`{"kind":"started","workflow":"coding","runId":"c1","text":"add the test"}`), &old))
 	var l Log
 	l.Seed([]Item{old})
 	if got := runs(l.Stack()); got != "c1" {

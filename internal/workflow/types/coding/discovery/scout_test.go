@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -30,12 +32,8 @@ func (r wtRunner) Run(context.Context, string, []string, adapter.RunOpts, func(s
 func wtWrite(t *testing.T, dir, rel, content string) {
 	t.Helper()
 	path := filepath.Join(dir, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	must.OK(t, os.WriteFile(path, []byte(content), 0o600))
 }
 
 func wtWalk(t *testing.T, root string) []string {
@@ -54,18 +52,10 @@ func wtWalk(t *testing.T, root string) []string {
 func TestDiscoveryRootFallsBackWithoutGit(t *testing.T) {
 	root := t.TempDir()
 	abs, err := filepath.Abs(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := Root(context.Background(), wtRunner{result: adapter.Result{Code: 128, Stderr: "fatal: not a git repository"}}, root); got != abs {
-		t.Fatalf("Root = %q, want %q", got, abs)
-	}
-	if got := Root(context.Background(), wtRunner{err: errors.New("git missing")}, root); got != abs {
-		t.Fatalf("Root after runner error = %q, want %q", got, abs)
-	}
-	if got := Root(context.Background(), nil, root); got != abs {
-		t.Fatalf("Root without a runner = %q, want %q", got, abs)
-	}
+	must.OK(t, err)
+	must.Equal(t, Root(context.Background(), wtRunner{result: adapter.Result{Code: 128, Stderr: "fatal: not a git repository"}}, root), abs)
+	must.Equal(t, Root(context.Background(), wtRunner{err: errors.New("git missing")}, root), abs)
+	must.Equal(t, Root(context.Background(), nil, root), abs)
 }
 
 func TestWalkSourcesSkipsSymlinks(t *testing.T) {
@@ -136,9 +126,7 @@ func TestCodeToolSpansConfirmCitations(t *testing.T) {
 		"internal/workflow/types/coding/verify.go\n  L43-87 method Engine.verifyHandoff\n[1 of 1 symbols shown]\n", evidence)
 	report := "`internal/workflow/workflow.go:345-348`, `internal/workflow/types/coding/verify.go:43-87`, `internal/workflow/types/coding/verify.go:60`"
 	want := "`internal/workflow/workflow.go:345-348`, `internal/workflow/types/coding/verify.go:43-87`, `internal/workflow/types/coding/verify.go (line unverified)`"
-	if got := VerifyCitations(report, evidence); got != want {
-		t.Fatalf("VerifyCitations = %q, want %q", got, want)
-	}
+	must.Equal(t, VerifyCitations(report, evidence), want)
 }
 
 func TestScoutPathsCitationsAreVerifiedAgainstTheEvidence(t *testing.T) {
@@ -268,9 +256,7 @@ func TestASuppliedFileIsSearchedAfreshByEveryReview(t *testing.T) {
 	for _, content := range []string{"+needle one\n", "+needle two\n"} {
 		inputs := ScoutInputs{Files: map[string]string{patch: content}, Seen: seen}
 		out, err := scoutTool(t, ScoutTools(root, map[string]bool{}, nil, inputs), scoutSearchTool).Run(t.Context(), args)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		answers = append(answers, out)
 	}
 	if answers[1] != patch+":1: +needle two" {

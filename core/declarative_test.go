@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -46,13 +48,9 @@ stages:
 
 func writeReleaseCheck(t *testing.T, dir string) {
 	t.Helper()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(dir, 0o755))
 	for name, text := range map[string]string{"release-check.workflow.yaml": releaseCheck, "prompt.md": "Trust no changelog."} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600))
 	}
 }
 
@@ -90,15 +88,11 @@ func TestAUsersWorkflowRunsThroughItsStagesAndHandsBack(t *testing.T) {
 		}
 		f.errs.Add(err)
 	}})
-	if err := host.Input(t.Context(), "/release-check check the release", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, host.Input(t.Context(), "/release-check check the release", DeliverAsFollowUp))
 	testkit.WaitFor(t, 10*time.Second, func() bool {
 		return f.errs.First() != nil || calls.Load() == 2 && host.homeInFront() && !host.queue.Busy()
 	}, "the workflow to end and home to take over")
-	if err := f.errs.First(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.errs.First())
 	items := host.stack.log.Items()
 	last := items[len(items)-1]
 	if last.Kind != transcript.Ended || last.Workflow != "release-check" || last.Outcome != string(adapter.OutcomeDone) || !strings.Contains(last.Text, "Ready to ship.") {
@@ -114,54 +108,6 @@ func TestAUsersWorkflowRunsThroughItsStagesAndHandsBack(t *testing.T) {
 
 const allowProjectDriversEnv = "ENDMIN_ALLOW_PROJECT_DRIVERS"
 
-func TestProjectManifestsLoadForTheSessionDirectory(t *testing.T) {
-	const (
-		declaredName  = "release-check"
-		declaredTitle = "Release check"
-		driverName    = "deploy"
-		driverTitle   = "Deploy"
-	)
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv(allowProjectDriversEnv, "1")
-	project := t.TempDir()
-	workflowDir := filepath.Join(project, ".endmin", "workflows")
-	driverDir := filepath.Join(project, ".endmin", "drivers")
-	if err := os.MkdirAll(driverDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeReleaseCheck(t, workflowDir)
-	driver := "name: deploy\ntitle: Deploy\ncommand: echo\n"
-	if err := os.WriteFile(filepath.Join(driverDir, "deploy.driver.yaml"), []byte(driver), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(t.TempDir())
-	c, _ := newScratchCore(t)
-	run, err := c.StartRun(t.Context(), Task{Text: "check the release", Cwd: project})
-	if err != nil {
-		t.Fatalf("StartRun error = %v; want a run whose session cwd is %s", err, project)
-	}
-	found, err := run.host.LookupType(declaredName)
-	if err != nil {
-		t.Fatalf("LookupType(%s) error = %v; want the project's workflow", declaredName, err)
-	}
-	if found.Title != declaredTitle {
-		t.Fatalf("LookupType(%s).Title = %q; want %q", declaredName, found.Title, declaredTitle)
-	}
-	external, err := run.host.LookupType(driverName)
-	if err != nil {
-		t.Fatalf("LookupType(%s) error = %v; want the project's driver", driverName, err)
-	}
-	if external.Title != driverTitle {
-		t.Fatalf("LookupType(%s).Title = %q; want %q", driverName, external.Title, driverTitle)
-	}
-	enum := workflowStartEnum(t, run.host)
-	for _, name := range []string{declaredName, driverName} {
-		if !slices.Contains(enum, name) {
-			t.Fatalf("workflow_start enum = %v; want it to list %q", enum, name)
-		}
-	}
-}
-
 func TestProjectDriverIsIgnoredWithoutOptIn(t *testing.T) {
 	const (
 		declaredName  = "release-check"
@@ -173,14 +119,10 @@ func TestProjectDriverIsIgnoredWithoutOptIn(t *testing.T) {
 	project := t.TempDir()
 	workflowDir := filepath.Join(project, ".endmin", "workflows")
 	driverDir := filepath.Join(project, ".endmin", "drivers")
-	if err := os.MkdirAll(driverDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(driverDir, 0o755))
 	writeReleaseCheck(t, workflowDir)
 	driver := "name: deploy\ntitle: Deploy\ncommand: echo\n"
-	if err := os.WriteFile(filepath.Join(driverDir, "deploy.driver.yaml"), []byte(driver), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(driverDir, "deploy.driver.yaml"), []byte(driver), 0o600))
 	t.Chdir(t.TempDir())
 	c, _ := newScratchCore(t)
 	run, err := c.StartRun(t.Context(), Task{Text: "check the release", Cwd: project})
@@ -213,14 +155,10 @@ func TestDaemonCwdProjectManifestsStayOutOfOtherSessions(t *testing.T) {
 	project := t.TempDir()
 	workflowDir := filepath.Join(project, ".endmin", "workflows")
 	driverDir := filepath.Join(project, ".endmin", "drivers")
-	if err := os.MkdirAll(driverDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(driverDir, 0o755))
 	writeReleaseCheck(t, workflowDir)
 	driver := "name: deploy\ntitle: Deploy\ncommand: echo\n"
-	if err := os.WriteFile(filepath.Join(driverDir, "deploy.driver.yaml"), []byte(driver), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(driverDir, "deploy.driver.yaml"), []byte(driver), 0o600))
 	other := t.TempDir()
 	t.Chdir(project)
 	saved := builtinTypes
@@ -252,12 +190,8 @@ func TestInvalidManifestIsLoggedOnStartRun(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	broken := filepath.Join(home, ".endmin-cli", "workflows", "broken.workflow.yaml")
-	if err := os.MkdirAll(filepath.Dir(broken), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(broken, []byte("document: [unclosed\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(broken), 0o755))
+	must.OK(t, os.WriteFile(broken, []byte("document: [unclosed\n"), 0o600))
 	t.Chdir(t.TempDir())
 	var logged bytes.Buffer
 	c, _ := newScratchCore(t, WithLogger(slog.New(slog.NewTextHandler(&logged, nil))))

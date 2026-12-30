@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
@@ -160,9 +162,7 @@ func TestShellGuardModes(t *testing.T) {
 func programToolFor(t *testing.T, root, mode string) toolloop.Tool {
 	t.Helper()
 	tools, err := toolloop.WorkspaceTools(root, toolloop.WithShellGuard(mode))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, tool := range tools {
 		if tool.Name == toolloop.RunProgramToolName {
 			return tool
@@ -186,22 +186,16 @@ func TestShellGuardStrictDoesNotStartTheProcess(t *testing.T) {
 
 func TestShellGuardWarnPrependsNotices(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("alpha\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte("alpha\n"), 0o644))
 	tool := programToolFor(t, root, guard.Warn)
 	out, err := tool.Run(context.Background(), json.RawMessage(`{"argv":["cat","a.txt"]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.HasPrefix(out, "[shell-guard]") || !strings.Contains(out, "alpha") || !strings.Contains(out, "exit code: 0") {
 		t.Fatalf("warn output = %q", out)
 	}
 	off := programToolFor(t, root, guard.Off)
 	out, err = off.Run(context.Background(), json.RawMessage(`{"argv":["cat","a.txt"]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if strings.Contains(out, "[shell-guard]") {
 		t.Fatalf("off output = %q", out)
 	}
@@ -209,12 +203,7 @@ func TestShellGuardWarnPrependsNotices(t *testing.T) {
 
 func TestLoopDoesNotAskTheGateForADeniedProgram(t *testing.T) {
 	workspace := t.TempDir()
-	srv, hts := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return toolReply("call_0", toolloop.RunProgramToolName, `{"argv":["tee","marker"],"stdin":"hidden"}`)
-		}
-		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
-	})
+	srv, hts := newScript(t, inOrder(toolReply("call_0", toolloop.RunProgramToolName, `{"argv":["tee","marker"],"stdin":"hidden"}`), discoverDone))
 	gated := 0
 	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) {
 		l.ShellGuard = guard.Strict
@@ -226,9 +215,7 @@ func TestLoopDoesNotAskTheGateForADeniedProgram(t *testing.T) {
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if gated != 0 {
-		t.Fatalf("gate calls = %d, want 0", gated)
-	}
+	must.Equal(t, gated, 0)
 	results := srv.request(1).toolResults()
 	if len(results) != 1 || !strings.Contains(results[0], "[shell-guard]") {
 		t.Fatalf("tool results = %v", results)

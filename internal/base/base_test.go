@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
@@ -112,9 +114,7 @@ func TestBufferPoolResetsReusedBuffer(t *testing.T) {
 	pooledCap := seeded.Cap()
 	base.Buffers.Put(seeded)
 	reused := base.Buffers.Get()
-	if reused.Len() != 0 {
-		t.Fatalf("Get returned buffer with len %d, want 0", reused.Len())
-	}
+	must.Equal(t, reused.Len(), 0)
 	if reused.Cap() != pooledCap {
 		t.Fatalf("Get returned capacity %d, want pooled capacity %d", reused.Cap(), pooledCap)
 	}

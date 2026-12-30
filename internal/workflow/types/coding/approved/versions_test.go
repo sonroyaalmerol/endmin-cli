@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
@@ -27,9 +29,7 @@ func newProject(t *testing.T) project {
 		}
 	})
 	run, _, err := p.store.CreateRun(workflow.CreateRunOpts{Cwd: p.root})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	p.run = run
 	return p
 }
@@ -81,9 +81,7 @@ func TestADeletedApprovedFileIsDiffedAsRemoved(t *testing.T) {
 	p := newProject(t)
 	p.write("a.go", "one\n")
 	p.approve("a.go")
-	if err := os.Remove(filepath.Join(p.root, "a.go")); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Remove(filepath.Join(p.root, "a.go")))
 	diff, unseen := p.since("a.go")
 	if len(unseen) != 0 || !strings.Contains(diff, "deleted file") || !strings.Contains(diff, "-one") {
 		t.Fatalf("diff = %q, unseen = %v; want the approved content removed", diff, unseen)
@@ -119,9 +117,7 @@ func TestReviewIncludesAnExecutableBitChange(t *testing.T) {
 	p := newProject(t)
 	p.write("run", "echo ok")
 	p.approve("run")
-	if err := os.Chmod(filepath.Join(p.root, "run"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Chmod(filepath.Join(p.root, "run"), 0700))
 	diff, unseen := p.since("run")
 	if len(unseen) != 0 || !strings.Contains(diff, "100755") {
 		t.Fatalf("mode change missing from %q", diff)

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
@@ -26,17 +28,15 @@ func testStages() []Stage {
 	}
 }
 
-func must(t *testing.T, recovery string, stages []Stage) *Definition {
+func defined(t *testing.T, recovery string, stages []Stage) *Definition {
 	t.Helper()
 	d, err := New(Definition{Recovery: recovery, Stages: stages})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return d
 }
 
 func TestAFormerStageKeepsItsPlaceAndItsWorkGoesToAnother(t *testing.T) {
-	d := must(t, "research", testStages())
+	d := defined(t, "research", testStages())
 	if got := d.Names(); !slices.Equal(got, []string{"research", "plan", "execute"}) {
 		t.Fatalf("Names() = %v, want the stages a run goes through", got)
 	}
@@ -55,7 +55,7 @@ func TestAFormerStageKeepsItsPlaceAndItsWorkGoesToAnother(t *testing.T) {
 }
 
 func TestRoutesSayWhatComesNextAndWhatCameBefore(t *testing.T) {
-	d := must(t, "research", testStages())
+	d := defined(t, "research", testStages())
 	for _, tc := range []struct {
 		stage   int
 		outcome spec.Outcome

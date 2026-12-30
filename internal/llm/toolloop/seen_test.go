@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -26,13 +28,9 @@ type conversation struct {
 
 func converse(t *testing.T) *conversation {
 	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	list, err := toolloop.WorkspaceTools(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	c := &conversation{t: t, root: root, tools: map[string]toolloop.Tool{}, ctx: edit.With(t.Context(), edit.New(glossary.Names{Root: root}))}
 	for _, tool := range list {
 		c.tools[tool.Name] = tool
@@ -76,9 +74,7 @@ func TestAnEditWithOldNamesIsDoneWithTheNewOnes(t *testing.T) {
 	if _, err := g.Define(glossary.Term{Canonical: "work stream", Aliases: []string{"job stream"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.Save(c.root); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, g.Save(c.root))
 	c.behind("jobs.go", strings.NewReplacer("JobStream", "WorkStream", "job stream", "work stream").Replace(jobFile))
 	out, err := c.call(toolloop.EditFileToolName, map[string]any{"path": "jobs.go", "old": "func Run(s *JobStream) error {", "new": "func Run(ctx context.Context, s *JobStream) error {"})
 	if err != nil || !strings.Contains(out, "JobStream is WorkStream") {
@@ -91,9 +87,7 @@ func TestAnEditWithOldNamesIsDoneWithTheNewOnes(t *testing.T) {
 	if _, err := c.call(toolloop.EditFileToolName, map[string]any{"path": "jobs.go", "old": "// Run starts a job stream.\n", "new": "// Run starts a job stream.\n// It returns at once.\n"}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(c.file(), "// Run starts a work stream.\n// It returns at once.\nfunc Run") {
-		t.Fatalf("file:\n%s", c.file())
-	}
+	must.Contain(t, c.file(), "// Run starts a work stream.\n// It returns at once.\nfunc Run")
 	if out, err := c.call(toolloop.GrepSearchToolName, map[string]any{"pattern": "JobStream"}); err != nil || !strings.Contains(out, "JobStream is WorkStream") {
 		t.Fatalf("the search does not say what it is called now: %v\n%s", err, out)
 	}
@@ -144,9 +138,7 @@ func TestAListOfEditsReconcilesEachFileAndReturnsOneDiff(t *testing.T) {
 		map[string]any{"path": "main.go", "old": "var a = 1", "new": "var a = 3"},
 		map[string]any{"path": "main.go", "old": "var a = 3\nvar b = 2", "new": "var a = 3\nvar b = 4"},
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, want := range []string{"--- jobs.go", "merged", "--- main.go", "-var a = 1", "+var b = 4", "wrote 2 file(s)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the result lacks %q:\n%s", want, out)

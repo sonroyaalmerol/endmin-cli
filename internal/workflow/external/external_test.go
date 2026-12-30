@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/jsonrpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	corespec "github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -67,12 +69,8 @@ var helperEmptyResult = json.RawMessage(`{}`)
 
 func writeFile(t *testing.T, path, data string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	must.OK(t, os.WriteFile(path, []byte(data), 0o600))
 }
 
 func driverManifestJSON(name string) string {
@@ -82,9 +80,7 @@ func driverManifestJSON(name string) string {
 func helperManifest(t *testing.T, extra map[string]string, timeout string) *Manifest {
 	t.Helper()
 	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	env := map[string]string{helperEnv: "1"}
 	for key, value := range extra {
 		env[key] = value
@@ -125,6 +121,7 @@ func readTrace(t *testing.T, path string) string {
 }
 
 func TestLoadFileReadsJSONManifest(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "json-driver.driver.json")
 	writeFile(t, path, `{"name":"json-driver","title":"JSON Driver","description":"Runs tasks","command":"echo","args":["hello"],"env":{"A":"B"},"entries":[{"name":"work","description":"Work"}],"timeout":"45s","tools":[{"name":"echo","label":"Echo","description":"Echo tool","parameters":{"type":"object"}}]}`)
 	m, err := LoadFile(path)
@@ -134,9 +131,7 @@ func TestLoadFileReadsJSONManifest(t *testing.T) {
 	if m.Name != "json-driver" || m.Title != "JSON Driver" || m.Description != "Runs tasks" || m.Command != "echo" {
 		t.Fatalf("manifest = %+v; want json-driver fields", m)
 	}
-	if got := strings.Join(m.Args, ","); got != "hello" {
-		t.Fatalf("args = %q; want hello", got)
-	}
+	must.Equal(t, strings.Join(m.Args, ","), "hello")
 	if len(m.Entries) != 1 || m.Entries[0].Name != helperEntryName {
 		t.Fatalf("entries = %+v; want one work entry", m.Entries)
 	}
@@ -153,6 +148,7 @@ func TestLoadFileReadsJSONManifest(t *testing.T) {
 }
 
 func TestLoadFileReadsYAMLManifest(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "yaml-driver.driver.yaml")
 	writeFile(t, path, `name: yaml-driver
 title: YAML Driver
@@ -187,6 +183,7 @@ tools:
 }
 
 func TestLoadFileRejectsMalformedJSON(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "bad.driver.json")
 	writeFile(t, path, `{"name":`)
 	if _, err := LoadFile(path); err == nil {
@@ -195,6 +192,7 @@ func TestLoadFileRejectsMalformedJSON(t *testing.T) {
 }
 
 func TestLoadFileRejectsMissingCommand(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "no-command.driver.yaml")
 	writeFile(t, path, "name: no-command\n")
 	_, err := LoadFile(path)
@@ -204,6 +202,7 @@ func TestLoadFileRejectsMissingCommand(t *testing.T) {
 }
 
 func TestLoadFileRejectsNonCanonicalName(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "upper.driver.yaml")
 	writeFile(t, path, "name: Upper\ncommand: echo\n")
 	_, err := LoadFile(path)
@@ -213,6 +212,7 @@ func TestLoadFileRejectsNonCanonicalName(t *testing.T) {
 }
 
 func TestLoadFileRejectsReservedBuiltinName(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"home", "coding", "ops"} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "reserved.driver.yaml")
@@ -226,6 +226,7 @@ func TestLoadFileRejectsReservedBuiltinName(t *testing.T) {
 }
 
 func TestLoadFileRejectsTimeoutAboveMaximum(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "slow.driver.yaml")
 	writeFile(t, path, "name: slow-driver\ncommand: echo\ntimeout: 6m\n")
 	_, err := LoadFile(path)
@@ -235,6 +236,7 @@ func TestLoadFileRejectsTimeoutAboveMaximum(t *testing.T) {
 }
 
 func TestLoadFileRejectsNonPositiveTimeout(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "zero.driver.yaml")
 	writeFile(t, path, "name: zero-driver\ncommand: echo\ntimeout: 0s\n")
 	_, err := LoadFile(path)
@@ -244,6 +246,7 @@ func TestLoadFileRejectsNonPositiveTimeout(t *testing.T) {
 }
 
 func TestLoadFileAcceptsMaximumTimeout(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "max.driver.yaml")
 	writeFile(t, path, "name: max-driver\ncommand: echo\ntimeout: 5m\n")
 	m, err := LoadFile(path)
@@ -260,6 +263,7 @@ func TestLoadFileAcceptsMaximumTimeout(t *testing.T) {
 }
 
 func TestManifestTimeoutDefaultsToThirtySeconds(t *testing.T) {
+	t.Parallel()
 	m := &Manifest{Name: "default-driver", Command: "echo"}
 	if err := Validate(m); err != nil {
 		t.Fatalf("Validate: %v", err)
@@ -274,6 +278,7 @@ func TestManifestTimeoutDefaultsToThirtySeconds(t *testing.T) {
 }
 
 func TestToAdapterTypeMapsManifestFields(t *testing.T) {
+	t.Parallel()
 	m := &Manifest{
 		Name:        "typed-driver",
 		Title:       "Typed Driver",
@@ -302,6 +307,7 @@ func TestToAdapterTypeMapsManifestFields(t *testing.T) {
 }
 
 func TestToAdapterTypeDefaultsTitleToName(t *testing.T) {
+	t.Parallel()
 	typ := ToAdapterType(&Manifest{Name: "plain-driver", Command: "echo"})
 	if typ.Title != "plain-driver" {
 		t.Fatalf("title = %q; want fallback plain-driver", typ.Title)
@@ -312,14 +318,10 @@ func schemaManifest(t *testing.T, input, output string, env map[string]string) *
 	t.Helper()
 	m := helperManifest(t, env, "")
 	if input != "" {
-		if err := m.InputSchema.UnmarshalJSON([]byte(input)); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, m.InputSchema.UnmarshalJSON([]byte(input)))
 	}
 	if output != "" {
-		if err := m.OutputSchema.UnmarshalJSON([]byte(output)); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, m.OutputSchema.UnmarshalJSON([]byte(output)))
 	}
 	return m
 }
@@ -340,6 +342,7 @@ func schemaDriver(t *testing.T, input, output string, env map[string]string) (ad
 }
 
 func TestLoadFileReadsSchemas(t *testing.T) {
+	t.Parallel()
 	manifests := map[string]string{
 		"s.driver.json": `{"name":"s","command":"echo","input_schema":` + helperInputSchema + `,"output_schema":` + helperOutputSchema + "}",
 		"s.driver.yaml": "name: s\ncommand: echo\ninput_schema: " + helperInputSchema + "\noutput_schema: " + helperOutputSchema + "\n",
@@ -363,6 +366,7 @@ func TestLoadFileReadsSchemas(t *testing.T) {
 }
 
 func TestLoadFileRejectsSchemaThatDoesNotCompile(t *testing.T) {
+	t.Parallel()
 	manifests := map[string]string{
 		"input.driver.json":  `{"name":"s","command":"echo","input_schema":{"type":"nothing"}}`,
 		"output.driver.json": `{"name":"s","command":"echo","output_schema":{"type":"nothing"}}`,
@@ -381,6 +385,7 @@ func TestLoadFileRejectsSchemaThatDoesNotCompile(t *testing.T) {
 }
 
 func TestToAdapterTypeCarriesManifestSchemas(t *testing.T) {
+	t.Parallel()
 	typ := ToAdapterType(schemaManifest(t, helperInputSchema, helperOutputSchema, nil))
 	if got := string(typ.Input.Raw()); got != helperInputSchema {
 		t.Fatalf("Input = %s; want the input_schema", got)
@@ -391,6 +396,7 @@ func TestToAdapterTypeCarriesManifestSchemas(t *testing.T) {
 }
 
 func TestDriverStartForwardsArgsThatMatchInputSchema(t *testing.T) {
+	t.Parallel()
 	drv, finished := schemaDriver(t, helperInputSchema, "", nil)
 	if err := drv.Start(t.Context(), adapter.Brief{Args: json.RawMessage(`{"target":"web1"}`)}); err != nil {
 		t.Fatalf("Start: %v", err)
@@ -401,16 +407,16 @@ func TestDriverStartForwardsArgsThatMatchInputSchema(t *testing.T) {
 }
 
 func TestDriverStartAcceptsAbsentArgsWhenNoFieldIsRequired(t *testing.T) {
+	t.Parallel()
 	drv, finished := schemaDriver(t, helperOptionalSchema, "", nil)
 	if err := drv.Start(t.Context(), adapter.Brief{}); err != nil {
 		t.Fatalf("Start: %v; want absent args checked as an empty object", err)
 	}
-	if len(*finished) != 1 {
-		t.Fatalf("finish calls = %d; want 1", len(*finished))
-	}
+	must.Equal(t, len(*finished), 1)
 }
 
 func TestDriverStartRefusesArgsThatMissARequiredField(t *testing.T) {
+	t.Parallel()
 	drv, finished := schemaDriver(t, helperInputSchema, "", nil)
 	err := drv.Start(t.Context(), adapter.Brief{})
 	if !errors.Is(err, contract.ErrValue) || len(*finished) != 0 {
@@ -419,6 +425,7 @@ func TestDriverStartRefusesArgsThatMissARequiredField(t *testing.T) {
 }
 
 func TestDriverForwardsDoneValueThatMatchesOutputSchema(t *testing.T) {
+	t.Parallel()
 	drv, finished := schemaDriver(t, "", helperOutputSchema, map[string]string{helperValueReplyEnv: `{"failures":2}`})
 	if err := drv.Start(t.Context(), adapter.Brief{}); err != nil {
 		t.Fatalf("Start: %v", err)
@@ -429,6 +436,7 @@ func TestDriverForwardsDoneValueThatMatchesOutputSchema(t *testing.T) {
 }
 
 func TestDriverBlocksDoneValueThatMissesOutputSchema(t *testing.T) {
+	t.Parallel()
 	drv, finished := schemaDriver(t, "", helperOutputSchema, map[string]string{helperValueReplyEnv: `{"failures":"two"}`})
 	if err := drv.Start(t.Context(), adapter.Brief{Task: "count"}); err != nil {
 		t.Fatalf("Start: %v", err)
@@ -442,6 +450,7 @@ func TestDriverBlocksDoneValueThatMissesOutputSchema(t *testing.T) {
 }
 
 func TestDriverAcceptsDoneWithoutValueWhenNoFieldIsRequired(t *testing.T) {
+	t.Parallel()
 	drv, finished := schemaDriver(t, "", helperOptionalSchema, nil)
 	if err := drv.Start(t.Context(), adapter.Brief{}); err != nil {
 		t.Fatalf("Start: %v", err)
@@ -452,6 +461,7 @@ func TestDriverAcceptsDoneWithoutValueWhenNoFieldIsRequired(t *testing.T) {
 }
 
 func TestDriverLeavesBlockedOutcomeUnchecked(t *testing.T) {
+	t.Parallel()
 	drv, finished := schemaDriver(t, "", helperOutputSchema, map[string]string{helperOutcomeEnv: string(adapter.OutcomeBlocked)})
 	if err := drv.Start(t.Context(), adapter.Brief{Task: "count"}); err != nil {
 		t.Fatalf("Start: %v", err)
@@ -462,6 +472,7 @@ func TestDriverLeavesBlockedOutcomeUnchecked(t *testing.T) {
 }
 
 func TestDriverResumeForwardsResultValue(t *testing.T) {
+	t.Parallel()
 	drv, finished := schemaDriver(t, "", "", nil)
 	err := drv.Resume(t.Context(), adapter.Return{Result: &adapter.Finished{Value: json.RawMessage(`{"failures":3}`)}})
 	if err != nil {
@@ -473,6 +484,7 @@ func TestDriverResumeForwardsResultValue(t *testing.T) {
 }
 
 func TestDefaultDirsOrdersProjectBeforeUserAndOmitsEmptyRoots(t *testing.T) {
+	t.Parallel()
 	got := DefaultDirs("/home/u", "/repo")
 	want := []string{
 		filepath.Join("/repo", projectConfigDir, driversDir),
@@ -487,6 +499,7 @@ func TestDefaultDirsOrdersProjectBeforeUserAndOmitsEmptyRoots(t *testing.T) {
 }
 
 func TestDiscoverDeniesProjectDriversByDefault(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	project := t.TempDir()
 	writeFile(t, filepath.Join(home, userConfigDir, driversDir, "user.driver.json"), driverManifestJSON("user-driver"))
@@ -501,6 +514,7 @@ func TestDiscoverDeniesProjectDriversByDefault(t *testing.T) {
 }
 
 func TestDiscoverAllowsProjectDriversWhenOptedIn(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	project := t.TempDir()
 	writeFile(t, filepath.Join(home, userConfigDir, driversDir, "user.driver.json"), driverManifestJSON("user-driver"))
@@ -519,6 +533,7 @@ func TestDiscoverAllowsProjectDriversWhenOptedIn(t *testing.T) {
 }
 
 func TestDiscoverProjectDriverWinsOverUserDriverWithSameName(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	project := t.TempDir()
 	writeFile(t, filepath.Join(home, userConfigDir, driversDir, "shared.driver.json"), `{"name":"shared-driver","title":"User Driver","command":"user-command"}`)
@@ -555,6 +570,7 @@ func TestDiscoverRequiresAllowProjectEnv(t *testing.T) {
 }
 
 func TestDiscoverSkipsMissingDirectories(t *testing.T) {
+	t.Parallel()
 	types, errs := Discover(true, filepath.Join(t.TempDir(), "absent"))
 	if len(types) != 0 || len(errs) != 0 {
 		t.Fatalf("Discover = (%v, %v); want no types and no errors", types, errs)
@@ -562,6 +578,7 @@ func TestDiscoverSkipsMissingDirectories(t *testing.T) {
 }
 
 func TestDiscoverIsolatesInvalidManifest(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "good.driver.json"), driverManifestJSON("good-driver"))
 	badPath := filepath.Join(dir, "bad.driver.json")
@@ -576,6 +593,7 @@ func TestDiscoverIsolatesInvalidManifest(t *testing.T) {
 }
 
 func TestDriverDescribeReturnsChildDescription(t *testing.T) {
+	t.Parallel()
 	drv := newHelperDriver(t, nil, "", adapter.Deps{})
 	desc := drv.Describe()
 	if len(desc.Tools) != 1 || desc.Tools[0].Name != helperToolName || desc.Tools[0].Label != "Echo" {
@@ -587,6 +605,7 @@ func TestDriverDescribeReturnsChildDescription(t *testing.T) {
 }
 
 func TestDriverDescribeMapsToolPromptToItsSpec(t *testing.T) {
+	t.Parallel()
 	drv := newHelperDriver(t, nil, "", adapter.Deps{})
 	desc := drv.Describe()
 	if len(desc.Tools) != 1 {
@@ -599,6 +618,7 @@ func TestDriverDescribeMapsToolPromptToItsSpec(t *testing.T) {
 }
 
 func TestToAdapterTypeMapsToolPromptToItsSpec(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "prompted-driver.driver.json")
 	writeFile(t, path, fmt.Sprintf(`{"name":"prompted-driver","command":"echo","entries":[{"name":%q,"description":"Work"}],"tools":[{"name":%q,"promptSnippet":%q,"promptGuidelines":[%q]}]}`, helperEntryName, helperToolName, helperPromptSnippet, helperPromptGuideline))
 	m, err := LoadFile(path)
@@ -617,6 +637,7 @@ func TestToAdapterTypeMapsToolPromptToItsSpec(t *testing.T) {
 }
 
 func TestManifestToolTextIsPassedOnUnrendered(t *testing.T) {
+	t.Parallel()
 	const written = `Keep {{tool "no_such_tool"}} as written.`
 	path := filepath.Join(t.TempDir(), "verbatim-driver.driver.json")
 	writeFile(t, path, fmt.Sprintf(`{"name":"verbatim-driver","command":"echo","entries":[{"name":%q,"description":"Work"}],"tools":[{"name":%q,"description":%q,"promptSnippet":%q}]}`, helperEntryName, helperToolName, written, written))
@@ -638,14 +659,13 @@ func TestManifestToolTextIsPassedOnUnrendered(t *testing.T) {
 }
 
 func TestDriverStartForwardsBriefAndFinishes(t *testing.T) {
+	t.Parallel()
 	var finished []adapter.Finished
 	drv := newHelperDriver(t, nil, "", adapter.Deps{Finish: func(f adapter.Finished) { finished = append(finished, f) }})
 	if err := drv.Start(t.Context(), adapter.Brief{Task: "do work", Entry: helperEntryName}); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if len(finished) != 1 {
-		t.Fatalf("finish calls = %d; want 1", len(finished))
-	}
+	must.Equal(t, len(finished), 1)
 	got := finished[0]
 	if got.Workflow != helperDriverName || got.RunID != helperRunID || got.Outcome != adapter.OutcomeDone || got.Report != "started:do work" {
 		t.Fatalf("finished = %+v; want helper-driver run-1 done started:do work", got)
@@ -653,6 +673,7 @@ func TestDriverStartForwardsBriefAndFinishes(t *testing.T) {
 }
 
 func TestDriverSuspendReturnsCheckpoint(t *testing.T) {
+	t.Parallel()
 	drv := newHelperDriver(t, nil, "", adapter.Deps{})
 	checkpoint, err := drv.Suspend(t.Context(), adapter.Call{
 		Workflow: "other-workflow",
@@ -662,12 +683,11 @@ func TestDriverSuspendReturnsCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Suspend: %v", err)
 	}
-	if checkpoint != "cp:other-workflow:needs input:the task" {
-		t.Fatalf("checkpoint = %q; want cp:other-workflow:needs input:the task", checkpoint)
-	}
+	must.Equal(t, checkpoint, "cp:other-workflow:needs input:the task")
 }
 
 func TestDriverResumeForwardsCheckpointAndFinishes(t *testing.T) {
+	t.Parallel()
 	var finished []adapter.Finished
 	drv := newHelperDriver(t, nil, "", adapter.Deps{Finish: func(f adapter.Finished) { finished = append(finished, f) }})
 	err := drv.Resume(t.Context(), adapter.Return{
@@ -678,9 +698,7 @@ func TestDriverResumeForwardsCheckpointAndFinishes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
-	if len(finished) != 1 {
-		t.Fatalf("finish calls = %d; want 1", len(finished))
-	}
+	must.Equal(t, len(finished), 1)
 	got := finished[0]
 	if got.Workflow != helperDriverName || got.RunID != helperRunID || got.Outcome != adapter.OutcomeDone || got.Report != "resumed:cp:saved" {
 		t.Fatalf("finished = %+v; want helper-driver run-1 done resumed:cp:saved", got)
@@ -688,6 +706,7 @@ func TestDriverResumeForwardsCheckpointAndFinishes(t *testing.T) {
 }
 
 func TestDriverExecuteReturnsChildResult(t *testing.T) {
+	t.Parallel()
 	drv := newHelperDriver(t, nil, "", adapter.Deps{})
 	result, err := drv.Execute(t.Context(), helperToolName, "call-1", json.RawMessage(helperToolArgsJSON), nil)
 	if err != nil {
@@ -705,6 +724,7 @@ func TestDriverExecuteReturnsChildResult(t *testing.T) {
 }
 
 func TestDriverBlocksToolCallFromChild(t *testing.T) {
+	t.Parallel()
 	drv := newHelperDriver(t, nil, "", adapter.Deps{})
 	block, _ := drv.OnToolCall(t.Context(), adapter.ToolCallEvent{ID: "call-1", ToolName: "blocked"})
 	if block == nil || !block.Block || block.Reason != "blocked by driver" {
@@ -713,6 +733,7 @@ func TestDriverBlocksToolCallFromChild(t *testing.T) {
 }
 
 func TestDriverAllowsUnblockedToolCall(t *testing.T) {
+	t.Parallel()
 	drv := newHelperDriver(t, nil, "", adapter.Deps{})
 	block, details := drv.OnToolCall(t.Context(), adapter.ToolCallEvent{ID: "call-2", ToolName: helperToolName})
 	if block != nil {
@@ -724,6 +745,7 @@ func TestDriverAllowsUnblockedToolCall(t *testing.T) {
 }
 
 func TestDriverTransformsInputFromChild(t *testing.T) {
+	t.Parallel()
 	drv := newHelperDriver(t, nil, "", adapter.Deps{})
 	result := drv.OnInput(t.Context(), adapter.InputEvent{Text: "transform-me", Source: "rpc"})
 	if result.Action != adapter.InputTransform || result.Text != "transformed" {
@@ -732,6 +754,7 @@ func TestDriverTransformsInputFromChild(t *testing.T) {
 }
 
 func TestDriverRunCommandReachesChild(t *testing.T) {
+	t.Parallel()
 	trace := filepath.Join(t.TempDir(), "trace")
 	drv := newHelperDriver(t, map[string]string{helperTraceEnv: trace}, "", adapter.Deps{})
 	if err := drv.RunCommand(t.Context(), "ping", "now"); err != nil {
@@ -743,6 +766,7 @@ func TestDriverRunCommandReachesChild(t *testing.T) {
 }
 
 func TestDriverStopReachesChild(t *testing.T) {
+	t.Parallel()
 	trace := filepath.Join(t.TempDir(), "trace")
 	drv := newHelperDriver(t, map[string]string{helperTraceEnv: trace}, "", adapter.Deps{})
 	stopper, ok := drv.(adapter.Stopper)
@@ -758,6 +782,7 @@ func TestDriverStopReachesChild(t *testing.T) {
 }
 
 func TestOptionalHooksMissingReturnSafeDefaults(t *testing.T) {
+	t.Parallel()
 	trace := filepath.Join(t.TempDir(), "trace")
 	drv := newHelperDriver(t, map[string]string{helperNoHooksEnv: "1", helperTraceEnv: trace}, "", adapter.Deps{})
 	if block, details := drv.OnToolCall(t.Context(), adapter.ToolCallEvent{ToolName: helperToolName}); block != nil || details != nil {
@@ -786,12 +811,11 @@ func TestOptionalHooksMissingReturnSafeDefaults(t *testing.T) {
 		methodOnSessionStart,
 		methodOnAgentSettled,
 	}, "\n") + "\n"
-	if got := readTrace(t, trace); got != want {
-		t.Fatalf("trace = %q; want %q", got, want)
-	}
+	must.Equal(t, readTrace(t, trace), want)
 }
 
 func TestDriverTimesOutHangingRPCAndCancels(t *testing.T) {
+	t.Parallel()
 	cancelPath := filepath.Join(t.TempDir(), "cancel")
 	drv := newHelperDriver(t, map[string]string{
 		helperHangEnv:       methodExecute,
@@ -818,6 +842,7 @@ func TestDriverTimesOutHangingRPCAndCancels(t *testing.T) {
 }
 
 func TestDriverFailsOnMalformedJSONResponse(t *testing.T) {
+	t.Parallel()
 	drv := newHelperDriver(t, map[string]string{helperMalformedEnv: methodExecute}, "", adapter.Deps{})
 	_, err := drv.Execute(t.Context(), helperToolName, "call-1", json.RawMessage(helperToolArgsJSON), nil)
 	if !errors.Is(err, jsonrpc.ErrMalformed) {
@@ -826,18 +851,18 @@ func TestDriverFailsOnMalformedJSONResponse(t *testing.T) {
 }
 
 func TestDriverReportsChildCrashWithStderr(t *testing.T) {
+	t.Parallel()
 	drv := newHelperDriver(t, map[string]string{helperCrashEnv: methodExecute}, "", adapter.Deps{})
 	_, err := drv.Execute(t.Context(), helperToolName, "call-1", json.RawMessage(helperToolArgsJSON), nil)
 	var exitErr *processExitError
 	if !errors.As(err, &exitErr) {
 		t.Fatalf("Execute error = %v; want a *processExitError", err)
 	}
-	if exitErr.stderr != "driver crashed" {
-		t.Fatalf("stderr = %q; want driver crashed", exitErr.stderr)
-	}
+	must.Equal(t, exitErr.stderr, "driver crashed")
 }
 
 func TestDriverPropagatesRPCError(t *testing.T) {
+	t.Parallel()
 	drv := newHelperDriver(t, map[string]string{helperRPCErrorEnv: methodExecute}, "", adapter.Deps{})
 	_, err := drv.Execute(t.Context(), helperToolName, "call-1", json.RawMessage(helperToolArgsJSON), nil)
 	var rpcErr *jsonrpc.Error
@@ -850,6 +875,7 @@ func TestDriverPropagatesRPCError(t *testing.T) {
 }
 
 func TestDriverDescribeFallsBackToManifestTools(t *testing.T) {
+	t.Parallel()
 	m := helperManifest(t, map[string]string{helperNoDescribeEnv: "1"}, "")
 	m.Tools = []toolWire{{Name: "manifest-tool", Label: "Manifest", Parameters: json.RawMessage(`{"type":"object"}`)}}
 	if err := Validate(m); err != nil {
@@ -867,39 +893,36 @@ func TestDriverDescribeFallsBackToManifestTools(t *testing.T) {
 }
 
 func TestDriverExecuteFinishesWorkflow(t *testing.T) {
+	t.Parallel()
 	var finished []adapter.Finished
 	drv := newHelperDriver(t, map[string]string{helperFinishEnv: methodExecute}, "", adapter.Deps{Finish: func(f adapter.Finished) { finished = append(finished, f) }})
 	if _, err := drv.Execute(t.Context(), helperToolName, "call-1", json.RawMessage(helperToolArgsJSON), nil); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	if len(finished) != 1 {
-		t.Fatalf("finish calls = %d; want 1", len(finished))
-	}
+	must.Equal(t, len(finished), 1)
 	if got := finished[0]; got.RunID != helperRunID || got.Outcome != adapter.OutcomeDone || got.Report != "finished:"+methodExecute {
 		t.Fatalf("finished = %+v; want run-1 done finished:%s", got, methodExecute)
 	}
 }
 
 func TestDriverRunCommandFinishesWorkflow(t *testing.T) {
+	t.Parallel()
 	var finished []adapter.Finished
 	drv := newHelperDriver(t, map[string]string{helperFinishEnv: methodRunCommand}, "", adapter.Deps{Finish: func(f adapter.Finished) { finished = append(finished, f) }})
 	if err := drv.RunCommand(t.Context(), "ping", "now"); err != nil {
 		t.Fatalf("RunCommand: %v", err)
 	}
-	if len(finished) != 1 {
-		t.Fatalf("finish calls = %d; want 1", len(finished))
-	}
+	must.Equal(t, len(finished), 1)
 	if got := finished[0]; got.RunID != helperRunID || got.Outcome != adapter.OutcomeDone || got.Report != "finished:"+methodRunCommand {
 		t.Fatalf("finished = %+v; want run-1 done finished:%s", got, methodRunCommand)
 	}
 }
 
 func TestDriverUsesHostCwdAndDepsEnv(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	resolved, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	probe := filepath.Join(t.TempDir(), "probe")
 	env := append(os.Environ(), helperEnvValueEnv+"=from-deps")
 	drv := newHelperDriver(t, map[string]string{helperProbeEnv: probe}, "", adapter.Deps{
@@ -916,6 +939,7 @@ func TestDriverUsesHostCwdAndDepsEnv(t *testing.T) {
 }
 
 func TestDriverExecuteTimesOutOnNonReadingChild(t *testing.T) {
+	t.Parallel()
 	pidPath := filepath.Join(t.TempDir(), "pid")
 	drv := newHelperDriver(t, map[string]string{helperStopReadEnv: "1", helperPidEnv: pidPath}, "", adapter.Deps{})
 	if desc := drv.Describe(); len(desc.Tools) != 1 {
@@ -957,6 +981,7 @@ func TestDriverExecuteTimesOutOnNonReadingChild(t *testing.T) {
 }
 
 func TestDriverFailsPendingCallsOnCleanStdoutEOF(t *testing.T) {
+	t.Parallel()
 	drv := newHelperDriver(t, map[string]string{helperCloseOutEnv: methodExecute}, "60s", adapter.Deps{})
 	started := time.Now()
 	_, err := drv.Execute(t.Context(), helperToolName, "call-1", json.RawMessage(helperToolArgsJSON), nil)
@@ -969,6 +994,7 @@ func TestDriverFailsPendingCallsOnCleanStdoutEOF(t *testing.T) {
 }
 
 func TestDriverCancelsRequestQueuedAfterTimeout(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ready := filepath.Join(dir, "ready")
 	release := filepath.Join(dir, "release")
@@ -1001,12 +1027,11 @@ func TestDriverCancelsRequestQueuedAfterTimeout(t *testing.T) {
 		return err == nil
 	}, "cancel notification after the child resumes reading")
 	want := strings.Join([]string{methodDescribe, methodExecute, jsonrpc.CancelMethod}, "\n") + "\n"
-	if got := readTrace(t, trace); got != want {
-		t.Fatalf("trace = %q; want %q", got, want)
-	}
+	must.Equal(t, readTrace(t, trace), want)
 }
 
 func TestDriverReceivesReplyBeforeChildExit(t *testing.T) {
+	t.Parallel()
 	var finished []adapter.Finished
 	drv := newHelperDriver(t, map[string]string{
 		helperExitAfterEnv: methodExecute,
@@ -1017,15 +1042,14 @@ func TestDriverReceivesReplyBeforeChildExit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute error = %v; want the reply the child wrote before exiting", err)
 	}
-	if len(result.Text) != 1<<20 {
-		t.Fatalf("result text length = %d; want %d", len(result.Text), 1<<20)
-	}
+	must.Equal(t, len(result.Text), 1<<20)
 	if len(finished) != 1 || finished[0].Report != "finished:"+methodExecute {
 		t.Fatalf("finish calls = %+v; want one finished:%s", finished, methodExecute)
 	}
 }
 
 func TestRPCConnDemuxesOutOfOrderReplies(t *testing.T) {
+	t.Parallel()
 	clientReader, serverWriter := io.Pipe()
 	serverReader, clientWriter := io.Pipe()
 	conn := newRPCConn(clientReader, clientWriter, func() error { return errConnClosed })
@@ -1110,6 +1134,7 @@ func serveOutOfOrderReplies(reader io.Reader, writer io.Writer) error {
 }
 
 func TestDriverCloseStopsChildProcess(t *testing.T) {
+	t.Parallel()
 	pidPath := filepath.Join(t.TempDir(), "pid")
 	drv := newHelperDriver(t, map[string]string{helperPidEnv: pidPath}, "", adapter.Deps{})
 	_ = drv.Describe()
@@ -1468,8 +1493,6 @@ func sameDir(t *testing.T, got, want string) bool {
 		return false
 	}
 	b, err := os.Stat(want)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return os.SameFile(a, b)
 }

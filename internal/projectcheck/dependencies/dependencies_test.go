@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck/dependencies"
 )
 
@@ -15,14 +17,10 @@ func inspect(t *testing.T, name string, files map[string]string) string {
 	root := t.TempDir()
 	for file, body := range files {
 		path := filepath.Join(root, filepath.FromSlash(file))
-		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(body), 0o600)); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(body), 0o600)))
 	}
 	report, err := dependencies.Inspect(t.Context(), root, name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return report.String()
 }
 

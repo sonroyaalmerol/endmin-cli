@@ -10,6 +10,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/probe"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/localshell"
@@ -107,9 +109,7 @@ func TestWaitHTTPAttemptOutlastsThePollInterval(t *testing.T) {
 }
 
 func TestWaitAttemptNeverFollowsThePollInterval(t *testing.T) {
-	if got := waitAttempt(time.Second); got != defaultWaitAttempt {
-		t.Fatalf("waitAttempt(1s) = %s, want %s", got, defaultWaitAttempt)
-	}
+	must.Equal(t, waitAttempt(time.Second), defaultWaitAttempt)
 	if got := waitAttempt(time.Minute); got != time.Minute {
 		t.Fatalf("waitAttempt(1m) = %s, want 1m", got)
 	}

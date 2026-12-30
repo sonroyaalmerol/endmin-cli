@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func projectTree(t *testing.T, files map[string]string) string {
@@ -12,12 +14,8 @@ func projectTree(t *testing.T, files map[string]string) string {
 	root := t.TempDir()
 	for name, body := range files {
 		path := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		must.OK(t, os.WriteFile(path, []byte(body), 0o600))
 	}
 	return root
 }

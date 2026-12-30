@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
@@ -51,9 +53,7 @@ func main() {
 		Args:  []string{"alpha", "beta"},
 		Stdin: `{"name":"jo"}`,
 	}, 30*time.Second, 64<<10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.Code != 0 || strings.TrimSpace(result.Stdout) != "alpha,beta jo" {
 		t.Fatalf("script result = %+v, want code 0 and stdout %q", result, "alpha,beta jo")
 	}
@@ -73,9 +73,7 @@ func main() {
 func TestReadOnlyRefusesWorkspaceWritesWithoutSandbox(t *testing.T) {
 	dir := t.TempDir()
 	result, err := gorun.Exec(t.Context(), dir, nil, gorun.Request{Code: writeFileScript, ReadOnly: true}, 30*time.Second, 64<<10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.Code == 0 {
 		t.Fatalf("read-only script wrote a file: %+v", result)
 	}
@@ -87,13 +85,9 @@ func TestReadOnlyRefusesWorkspaceWritesWithoutSandbox(t *testing.T) {
 func TestReadOnlyRefusesWorkspaceWritesWithSandbox(t *testing.T) {
 	dir := t.TempDir()
 	ctx, err := sandbox.WithMode(t.Context(), dir, "workspace-write")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	result, err := gorun.Exec(ctx, dir, nil, gorun.Request{Code: writeFileScript, ReadOnly: true}, 30*time.Second, 64<<10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.Code == 0 {
 		t.Fatalf("sandboxed read-only script wrote a file: %+v", result)
 	}
@@ -105,9 +99,7 @@ func TestReadOnlyRefusesWorkspaceWritesWithSandbox(t *testing.T) {
 func TestWritableScriptCreatesWorkspaceFile(t *testing.T) {
 	dir := t.TempDir()
 	result, err := gorun.Exec(t.Context(), dir, nil, gorun.Request{Code: writeFileScript}, 30*time.Second, 64<<10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.Code != 0 {
 		t.Fatalf("writable script failed: %+v", result)
 	}
@@ -121,9 +113,7 @@ func TestCompileErrorReportsDiagnostics(t *testing.T) {
 	result, err := gorun.Exec(t.Context(), t.TempDir(), nil, gorun.Request{
 		Code: "package main\n\nfunc main() {\n\tundefinedName()\n}\n",
 	}, 30*time.Second, 64<<10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.Code != 1 {
 		t.Fatalf("compile error exit code = %d, want 1; result %+v", result.Code, result)
 	}
@@ -136,9 +126,7 @@ func TestRuntimeErrorReportsDiagnostics(t *testing.T) {
 	result, err := gorun.Exec(t.Context(), t.TempDir(), nil, gorun.Request{
 		Code: "package main\n\nfunc main() {\n\tpanic(\"boom\")\n}\n",
 	}, 30*time.Second, 64<<10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.Code != 1 {
 		t.Fatalf("runtime error exit code = %d, want 1; result %+v", result.Code, result)
 	}
@@ -151,9 +139,7 @@ func TestTimeoutKillsScript(t *testing.T) {
 	result, err := gorun.Exec(t.Context(), t.TempDir(), nil, gorun.Request{
 		Code: "package main\n\nfunc main() {\n\tfor {\n\t}\n}\n",
 	}, 500*time.Millisecond, 64<<10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !result.TimedOut || !errors.Is(result.ContextErr, context.DeadlineExceeded) {
 		t.Fatalf("infinite loop result = %+v, want TimedOut with DeadlineExceeded", result)
 	}
@@ -164,9 +150,7 @@ func TestLargeUnreadStdinDoesNotFailTheScript(t *testing.T) {
 		Code:  "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"ok\")\n}\n",
 		Stdin: strings.Repeat("x", 512<<10),
 	}, 30*time.Second, 64<<10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.Code != 0 || strings.TrimSpace(result.Stdout) != "ok" {
 		t.Fatalf("script ignoring stdin = %+v, want code 0 and stdout ok", result)
 	}
@@ -174,9 +158,7 @@ func TestLargeUnreadStdinDoesNotFailTheScript(t *testing.T) {
 
 func TestSnippetWalksAndHashesFiles(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("abc"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte("abc"), 0600))
 	code := `err:=filepath.WalkDir(".",func(path string, entry fs.DirEntry, err error) error {
  if err!=nil || entry.IsDir() || !strings.HasSuffix(path,".go"){return err}
  b,err:=os.ReadFile(path)
@@ -217,9 +199,7 @@ func runIn(t *testing.T, dir string, req gorun.Request) process.RunResult {
 	temp := t.TempDir()
 	env := append(os.Environ(), "TMPDIR="+temp, "TMP="+temp, "TEMP="+temp)
 	result, err := gorun.Exec(t.Context(), dir, env, req, 30*time.Second, 64<<10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return result
 }
 
@@ -246,9 +226,7 @@ func outsideFile(t *testing.T) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "outside.txt")
-	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, []byte("old"), 0o600))
 	return dir, path
 }
 
@@ -299,9 +277,7 @@ func TestRootsThatOverlapTheWorkspaceStillLoad(t *testing.T) {
 	parent, path := outsideFile(t)
 	workspace := filepath.Join(parent, "workspace")
 	inner := filepath.Join(workspace, "inner")
-	if err := os.MkdirAll(inner, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(inner, 0o700))
 	result := runIn(t, workspace, gorun.Request{Code: readArgScript, Args: []string{path}, Roots: []string{inner, parent, parent}, ReadOnly: true})
 	if result.Code != 0 || strings.TrimSpace(result.Stdout) != "old" {
 		t.Fatalf("result = %+v, want nested and repeated roots to share one mount", result)
@@ -321,9 +297,7 @@ fmt.Println(keys[0], unicode.IsUpper('A'), utf8.RuneLen('é'))`
 
 func TestProgramCannotOpenSockets(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := listener.Close(); err != nil {
 			t.Error(err)
@@ -352,15 +326,11 @@ func main() {
 func runWithTemp(t *testing.T, workspace, temp string, req gorun.Request) process.RunResult {
 	t.Helper()
 	for _, dir := range []string{workspace, temp} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(dir, 0o700))
 	}
 	env := append(os.Environ(), "TMPDIR="+temp, "TMP="+temp, "TEMP="+temp)
 	result, err := gorun.Exec(t.Context(), workspace, env, req, 30*time.Second, 64<<10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return result
 }
 
@@ -395,9 +365,7 @@ func TestWritableScriptOfAWorkspaceInTMPDIRWritesTempFiles(t *testing.T) {
 func TestReadOnlyScriptWithARootInTMPDIRWritesTempFiles(t *testing.T) {
 	temp := t.TempDir()
 	root := filepath.Join(temp, "root")
-	if err := os.Mkdir(root, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(root, 0o700))
 	result := runWithTemp(t, t.TempDir(), temp, gorun.Request{Code: tempWriteScript, Roots: []string{root}, ReadOnly: true})
 	assertOwnTempInside(t, temp, result)
 }
@@ -471,9 +439,7 @@ func TestProgramCanImportNetURL(t *testing.T) {
 func callHost(t *testing.T, ctx context.Context, code string, call gorun.Dispatcher) process.RunResult {
 	t.Helper()
 	result, err := gorun.Exec(ctx, t.TempDir(), nil, gorun.Request{Code: code, ReadOnly: true, Call: call}, 30*time.Second, 64<<10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return result
 }
 
@@ -530,9 +496,7 @@ func TestScriptStdinStaysSeparateFromHostCalls(t *testing.T) {
 		names = append(names, name)
 		return "", 0, nil
 	}}, 30*time.Second, 64<<10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.Stdout != "piped <nil>\n" || result.Stderr != "warned" || strings.Join(names, ",") != "a,b" {
 		t.Fatalf("result = %+v, calls %v, want stdin, stderr and both calls", result, names)
 	}
@@ -613,9 +577,7 @@ func TestSlowHostCallDoesNotTimeTheScriptOut(t *testing.T) {
 		clock.advance(time.Hour)
 		return "approved", 0, nil
 	}}, time.Minute, 64<<10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.TimedOut || result.Stdout != "approved 0 <nil>\n" {
 		t.Fatalf("result = %+v, want the script to finish after an hour in a host call", result)
 	}

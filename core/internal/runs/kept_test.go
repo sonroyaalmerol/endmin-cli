@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
@@ -23,9 +25,7 @@ func chunkEvent(text string) Event {
 func TestAKeptRunReplaysEverythingItPublished(t *testing.T) {
 	dir := t.TempDir()
 	log, err := OpenLog(dir, "r", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var h History
 	bus := pubsub.New[Event](0)
 	h.Publish(Event{Type: string(EventUserMessage), Data: "first"}, bus, true)
@@ -35,9 +35,7 @@ func TestAKeptRunReplaysEverythingItPublished(t *testing.T) {
 		h.Publish(Event{Type: "note", Data: fmt.Sprint(i)}, bus, true)
 	}
 	h.Publish(chunkEvent("Hel"), bus, true)
-	if err := log.Flush(&h, true); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, log.Flush(&h, true))
 	h.Publish(chunkEvent("lo"), bus, true)
 
 	events, sub := h.Attach(bus)
@@ -67,31 +65,23 @@ func TestAKeptRunReplaysEverythingItPublished(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("subscription got nothing")
 	}
-	if err := log.Close(&h, false); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, log.Close(&h, false))
 }
 
 func TestARestoredRunReplaysItsWholeLogBeforeItKeepsAgain(t *testing.T) {
 	dir := t.TempDir()
 	log, err := OpenLog(dir, "r", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var before History
 	bus := pubsub.New[Event](0)
 	before.StartLog(log)
 	for i := range 2 * historyMaxEvents {
 		before.Publish(Event{Type: "note", Data: fmt.Sprint(i)}, bus, true)
 	}
-	if err := log.Close(&before, false); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, log.Close(&before, false))
 
 	read, err := ReadEvents(dir, "r")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var h History
 	h.Seed(read)
 	h.Publish(Event{Type: "restored"}, bus, true)
@@ -102,9 +92,7 @@ func TestARestoredRunReplaysItsWholeLogBeforeItKeepsAgain(t *testing.T) {
 	}
 
 	again, err := OpenLog(dir, "r", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	h.StartLog(again)
 	h.Publish(Event{Type: "later"}, bus, true)
 	events, sub = h.Attach(bus)
@@ -112,35 +100,23 @@ func TestARestoredRunReplaysItsWholeLogBeforeItKeepsAgain(t *testing.T) {
 	if want := 2*historyMaxEvents + 2; len(events) != want || events[want-2].Type != "restored" || events[want-1].Type != "later" {
 		t.Fatalf("replayed %d events, want %d ending with the restore and what came after", len(events), want)
 	}
-	if err := again.Close(&h, false); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, again.Close(&h, false))
 }
 
 func keptRun(t *testing.T, agentDir, id string, updated time.Time, data string) {
 	t.Helper()
 	log, err := OpenLog(agentDir, id, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var h History
 	h.StartLog(log)
 	h.Publish(Event{Type: "note", Data: data}, pubsub.New[Event](0), true)
-	if err := log.Close(&h, false); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, log.Close(&h, false))
 	meta, err := cbor.Marshal(Meta{ID: id, Title: id, Updated: updated})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	streams, err := stream.Open(agentDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	err = streams.Update(func(w stream.Writer) error { return w.SetMeta(streamID(id), meta) })
-	if err := errors.Join(err, streams.Close()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, errors.Join(err, streams.Close()))
 }
 
 func heldBytes(t *testing.T, agentDir string) int64 {
@@ -214,9 +190,7 @@ func TestReadEventsReadOnlyOfAMissingStoreReadsAndCreatesNothing(t *testing.T) {
 		t.Fatalf("ReadEventsReadOnly = %d events, %v, want none", seen, err)
 	}
 	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(entries) != 0 {
 		t.Fatalf("ReadEventsReadOnly created %v", entries)
 	}
@@ -224,13 +198,9 @@ func TestReadEventsReadOnlyOfAMissingStoreReadsAndCreatesNothing(t *testing.T) {
 
 func TestClosingARunLogTwiceIsSafe(t *testing.T) {
 	log, err := OpenLog(t.TempDir(), "idle", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var h History
-	if err := log.Close(&h, false); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, log.Close(&h, false))
 	if err := log.Close(&h, false); err != nil {
 		t.Fatalf("second Close = %v, want nil", err)
 	}

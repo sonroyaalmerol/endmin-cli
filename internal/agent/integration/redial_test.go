@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -58,6 +60,7 @@ func (k *killableDial) Dials() int {
 }
 
 func TestToolServerKilledBetweenCallsIsStartedAgain(t *testing.T) {
+	t.Parallel()
 	handler := &fakeMCP{tools: testTools()}
 	dial := &killableDial{handler: handler}
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
@@ -68,27 +71,21 @@ func TestToolServerKilledBetweenCallsIsStartedAgain(t *testing.T) {
 			}
 			return llm.ChatResponse{ToolCalls: []llm.ToolCall{{ID: string(rune('0' + n)), Name: "read", Arguments: `{"path":"a"}`}}, FinishReason: "tool_calls"}, nil
 		default:
-			return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+			return answered("done"), nil
 		}
 	}}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, Dial: dial.dial}, handler)
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
+	ask(t, session, "go")
 	results := toolResults(comp.Requests()[2])
 	if len(results) != 2 || results[0] != "ok" || results[1] != "ok" {
 		t.Fatalf("tool results = %q, want both ok", results)
 	}
-	if got := dial.Dials(); got != 2 {
-		t.Fatalf("dials = %d, want 2", got)
-	}
+	must.Equal(t, dial.Dials(), 2)
 }
 
 func TestToolServerKilledDuringCall(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		readOnly  bool
@@ -124,16 +121,11 @@ func TestToolServerKilledDuringCall(t *testing.T) {
 				if n == 2 {
 					return llm.ChatResponse{ToolCalls: []llm.ToolCall{{ID: "2", Name: "read", Arguments: `{"path":"verify"}`}}, FinishReason: "tool_calls"}, nil
 				}
-				return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+				return answered("done"), nil
 			}}
 			rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, Dial: dial.dial}, served)
-			session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
-				t.Fatal(err)
-			}
+			session := toolSession(t, rt)
+			ask(t, session, "go")
 			results := toolResults(comp.Requests()[2])
 			if len(results) != 2 || results[1] != "ok" || (tc.readOnly && results[0] != tc.want) || !strings.Contains(results[0], tc.want) {
 				t.Fatalf("tool results = %q, want %q", results, tc.want)

@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
@@ -112,9 +114,7 @@ func TestEditFileDiffLineCountChanges(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			w := workspace{root: root}
-			if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte(tc.content), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte(tc.content), 0o644))
 			args := fmt.Sprintf(`{"path":"a.txt","old":%q,"new":%q,"replaceAll":%v}`, tc.old, tc.new, tc.all)
 			out, err := runTool(t, w, EditFileToolName, args)
 			if err != nil {
@@ -125,9 +125,7 @@ func TestEditFileDiffLineCountChanges(t *testing.T) {
 				t.Fatalf("diff =\n%s\nwant\n%s", out, want)
 			}
 			data, err := os.ReadFile(filepath.Join(root, "a.txt"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			if string(data) != tc.updated {
 				t.Fatalf("content = %q, want %q", data, tc.updated)
 			}
@@ -143,24 +141,18 @@ func TestEditFilePreservesCRLF(t *testing.T) {
 	root := t.TempDir()
 	w := workspace{root: root}
 	path := filepath.Join(root, "crlf.txt")
-	if err := os.WriteFile(path, []byte("one\r\ntwo\r\nthree\r\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, []byte("one\r\ntwo\r\nthree\r\n"), 0o644))
 	args := `{"path":"crlf.txt","old":"two\n","new":"TWO\n"}`
 	out, err := runTool(t, w, EditFileToolName, args)
 	if err != nil {
 		t.Fatalf("edit: %v", err)
 	}
-	if !strings.Contains(out, "replaced 1 occurrence(s)") {
-		t.Fatalf("out = %q", out)
-	}
+	must.Contain(t, out, "replaced 1 occurrence(s)")
 	if strings.Contains(out, "\r") {
 		t.Fatalf("diff carries CR: %q", out)
 	}
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if string(data) != "one\r\nTWO\r\nthree\r\n" {
 		t.Fatalf("content = %q, want CRLF preserved", data)
 	}
@@ -170,18 +162,14 @@ func TestRunMountIsScopedToOneRun(t *testing.T) {
 	agentDir := t.TempDir()
 	prefix := filepath.Join(agentDir, "workflows", "workflow")
 	engine, err := storage.OpenEngine(t.Context(), agentDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := engine.Close(); err != nil {
 			t.Error(err)
 		}
 	})
 	fsys, err := workflow.NewVFS(engine, prefix, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	run := filepath.Join(prefix, "runs", "run-aaaaaa")
 	other := filepath.Join(prefix, "runs", "run-bbbbbb")
 	for path, body := range map[string]string{
@@ -190,14 +178,10 @@ func TestRunMountIsScopedToOneRun(t *testing.T) {
 		filepath.Join(other, "task.md"):                              "omega secret\n",
 		filepath.Join(other, "01_research", "output", "research.md"): "omega findings\n",
 	} {
-		if err := fsys.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, fsys.WriteFile(path, []byte(body), 0o600))
 	}
 	sub, err := fs.Sub(fsys, "runs/run-aaaaaa")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	project := t.TempDir()
 	workspace := workspace{root: project}.withMount(WithMount(run, sub))
 	ctx := context.Background()
@@ -205,12 +189,8 @@ func TestRunMountIsScopedToOneRun(t *testing.T) {
 	read := readFileTool(workspace)
 	path := filepath.Join(run, "task.md")
 	text, err := read.Run(ctx, json.RawMessage(`{"path":`+strconvQuote(path)+`}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(text, "alpha") {
-		t.Fatalf("mounted read = %q", text)
-	}
+	must.OK(t, err)
+	must.Contain(t, text, "alpha")
 	otherPath := filepath.Join(other, "task.md")
 	if _, err := read.Run(ctx, json.RawMessage(`{"path":`+strconvQuote(otherPath)+`}`)); err == nil {
 		t.Fatal("the run mount must not reach another run")
@@ -226,9 +206,7 @@ func TestRunMountIsScopedToOneRun(t *testing.T) {
 
 	grep := grepSearchTool(workspace)
 	text, err = grep.Run(ctx, json.RawMessage(`{"pattern":"alpha|omega","path":`+strconvQuote(run)+`}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.Contains(text, "task.md:1:alpha") || !strings.Contains(text, "research.md:1:alpha findings") {
 		t.Fatalf("mounted grep = %q", text)
 	}
@@ -238,9 +216,7 @@ func TestRunMountIsScopedToOneRun(t *testing.T) {
 
 	list := listTool(workspace)
 	text, err = list.Run(ctx, json.RawMessage(`{"path":`+strconvQuote(run)+`}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.Contains(text, "task.md") || !strings.Contains(text, "01_research/") {
 		t.Fatalf("mounted ls = %q", text)
 	}
@@ -261,9 +237,7 @@ func TestReadFileBoundsANewlineFreeFile(t *testing.T) {
 	root := t.TempDir()
 	w := workspace{root: root}
 	content := strings.Repeat("q", 3<<20)
-	if err := os.WriteFile(filepath.Join(root, "long.txt"), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "long.txt"), []byte(content), 0o644))
 	out := mustRun(t, w, ReadFileToolName, `{"path":"long.txt"}`)
 	if len(out) > fstools.MaxReadFileOutputBytes+512 {
 		t.Fatalf("output = %d bytes", len(out))
@@ -282,13 +256,9 @@ func TestReadFileBoundsANewlineFreeFile(t *testing.T) {
 func TestReadFileCountsBytesAcrossFragments(t *testing.T) {
 	root := t.TempDir()
 	w := workspace{root: root}
-	if err := os.WriteFile(filepath.Join(root, "lines.txt"), []byte("a\nbb\nccc\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "lines.txt"), []byte("a\nbb\nccc\n"), 0o644))
 	out := mustRun(t, w, ReadFileToolName, `{"path":"lines.txt"}`)
-	if !strings.Contains(out, "[lines 1-3 of 3 | bytes shown 6 of 9 | truncated: none]") {
-		t.Fatalf("footer = %q", out)
-	}
+	must.Contain(t, out, "[lines 1-3 of 3 | bytes shown 6 of 9 | truncated: none]")
 }
 
 func toolFor(t *testing.T, w workspace, name string) Tool {
@@ -319,17 +289,11 @@ func mustRun(t *testing.T, w workspace, name, args string) string {
 func TestTypedToolsRejectTraversal(t *testing.T) {
 	parent := t.TempDir()
 	root := filepath.Join(parent, "root")
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(root, 0o755))
 	outside := filepath.Join(parent, "outside.txt")
-	if err := os.WriteFile(outside, []byte("secret\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(outside, []byte("secret\n"), 0o644))
 	outsideDir := filepath.Join(parent, "outside-dir")
-	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(outsideDir, 0o755))
 	if err := os.Symlink(outside, filepath.Join(root, "escape-file")); err != nil {
 		if runtime.GOOS == "windows" {
 			t.Skipf("symlink unsupported: %v", err)
@@ -370,9 +334,7 @@ func TestTypedToolsRejectTraversal(t *testing.T) {
 		t.Fatalf("glob followed an escaping symlink: %q", out)
 	}
 	data, err := os.ReadFile(outside)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if string(data) != "secret\n" {
 		t.Fatalf("outside file changed: %q", data)
 	}
@@ -382,13 +344,9 @@ func TestWorkspaceAddDirsAllowReadAndWriteInsideTheirRoots(t *testing.T) {
 	root := t.TempDir()
 	extra := t.TempDir()
 	note := filepath.Join(extra, "note.txt")
-	if err := os.WriteFile(note, []byte("before\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(note, []byte("before\n"), 0o600))
 	w, err := newWorkspace(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	WithAddDirs([]string{extra})(&w)
 	if out := mustRun(t, w, ReadFileToolName, fmt.Sprintf(`{"path":%q}`, note)); !strings.Contains(out, "before") {
 		t.Fatalf("read = %q, want the add-dir file", out)
@@ -408,13 +366,9 @@ func TestWorkspaceAddDirsRefusePathsOutsideEveryRoot(t *testing.T) {
 	root := t.TempDir()
 	extra := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "outside.txt")
-	if err := os.WriteFile(outside, []byte("secret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(outside, []byte("secret\n"), 0o600))
 	w, err := newWorkspace(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	WithAddDirs([]string{extra})(&w)
 	for _, tool := range []struct {
 		name string
@@ -445,18 +399,12 @@ func TestWorkspaceRefusesHomeSecretsAndAgentFilesWithoutAsking(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	agentDir := filepath.Join(home, "endmin-agent")
 	for _, path := range []string{filepath.Join(home, ".ssh", "id_rsa"), filepath.Join(agentDir, "workflows", "plan.toml")} {
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte("x\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		must.OK(t, os.WriteFile(path, []byte("x\n"), 0o600))
 	}
 	asker := &questionCounter{}
 	w, err := newWorkspace(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	WithOutside(guard.AskOutside(asker, agentDir))(&w)
 	for _, path := range []string{"~/.ssh/id_rsa", "~/endmin-agent/workflows/plan.toml"} {
 		if _, err := runTool(t, w, ReadFileToolName, fmt.Sprintf(`{"path":%q}`, path)); !errors.Is(err, ErrPathEscape) {
@@ -472,13 +420,9 @@ func TestWorkspaceAddDirsKeepTheAgentDirClosed(t *testing.T) {
 	root := t.TempDir()
 	agentDir := t.TempDir()
 	path := filepath.Join(agentDir, "private.txt")
-	if err := os.WriteFile(path, []byte("secret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, []byte("secret\n"), 0o600))
 	w, err := newWorkspace(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	WithAddDirs([]string{agentDir})(&w)
 	w.agentDir = fspath.ResolveLenient(agentDir)
 	if _, err := runTool(t, w, ReadFileToolName, fmt.Sprintf(`{"path":%q}`, path)); !errors.Is(err, ErrPathEscape) {
@@ -489,20 +433,12 @@ func TestWorkspaceAddDirsKeepTheAgentDirClosed(t *testing.T) {
 func TestWorkspaceAddDirsHideTheAgentDirInWalks(t *testing.T) {
 	parent := t.TempDir()
 	agentDir := filepath.Join(parent, "agent")
-	if err := os.MkdirAll(agentDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(agentDir, "private.txt"), []byte("secret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(parent, "public.txt"), []byte("visible\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(agentDir, 0o755))
+	must.OK(t, os.WriteFile(filepath.Join(agentDir, "private.txt"), []byte("secret\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(parent, "public.txt"), []byte("visible\n"), 0o600))
 	root := t.TempDir()
 	w, err := newWorkspace(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	WithAddDirs([]string{parent})(&w)
 	w.agentDir = fspath.ResolveLenient(agentDir)
 	globOut := mustRun(t, w, GlobFilesToolName, fmt.Sprintf(`{"pattern":"*","path":%q,"includeIgnored":true}`, parent))
@@ -517,19 +453,11 @@ func TestWorkspaceAddDirsHideTheAgentDirInWalks(t *testing.T) {
 
 func TestWalksOutsideTheWorkspaceSkipSecretsInsideAnApprovedFolder(t *testing.T) {
 	folder := testkit.OutsideTempDir(t)
-	if err := os.MkdirAll(filepath.Join(folder, ".ssh"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(folder, ".ssh", "id_rsa"), []byte("needle key\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(folder, "notes.txt"), []byte("needle notes\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Join(folder, ".ssh"), 0o700))
+	must.OK(t, os.WriteFile(filepath.Join(folder, ".ssh", "id_rsa"), []byte("needle key\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(folder, "notes.txt"), []byte("needle notes\n"), 0o600))
 	w, err := newWorkspace(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	WithOutside(guard.AskOutside(&questionCounter{}, ""))(&w)
 	for _, includeIgnored := range []string{"false", "true"} {
 		globOut := mustRun(t, w, GlobFilesToolName, fmt.Sprintf(`{"pattern":"*","path":%q,"includeIgnored":%s}`, folder, includeIgnored))
@@ -545,16 +473,10 @@ func TestWalksOutsideTheWorkspaceSkipSecretsInsideAnApprovedFolder(t *testing.T)
 
 func TestWalksOfAnApprovedFolderUnderADotDirectoryListItsFiles(t *testing.T) {
 	folder := filepath.Join(t.TempDir(), ".config", "nvim")
-	if err := os.MkdirAll(folder, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(folder, "init.lua"), []byte("needle\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(folder, 0o755))
+	must.OK(t, os.WriteFile(filepath.Join(folder, "init.lua"), []byte("needle\n"), 0o600))
 	w, err := newWorkspace(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	WithAddDirs([]string{folder})(&w)
 	questions := &questionCounter{}
 	WithOutside(guard.AskOutside(questions, ""))(&w)
@@ -573,19 +495,11 @@ func TestWalksOfAnApprovedFolderUnderADotDirectoryListItsFiles(t *testing.T) {
 
 func TestWalksOfAnAllowedOutsideFolderUnderADotDirectoryListItsFiles(t *testing.T) {
 	folder := filepath.Join(t.TempDir(), ".config", "nvim")
-	if err := os.MkdirAll(filepath.Join(folder, "secrets"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(folder, "init.lua"), []byte("needle\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(folder, "secrets", "token.txt"), []byte("needle\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Join(folder, "secrets"), 0o755))
+	must.OK(t, os.WriteFile(filepath.Join(folder, "init.lua"), []byte("needle\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(folder, "secrets", "token.txt"), []byte("needle\n"), 0o600))
 	w, err := newWorkspace(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	WithOutside(func(context.Context, string, guard.Access) error { return nil })(&w)
 	globOut := mustRun(t, w, GlobFilesToolName, fmt.Sprintf(`{"pattern":"*","path":%q}`, folder))
 	if !strings.Contains(globOut, "init.lua") {
@@ -606,61 +520,33 @@ func TestWorkspaceAddDirsUseTheirOwnIgnoreRules(t *testing.T) {
 	extra := filepath.Join(parent, "extra")
 	build := filepath.Join(parent, "build")
 	for _, dir := range []string{root, extra, build} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(dir, 0o755))
 	}
-	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(".*\nbuild/\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(extra, "a.go"), []byte("needle\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(build, "b.go"), []byte("needle\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, ".gitignore"), []byte(".*\nbuild/\n"), 0o644))
+	must.OK(t, os.WriteFile(filepath.Join(extra, "a.go"), []byte("needle\n"), 0o644))
+	must.OK(t, os.WriteFile(filepath.Join(build, "b.go"), []byte("needle\n"), 0o644))
 	w, err := newWorkspace(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	WithAddDirs([]string{extra, build})(&w)
 	globExtra := mustRun(t, w, GlobFilesToolName, fmt.Sprintf(`{"pattern":"*.go","path":%q}`, extra))
-	if !strings.Contains(globExtra, "a.go") {
-		t.Fatalf("glob extra = %q, want a.go", globExtra)
-	}
+	must.Contain(t, globExtra, "a.go")
 	grepExtra := mustRun(t, w, GrepSearchToolName, fmt.Sprintf(`{"pattern":"needle","path":%q}`, extra))
-	if !strings.Contains(grepExtra, "a.go:1:needle") {
-		t.Fatalf("grep extra = %q, want a.go:1:needle", grepExtra)
-	}
+	must.Contain(t, grepExtra, "a.go:1:needle")
 	globBuild := mustRun(t, w, GlobFilesToolName, fmt.Sprintf(`{"pattern":"*.go","path":%q}`, build))
-	if !strings.Contains(globBuild, "b.go") {
-		t.Fatalf("glob build = %q, want b.go", globBuild)
-	}
+	must.Contain(t, globBuild, "b.go")
 	grepBuild := mustRun(t, w, GrepSearchToolName, fmt.Sprintf(`{"pattern":"needle","path":%q}`, build))
-	if !strings.Contains(grepBuild, "b.go:1:needle") {
-		t.Fatalf("grep build = %q, want b.go:1:needle", grepBuild)
-	}
+	must.Contain(t, grepBuild, "b.go:1:needle")
 }
 
 func TestWorkspaceAddDirsRespectTheirOwnIgnoreRules(t *testing.T) {
 	root := t.TempDir()
 	extra := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(extra, ".git", "info"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(extra, ".git", "info", "exclude"), []byte("excluded.go\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(extra, "excluded.go"), []byte("needle\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(extra, "included.go"), []byte("needle\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Join(extra, ".git", "info"), 0o755))
+	must.OK(t, os.WriteFile(filepath.Join(extra, ".git", "info", "exclude"), []byte("excluded.go\n"), 0o644))
+	must.OK(t, os.WriteFile(filepath.Join(extra, "excluded.go"), []byte("needle\n"), 0o644))
+	must.OK(t, os.WriteFile(filepath.Join(extra, "included.go"), []byte("needle\n"), 0o644))
 	w, err := newWorkspace(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	WithAddDirs([]string{extra})(&w)
 	globOut := mustRun(t, w, GlobFilesToolName, fmt.Sprintf(`{"pattern":"*.go","path":%q}`, extra))
 	if strings.Contains(globOut, "excluded.go") || !strings.Contains(globOut, "included.go") {
@@ -676,13 +562,9 @@ func TestWorkspaceAddDirsAllowedRootsNameEveryRoot(t *testing.T) {
 	root := t.TempDir()
 	extra := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "outside.txt")
-	if err := os.WriteFile(outside, []byte("secret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(outside, []byte("secret\n"), 0o600))
 	w, err := newWorkspace(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	WithAddDirs([]string{extra})(&w)
 	if _, err := runTool(t, w, ReadFileToolName, fmt.Sprintf(`{"path":%q}`, outside)); !errors.Is(err, ErrPathEscape) {
 		t.Fatalf("read error = %v, want ErrPathEscape", err)
@@ -704,17 +586,13 @@ func TestReadFileReachesPastTheOldLimit(t *testing.T) {
 	for index := 1; index <= 8000; index++ {
 		fmt.Fprintf(&builder, "line %05d\n", index)
 	}
-	if err := os.WriteFile(filepath.Join(root, "big.txt"), []byte(builder.String()), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "big.txt"), []byte(builder.String()), 0o644))
 	w := workspace{root: root}
 	out := mustRun(t, w, ReadFileToolName, `{"path":"big.txt","offset":7000,"limit":2}`)
 	if !strings.Contains(out, "line 07000") || !strings.Contains(out, "line 07001") {
 		t.Fatalf("read output = %q", out)
 	}
-	if !strings.Contains(out, "[lines 7000-7001 of 8000") {
-		t.Fatalf("footer = %q", out)
-	}
+	must.Contain(t, out, "[lines 7000-7001 of 8000")
 }
 
 func TestReadFileTruncationReasons(t *testing.T) {
@@ -722,15 +600,11 @@ func TestReadFileTruncationReasons(t *testing.T) {
 	w := workspace{root: root}
 	write := func(name, content string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(root, name), []byte(content), 0o644))
 	}
 	write("lines.txt", "a\nb\nc\nd\n")
 	out := mustRun(t, w, ReadFileToolName, `{"path":"lines.txt","limit":2}`)
-	if !strings.Contains(out, "[lines 1-2 of 4 | bytes shown 2 of 8 | truncated: lines | read on with offset 3]") {
-		t.Fatalf("lines footer = %q", out)
-	}
+	must.Contain(t, out, "[lines 1-2 of 4 | bytes shown 2 of 8 | truncated: lines | read on with offset 3]")
 	var wide strings.Builder
 	for range 2000 {
 		wide.WriteString(strings.Repeat("x", 100))
@@ -738,25 +612,17 @@ func TestReadFileTruncationReasons(t *testing.T) {
 	}
 	write("bytes.txt", wide.String())
 	out = mustRun(t, w, ReadFileToolName, `{"path":"bytes.txt"}`)
-	if !strings.Contains(out, "truncated: bytes | read on with offset ") {
-		t.Fatalf("bytes footer = %q", out)
-	}
+	must.Contain(t, out, "truncated: bytes | read on with offset ")
 	write("width.txt", strings.Repeat("y", 3000)+"\n")
 	out = mustRun(t, w, ReadFileToolName, `{"path":"width.txt"}`)
 	if strings.Contains(out, strings.Repeat("y", 2500)) {
 		t.Fatalf("line was not clipped: %q", out)
 	}
-	if !strings.Contains(out, "truncated: line-width]") {
-		t.Fatalf("width footer = %q", out)
-	}
+	must.Contain(t, out, "truncated: line-width]")
 	write("scan.txt", strings.Repeat("z", fstools.MaxReadFileScanBytes+1))
 	out = mustRun(t, w, ReadFileToolName, `{"path":"scan.txt"}`)
-	if !strings.Contains(out, "of ≥1") {
-		t.Fatalf("scan footer = %q", out)
-	}
-	if err := os.WriteFile(filepath.Join(root, "binary.dat"), []byte{'a', 0, 'b'}, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.Contain(t, out, "of ≥1")
+	must.OK(t, os.WriteFile(filepath.Join(root, "binary.dat"), []byte{'a', 0, 'b'}, 0o644))
 	if _, err := runTool(t, w, ReadFileToolName, `{"path":"binary.dat"}`); err == nil || !strings.Contains(err.Error(), "binary") {
 		t.Fatalf("binary error = %v", err)
 	}
@@ -780,16 +646,10 @@ func TestGlobFilesFiltersAndFooters(t *testing.T) {
 	}
 	for name, content := range files {
 		full := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		must.OK(t, os.WriteFile(full, []byte(content), 0o644))
 	}
-	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("ignored.go\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, ".gitignore"), []byte("ignored.go\n"), 0o644))
 	out := mustRun(t, w, GlobFilesToolName, `{"pattern":"*.go"}`)
 	if strings.Contains(out, "ignored.go") || strings.Contains(out, ".git/config") {
 		t.Fatalf("glob included excluded paths: %q", out)
@@ -798,34 +658,22 @@ func TestGlobFilesFiltersAndFooters(t *testing.T) {
 		t.Fatalf("glob output = %q", out)
 	}
 	out = mustRun(t, w, GlobFilesToolName, `{"pattern":"*.go","includeIgnored":true}`)
-	if !strings.Contains(out, "ignored.go") {
-		t.Fatalf("includeIgnored did not include the file: %q", out)
-	}
+	must.Contain(t, out, "ignored.go")
 	if strings.Contains(out, ".git/config") {
 		t.Fatalf(".git was not skipped: %q", out)
 	}
 	out = mustRun(t, w, GlobFilesToolName, `{"pattern":"*.go","limit":2}`)
-	if !strings.Contains(out, "[2 of 4 matches |") {
-		t.Fatalf("limit footer = %q", out)
-	}
+	must.Contain(t, out, "[2 of 4 matches |")
 }
 
 func TestGrepSearchFiltersContextAndFooters(t *testing.T) {
 	root := t.TempDir()
 	w := workspace{root: root}
 	lines := []string{"alpha", "needle", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "needle"}
-	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "skip.go"), []byte("needle\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("ignored.go\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "ignored.go"), []byte("needle\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "a.go"), []byte(strings.Join(lines, "\n")+"\n"), 0o644))
+	must.OK(t, os.WriteFile(filepath.Join(root, "skip.go"), []byte("needle\n"), 0o644))
+	must.OK(t, os.WriteFile(filepath.Join(root, ".gitignore"), []byte("ignored.go\n"), 0o644))
+	must.OK(t, os.WriteFile(filepath.Join(root, "ignored.go"), []byte("needle\n"), 0o644))
 	out := mustRun(t, w, GrepSearchToolName, `{"pattern":"needle","include":["*.go"],"exclude":["skip*"],"context":1}`)
 	if !strings.Contains(out, "a.go:2:needle") || !strings.Contains(out, "a.go:10:needle") {
 		t.Fatalf("grep output = %q", out)
@@ -833,42 +681,26 @@ func TestGrepSearchFiltersContextAndFooters(t *testing.T) {
 	if !strings.Contains(out, "a.go-1-alpha") || !strings.Contains(out, "a.go-9-theta") {
 		t.Fatalf("context output = %q", out)
 	}
-	if !strings.Contains(out, "\n--\n") {
-		t.Fatalf("missing group separator: %q", out)
-	}
+	must.Contain(t, out, "\n--\n")
 	if strings.Contains(out, "skip.go") || strings.Contains(out, "ignored.go") {
 		t.Fatalf("grep included a filtered file: %q", out)
 	}
 	out = mustRun(t, w, GrepSearchToolName, `{"pattern":"needle","include":["*.go"],"exclude":["skip*"],"includeIgnored":true}`)
-	if !strings.Contains(out, "ignored.go:1:needle") {
-		t.Fatalf("grep includeIgnored output = %q", out)
-	}
+	must.Contain(t, out, "ignored.go:1:needle")
 	out = mustRun(t, w, GrepSearchToolName, `{"pattern":"needle","include":["*.go"],"exclude":["skip*"],"limit":1}`)
-	if !strings.Contains(out, "[1 matches in 1 files | limit hit: yes |") {
-		t.Fatalf("limit footer = %q", out)
-	}
-	if err := os.WriteFile(filepath.Join(root, "bin.dat"), []byte{'a', 0, 'b', '\n'}, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.Contain(t, out, "[1 matches in 1 files | limit hit: yes |")
+	must.OK(t, os.WriteFile(filepath.Join(root, "bin.dat"), []byte{'a', 0, 'b', '\n'}, 0o644))
 	large := bytes.Repeat([]byte("a"), fstools.MaxGrepFileBytes+1)
-	if err := os.WriteFile(filepath.Join(root, "large.dat"), large, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "large.dat"), large, 0o644))
 	out = mustRun(t, w, GrepSearchToolName, `{"pattern":"needle"}`)
-	if !strings.Contains(out, "1 large, 1 binary") {
-		t.Fatalf("skip footer = %q", out)
-	}
+	must.Contain(t, out, "1 large, 1 binary")
 }
 
 func TestGrepSearchSkipsTheGitDirectory(t *testing.T) {
 	root := t.TempDir()
 	w := workspace{root: root}
-	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, ".git", "config"), []byte("needle\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Join(root, ".git"), 0o755))
+	must.OK(t, os.WriteFile(filepath.Join(root, ".git", "config"), []byte("needle\n"), 0o644))
 	out := mustRun(t, w, GrepSearchToolName, `{"pattern":"needle","includeIgnored":true}`)
 	if strings.Contains(out, ".git/config") {
 		t.Fatalf(".git was not skipped: %q", out)
@@ -880,23 +712,17 @@ func TestEditFileErrorsAndGoldenDiff(t *testing.T) {
 	w := workspace{root: root}
 	write := func(name, content string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(root, name), []byte(content), 0o600))
 	}
 	write("a.txt", "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n")
 	out, err := runTool(t, w, EditFileToolName, `{"path":"a.txt","old":"five","new":"FIVE"}`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := "--- a.txt\n+++ a.txt\n@@ -2,7 +2,7 @@\n two\n three\n four\n-five\n+FIVE\n six\n seven\n eight\nreplaced 1 occurrence(s)"
 	if out != want {
 		t.Fatalf("diff =\n%s\nwant\n%s", out, want)
 	}
 	info, err := os.Stat(filepath.Join(root, "a.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if info.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
 		t.Fatalf("mode = %v, want 0600", info.Mode().Perm())
 	}
@@ -912,9 +738,7 @@ func TestEditFileErrorsAndGoldenDiff(t *testing.T) {
 	}
 	write("all.txt", "x\nx\nx\n")
 	out, err = runTool(t, w, EditFileToolName, `{"path":"all.txt","old":"x","new":"y","replaceAll":true}`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.HasSuffix(out, "replaced 3 occurrence(s)") {
 		t.Fatalf("replaceAll output = %q", out)
 	}
@@ -941,13 +765,9 @@ func TestEditFileDiffIsCapped(t *testing.T) {
 	}
 	old := strings.TrimSuffix(oldBuilder.String(), "\n")
 	replacement := strings.TrimSuffix(newBuilder.String(), "\n")
-	if err := os.WriteFile(filepath.Join(root, "big.txt"), []byte(old+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "big.txt"), []byte(old+"\n"), 0o644))
 	out, err := runTool(t, w, EditFileToolName, fmt.Sprintf(`{"path":"big.txt","old":%q,"new":%q}`, old, replacement))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.Contains(out, "[diff truncated]") {
 		t.Fatalf("diff was not truncated: %q", out[:min(len(out), 200)])
 	}
@@ -968,9 +788,7 @@ func (c *lateCancelContext) Err() error {
 
 func TestSearchToolsReturnWalkErrors(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("alpha\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte("alpha\n"), 0o600))
 	w := workspace{root: root}
 	tests := []struct {
 		name string
@@ -993,14 +811,10 @@ func TestGitInspectToolReadsARepository(t *testing.T) {
 	testkit.RequireGit(t)
 	dir := t.TempDir()
 	testkit.Git(t, dir, "init", "-q")
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o600))
 	testkit.Git(t, dir, "add", "-A")
 	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first commit")
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("two\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("two\n"), 0o600))
 	tool := gitInspectTool(workspace{root: dir})
 	for action, want := range map[string]string{"status": " M a.txt", "diff": "+two", "log": "first commit", "show": "a.txt"} {
 		out, err := tool.Run(t.Context(), json.RawMessage(`{"action":"`+action+`"}`))
@@ -1011,9 +825,7 @@ func TestGitInspectToolReadsARepository(t *testing.T) {
 }
 
 func TestGoCheckReportKeepsOnlyFailures(t *testing.T) {
-	if got := verify.CheckReport("go test ./...", process.RunResult{Stdout: "ok  \tpkg/a\t0.1s\n"}); got != "go test ./...: pass" {
-		t.Fatalf("pass report = %q", got)
-	}
+	must.Equal(t, verify.CheckReport("go test ./...", process.RunResult{Stdout: "ok  \tpkg/a\t0.1s\n"}), "go test ./...: pass")
 	got := verify.CheckReport("go test ./...", process.RunResult{Code: 1, Stdout: "ok  \tpkg/a\t0.1s\n?   \tpkg/b\t[no test files]\n--- FAIL: TestX (0.00s)\n    x_test.go:9: boom\nFAIL\tpkg/c\t0.2s\n"})
 	if strings.Contains(got, "pkg/a") || strings.Contains(got, "pkg/b") || !strings.Contains(got, "x_test.go:9: boom") || !strings.Contains(got, "FAIL\tpkg/c") {
 		t.Fatalf("fail report = %q", got)
@@ -1091,26 +903,18 @@ func TestGoCheckTakesActionLikeGitInspect(t *testing.T) {
 
 func TestGoCheckFmtListsUnformattedFilesWithTheirDiff(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\nfunc  A( ) {}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "b.go"), []byte("package a\n\nfunc B() {}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\nfunc  A( ) {}\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(dir, "b.go"), []byte("package a\n\nfunc B() {}\n"), 0o600))
 	tool := projectCheckTool(workspace{root: dir})
 	out, err := tool.Run(t.Context(), json.RawMessage(`{"kind":"fmt"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.Contains(out, "fail") || !strings.Contains(out, "a.go") || !strings.Contains(out, "+func A() {}") {
 		t.Fatalf("project_check fmt with an unformatted a.go = %q, want a failure naming a.go with its diff", out)
 	}
 	if strings.Contains(out, "b.go") {
 		t.Fatalf("project_check fmt = %q, want only the unformatted file named", out)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n\nfunc A() {}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n\nfunc A() {}\n"), 0o600))
 	out, err = tool.Run(t.Context(), json.RawMessage(`{"kind":"fmt"}`))
 	if err != nil || !strings.HasSuffix(out, ": pass") {
 		t.Fatalf("project_check fmt on formatted files = %q, %v; want a pass", out, err)
@@ -1130,9 +934,7 @@ func TestGoCheckFmtTurnsPackagePatternsIntoDirectories(t *testing.T) {
 // Other agents ask for lines as start_line and end_line, or startLine and endLine.
 func TestReadFileTakesALineRange(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("one\ntwo\nthree\nfour\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte("one\ntwo\nthree\nfour\n"), 0o600))
 	w := workspace{root: root}
 	for _, args := range []string{`{"path":"a.txt","start_line":2,"end_line":3}`, `{"path":"a.txt","startLine":2,"endLine":3}`} {
 		out := mustRun(t, w, ReadFileToolName, args)
@@ -1146,31 +948,23 @@ func TestGoCheckFailsAfterItsEmbeddedFileIsRenamed(t *testing.T) {
 	root := t.TempDir()
 	page := filepath.Join(root, "page.html")
 	write := func(path, text string) {
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(path, []byte(text), 0o600))
 	}
 	write(filepath.Join(root, "go.mod"), "module example.com/m\n\ngo 1.22\n")
 	write(filepath.Join(root, "a.go"), "package m\n\nimport _ \"embed\"\n\n//go:embed page.html\nvar Page string\n")
 	write(page, "<p>hello</p>\n")
 	ws, err := newWorkspace(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	tool := projectCheckTool(ws)
 	build := func() string {
 		out, err := tool.Run(t.Context(), json.RawMessage(`{"kind":"build"}`))
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return out
 	}
 	if out := build(); !strings.HasSuffix(out, ": pass") {
 		t.Fatalf("build with the embedded file present = %q, want a pass", out)
 	}
-	if err := os.Rename(page, filepath.Join(root, "renamed.html")); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Rename(page, filepath.Join(root, "renamed.html")))
 	if out := build(); !strings.Contains(out, ": fail") || !strings.Contains(out, filepath.Base(page)) {
 		t.Fatalf("build after the embedded file was renamed = %q, want a failure naming the missing file", out)
 	}
@@ -1181,22 +975,16 @@ func TestSkillOfIncludesReferenceReads(t *testing.T) {
 		if got := SkillOf(ReadSkillName, []byte(args)); got != "go" {
 			t.Fatalf("SkillOf(%s) = %q", args, got)
 		}
-		if got := SkillOf("other", []byte(args)); got != "" {
-			t.Fatalf("unrelated call credited to %q", got)
-		}
+		must.Equal(t, SkillOf("other", []byte(args)), "")
 	}
 }
 
 func TestListMeasuresOnlyWorkspaceFiles(t *testing.T) {
 	parent := t.TempDir()
 	root := filepath.Join(parent, "project")
-	if err := os.Mkdir(root, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(root, 0o700))
 	for _, dir := range []string{parent, root} {
-		if err := os.WriteFile(filepath.Join(dir, "artifact"), []byte{0, 255, 0}, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(dir, "artifact"), []byte{0, 255, 0}, 0o600))
 	}
 	tool := listTool(workspace{root: root})
 	out, err := tool.Run(t.Context(), json.RawMessage(`{"path":"artifact","size":true}`))
@@ -1222,9 +1010,7 @@ func TestACutToolResultCanBeReadWhole(t *testing.T) {
 		t.Fatalf("read of the saved text = %q", out)
 	}
 	grep := mustRun(t, w, GrepSearchToolName, fmt.Sprintf(`{"pattern":"line of","path":%q}`, path))
-	if !strings.Contains(grep, "line of output") {
-		t.Fatalf("grep of the saved text = %q", grep)
-	}
+	must.Contain(t, grep, "line of output")
 }
 
 func TestInputReaderIsBoundToOneReview(t *testing.T) {
@@ -1240,9 +1026,7 @@ func TestInputReaderIsBoundToOneReview(t *testing.T) {
 		t.Fatalf("%q %v", got, err)
 	}
 	other := filepath.Join(t.TempDir(), "review-diff.patch")
-	if err := os.WriteFile(other, []byte("other review"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(other, []byte("other review"), 0600))
 	if _, err := read(other); err == nil || reader.RunImages != nil {
 		t.Fatal("reader can access other files")
 	}
@@ -1266,14 +1050,10 @@ func TestGitInspectReadsCommittedTextAndTree(t *testing.T) {
 	testkit.RequireGit(t)
 	dir := t.TempDir()
 	testkit.Git(t, dir, "init", "-q")
-	if err := os.WriteFile(filepath.Join(dir, "gone.go"), []byte("package gone\n\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "gone.go"), []byte("package gone\n\n"), 0600))
 	testkit.Git(t, dir, "add", "-A")
 	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
-	if err := os.Remove(filepath.Join(dir, "gone.go")); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Remove(filepath.Join(dir, "gone.go")))
 	tool := gitInspectTool(workspace{root: dir})
 	for action, want := range map[string]string{"file": "package gone\n\n", "tree": "gone.go"} {
 		got, err := tool.Run(t.Context(), json.RawMessage(`{"action":"`+action+`","paths":["gone.go"]}`))
@@ -1310,9 +1090,7 @@ func TestDecodeArgsListsAcceptedJSONNames(t *testing.T) {
 
 func TestGrepSearchClampsLargeContext(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "sample.txt"), []byte("outside\nbefore\n1\n2\n3\n4\nneedle\n1\n2\n3\n4\nafter\noutside\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "sample.txt"), []byte("outside\nbefore\n1\n2\n3\n4\nneedle\n1\n2\n3\n4\nafter\noutside\n"), 0o600))
 	tool := grepSearchTool(workspace{root: root})
 	out, _, err := tool.Call(t.Context(), json.RawMessage(`{"pattern":"needle","context":15}`))
 	if err != nil || !strings.Contains(out, "before") || !strings.Contains(out, "after") || strings.Contains(out, "outside") {
@@ -1322,9 +1100,7 @@ func TestGrepSearchClampsLargeContext(t *testing.T) {
 
 func TestASubmitDescriptionNamesTheHeadingsAndValueItsSchemaAsksFor(t *testing.T) {
 	value, err := contract.Parse([]byte(`{"type":"object"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	got := submitTool(spec.Schema{Name: "plan", Headings: []string{"Changes", "Checks"}, Value: value}).Description.String()
 	want := "non-empty `## Changes`, `## Checks` section; its value, when sent, must match the value schema and"
 	if !strings.Contains(got, want) {
@@ -1353,9 +1129,7 @@ func (w stalledWriter) Write(p []byte) (int, error) {
 
 func TestABackgroundJobStaysLockableWhileItsCommandIsWaitedFor(t *testing.T) {
 	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	stalled, release := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	cmd := exec.Command(executable, "-test.run=^$")
@@ -1363,9 +1137,7 @@ func TestABackgroundJobStaysLockableWhileItsCommandIsWaitedFor(t *testing.T) {
 	env, marker := process.Mark(nil)
 	cmd.Env = env
 	process.PrepareCmd(cmd)
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, cmd.Start())
 	job := &backgroundJob{cmd: cmd, marker: marker, watch: process.WatchMemory(cmd.Process.Pid, cmd.Process.Kill), done: make(chan struct{})}
 	go job.reap()
 	t.Cleanup(func() {
@@ -1412,22 +1184,16 @@ func TestDeferredLoaderDescriptionsKeepTheirPromptSource(t *testing.T) {
 func TestPreviewingEditsShowsTheDiffAndWritesNothing(t *testing.T) {
 	root := t.TempDir()
 	w, err := newWorkspace(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, name := range []string{"a.txt", "b.txt"} {
-		if err := os.WriteFile(filepath.Join(root, name), []byte("old\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(root, name), []byte("old\n"), 0o600))
 	}
 	for _, args := range []string{
 		`{"path":"a.txt","old":"old","new":"new","preview":true}`,
 		`{"edits":[{"path":"a.txt","old":"old","new":"new"},{"path":"b.txt","old":"old","new":"new"}],"preview":true}`,
 	} {
 		out, err := runTool(t, w, EditFileToolName, args)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if !strings.Contains(out, "+new") || !strings.Contains(out, "no file was written") {
 			t.Fatalf("preview = %q, want the diff and that nothing was written", out)
 		}

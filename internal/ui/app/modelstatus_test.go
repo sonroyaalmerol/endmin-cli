@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -51,9 +53,7 @@ func TestBeforeARunTheFootFollowsTheSettings(t *testing.T) {
 	if foot := h.foot(); !strings.Contains(foot, "(test) one") || !strings.Contains(foot, "0%/100k") {
 		t.Fatalf("foot = %s", foot)
 	}
-	if err := h.cfg.SetChain("home", []string{"test/two", "test/one"}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, h.cfg.SetChain("home", []string{"test/two", "test/one"}))
 	h.settle(nil)
 	if foot := h.foot(); !strings.Contains(foot, "(test) two") || !strings.Contains(foot, "0%/1M") {
 		t.Fatalf("foot = %s, want the new primary and its window", foot)
@@ -77,9 +77,7 @@ func TestAResetCountsDownByItself(t *testing.T) {
 	})
 	h.now = func() time.Time { return now }
 	h.settle(nil)
-	if foot := h.foot(); !strings.Contains(foot, "resets in 2h 30m") {
-		t.Fatalf("foot = %s", foot)
-	}
+	must.Contain(t, h.foot(), "resets in 2h 30m")
 	if got := h.untilTick(); got != 20*time.Second {
 		t.Fatalf("next tick in %s, want when the minutes change", got)
 	}
@@ -117,9 +115,7 @@ func TestTheUsagePageMarksTheAccountInUseNow(t *testing.T) {
 	if !slices.ContainsFunc(page.Entries, func(e *pages.UsageEntry) bool { return e.Provider == "test" && inUse(e) }) {
 		t.Fatal("the provider in use is not marked")
 	}
-	if err := h.run.SetModel(t.Context(), "other/x"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, h.run.SetModel(t.Context(), "other/x"))
 	inUse = h.usageInUse()
 	if slices.ContainsFunc(page.Entries, func(e *pages.UsageEntry) bool { return e.Provider == "test" && inUse(e) }) ||
 		!slices.ContainsFunc(page.Entries, func(e *pages.UsageEntry) bool { return e.Provider == "other" && inUse(e) }) {
@@ -135,9 +131,7 @@ func TestTheBranchFollowsACheckoutElsewhere(t *testing.T) {
 	})
 	h.now = func() time.Time { return now }
 	h.settle(nil)
-	if foot := h.foot(); !strings.Contains(foot, "(main)") {
-		t.Fatalf("foot = %s", foot)
-	}
+	must.Contain(t, h.foot(), "(main)")
 	branch = "feature"
 	now = now.Add(branchEvery + time.Second)
 	h.settle(h.step(tickMsg{}))

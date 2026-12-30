@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/checks"
@@ -24,9 +26,7 @@ func TestNestedNativeChecks(t *testing.T) {
 		"node_modules/noise/package.json": `{"scripts":{"test":"echo no"}}`,
 	} {
 		path := filepath.Join(root, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0700))
 		write(t, path, body)
 	}
 	list, err := checks.Detect(root)
@@ -110,9 +110,7 @@ func TestNestedCoverageNamesWorkspaceLines(t *testing.T) {
 			}
 			root := t.TempDir()
 			for file, body := range tc.files {
-				if err := os.MkdirAll(filepath.Dir(filepath.Join(root, file)), 0700); err != nil {
-					t.Fatal(err)
-				}
+				must.OK(t, os.MkdirAll(filepath.Dir(filepath.Join(root, file)), 0700))
 				write(t, filepath.Join(root, file), body)
 			}
 			dir := filepath.Dir(tc.source)
@@ -141,9 +139,7 @@ func TestCoverageFlagsTheRunnerRefusesStillRunTheTests(t *testing.T) {
 	bin, root := t.TempDir(), t.TempDir()
 	program := filepath.Join(bin, "pytest")
 	write(t, program, "#!/bin/sh\ncase \"$*\" in *--cov*) echo 'unrecognized arguments: --cov' >&2; exit 4;; esac\necho 'test_a.py::test_a PASSED [100%]'\n")
-	if err := os.Chmod(program, 0700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Chmod(program, 0700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	report := checks.Run(t.Context(), root, []checks.Check{{Name: "pytest-test", Kind: checks.CheckTest, Argv: []string{"pytest"}}}, checks.Options{Coverage: true})
 	if result := report.Results[0]; !result.Passed || result.Coverage != "" || len(result.Tests) != 1 || slices.Contains(result.Argv, "--cov") {
@@ -156,9 +152,7 @@ func TestNestedDiagnosticsNameWorkspaceFiles(t *testing.T) {
 		t.Skip("sh unavailable")
 	}
 	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, "web"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(filepath.Join(root, "web"), 0700))
 	report := checks.Run(t.Context(), root, []checks.Check{{Dir: "web", Name: "lint", Kind: checks.CheckLint, Argv: []string{"sh", "-c", "echo 'src/a.ts:3:1: unused'; exit 1"}}}, checks.Options{})
 	if diags := report.Results[0].Diags; len(diags) != 1 || diags[0].File != "web/src/a.ts" {
 		t.Fatalf("diagnostics = %+v", diags)
@@ -191,9 +185,7 @@ func nativeRepo(t *testing.T) string {
 		"core/tests/adding.rs": "#[test]\nfn adds_one() { assert_eq!(core1::add::add(1), 2); }\n",
 	} {
 		path := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0700))
 		write(t, path, body)
 	}
 	testkit.InitGit(t, root)
@@ -205,9 +197,7 @@ func change(t *testing.T, root, file string) {
 	t.Helper()
 	path := filepath.Join(root, filepath.FromSlash(file))
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	write(t, path, string(data)+"\n")
 }
 
@@ -216,9 +206,7 @@ func TestARootCheckBringsTheNestedProjectsTheChangeTouches(t *testing.T) {
 	required := func() []string {
 		t.Helper()
 		list, err := checks.Required(t.Context(), root)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return checks.Names(list)
 	}
 	rootChecks := []string{"go-build", "go-vet", "go-test"}
@@ -231,9 +219,7 @@ func TestARootCheckBringsTheNestedProjectsTheChangeTouches(t *testing.T) {
 		t.Errorf("checks = %q, want %q", got, want)
 	}
 	list, err := checks.Required(t.Context(), root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if got, err := checks.Named(root, list, []string{"core/cargo-test"}); err != nil || len(got) != 1 || got[0].Dir != "core" {
 		t.Errorf("Named = %+v, %v, want the check of an untouched project", got, err)
 	}
@@ -275,9 +261,7 @@ func TestImpactedNestedChecksRunOnlyTheirReachedTests(t *testing.T) {
 		change(t, root, file)
 	}
 	list, err := checks.Required(t.Context(), root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	list = slices.DeleteFunc(list, func(check checks.Check) bool { return check.Kind != checks.CheckTest || check.Dir == "" })
 	want := map[string]string{"web/node-test": "sum", "api/pytest-test": "test_total.py::test_total", "core/cargo-test": "adds_one"}
 	if len(list) != len(want) {
@@ -301,9 +285,7 @@ func previouslyFailedNative(t *testing.T, runner string, count, nameBytes int) p
 	failed := failures(runner, "", count, nameBytes)
 	focus := checks.Focus{Failed: func() []projectcheck.TestID { return failed }}
 	got, err := focus.Select(t.Context(), projectcheck.Request{Runner: runner, Kind: projectcheck.KindTest, Scope: projectcheck.ScopePreviouslyFailed})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return got
 }
 

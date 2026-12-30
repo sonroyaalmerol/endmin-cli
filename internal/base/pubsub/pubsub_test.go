@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 )
 
@@ -13,20 +15,14 @@ func TestPublishDropsWhenBufferFull(t *testing.T) {
 	for i := range 5 {
 		bus.Publish(i)
 	}
-	if got := len(sub.Events()); got != 2 {
-		t.Fatalf("buffered = %d, want 2", got)
-	}
-	if got := sub.Dropped(); got != 3 {
-		t.Fatalf("dropped = %d, want 3", got)
-	}
+	must.Equal(t, len(sub.Events()), 2)
+	must.Equal(t, sub.Dropped(), 3)
 	<-sub.Events()
 	<-sub.Events()
 	bus.Publish(9)
 	select {
 	case got := <-sub.Events():
-		if got != 9 {
-			t.Fatalf("event = %d, want 9", got)
-		}
+		must.Equal(t, got, 9)
 	default:
 		t.Fatal("event not delivered after draining")
 	}
@@ -57,9 +53,7 @@ func TestUnsubscribeIsIdempotent(t *testing.T) {
 	sub.Unsubscribe()
 	other := bus.Subscribe()
 	bus.Publish(1)
-	if got := len(other.Events()); got != 1 {
-		t.Fatalf("remaining subscriber buffered = %d, want 1", got)
-	}
+	must.Equal(t, len(other.Events()), 1)
 }
 
 func TestStreamDrainsBurstInOrder(t *testing.T) {

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/pkg/sftp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/filesystem"
@@ -24,9 +26,7 @@ func sftpFS(t *testing.T) *filesystem.SFTP {
 	toServer, fromClient := io.Pipe()
 	toClient, fromServer := io.Pipe()
 	server, err := sftp.NewServer(pipe{toServer, fromServer})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var served sync.WaitGroup
 	served.Go(func() {
 		if err := server.Serve(); err != nil && err != io.EOF {
@@ -34,9 +34,7 @@ func sftpFS(t *testing.T) *filesystem.SFTP {
 		}
 	})
 	client, err := sftp.NewClientPipe(toClient, fromClient)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		// The server goes first: the client waits until its replies end.
 		if err := server.Close(); err != nil {

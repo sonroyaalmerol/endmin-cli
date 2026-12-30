@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 )
@@ -68,9 +70,7 @@ func TestAWindowTheAgentReportedHoldsForItsModelOnly(t *testing.T) {
 	var m Meter
 	now := time.Now()
 	m.Observe(agent.Event{Type: agent.EventUsage, Data: acp.UsageUpdate{Used: 10, Size: 64_000}}, "acp/x", now)
-	if got := m.ReportedWindow("acp/x"); got != 64_000 {
-		t.Fatalf("window of acp/x = %d", got)
-	}
+	must.Equal(t, m.ReportedWindow("acp/x"), 64_000)
 	if got := m.ReportedWindow("acp/y"); got != 0 {
 		t.Fatalf("window of acp/y = %d, want none: it reported nothing", got)
 	}

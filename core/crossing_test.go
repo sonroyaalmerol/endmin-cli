@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/history"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
 
@@ -44,9 +46,7 @@ func promptOf(typ adapter.Type, tool string) string {
 func TestEveryWorkflowBorrowsWhatTheOthersLend(t *testing.T) {
 	for name, borrowed := range map[string]string{"coding": ops.TaskName, "ops": coding.TaskName} {
 		typ, err := LookupType(name)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		var names []string
 		for _, tool := range typ.Describe(spec.ModelConfig{}).Tools {
 			names = append(names, tool.Name)
@@ -128,9 +128,7 @@ func TestHomeOffersWorkflowStartWithoutAPrompt(t *testing.T) {
 
 func TestABorrowedToolIgnoresTheStageAndGetsWhatTheSessionKnows(t *testing.T) {
 	cwd := t.TempDir()
-	if err := os.WriteFile(filepath.Join(cwd, "Dockerfile"), []byte("FROM scratch\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(cwd, "Dockerfile"), []byte("FROM scratch\n"), 0o600))
 	var task string
 	lent := adapter.Lending{Tool: func(adapter.Deps) adapter.Tool {
 		return adapter.Tool{Spec: adapter.ToolSpec{Name: "lent"}, Run: func(_ context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
@@ -149,9 +147,7 @@ func TestABorrowedToolIgnoresTheStageAndGetsWhatTheSessionKnows(t *testing.T) {
 	}, []adapter.Lending{lent})
 	fake := testkit.NewFakePorts(t.TempDir(), cwd)
 	driver, err := typ.New(adapter.Deps{Host: fake})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if block, _ := driver.OnToolCall(t.Context(), adapter.ToolCallEvent{ToolName: "lent"}); block != nil {
 		t.Fatalf("the stage rules of the borrowing type stopped a lent tool: %v", block)
 	}

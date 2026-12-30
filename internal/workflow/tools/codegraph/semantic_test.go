@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph/lsp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph/lsp/fake"
@@ -36,13 +38,9 @@ type renameRepo struct {
 func newRenameRepo(t *testing.T) renameRepo {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(newCodeRepo(t, "retry.go", retrySource))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	repo := renameRepo{root: root, decl: filepath.Join(root, "retry.go"), use: filepath.Join(root, "use.go")}
-	if err := os.WriteFile(repo.use, []byte(useSource), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(repo.use, []byte(useSource), 0o600))
 	repo.served = fake.Script{Log: filepath.Join(t.TempDir(), "log")}
 	repo.renames(t, repo.decl, repo.use)
 	return repo
@@ -79,9 +77,7 @@ func semanticRun(t *testing.T, ctx context.Context, tools codegraph.Semantic, ro
 func contents(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return string(data)
 }
 
@@ -206,9 +202,7 @@ func TestARenameWritesNothingAfterAPreviewedFileChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed := useSource + "// more\r\n"
-	if err := os.WriteFile(repo.use, []byte(changed), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(repo.use, []byte(changed), 0o600))
 	_, err := semanticRun(t, t.Context(), tools, repo.root, codegraph.CodeRenameTool, apply)
 	if !errors.Is(err, codegraph.ErrRenameStale) {
 		t.Fatalf("apply after a change = %v, want %q", err, codegraph.ErrRenameStale)
@@ -245,9 +239,7 @@ func TestARenameWritesNothingAfterACallerAppears(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed := "package retry\nfunc Added()int{return backoff(3)}\n"
-	if err := os.WriteFile(filepath.Join(repo.root, "extra.go"), []byte(changed), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(repo.root, "extra.go"), []byte(changed), 0o600))
 	_, err := semanticRun(t, t.Context(), tools, repo.root, codegraph.CodeRenameTool, apply)
 	if !errors.Is(err, codegraph.ErrRenameStale) {
 		t.Fatalf("apply after a change = %v, want %q", err, codegraph.ErrRenameStale)
@@ -261,9 +253,7 @@ func TestSemanticDispatchUsesTheSourceLanguage(t *testing.T) {
 	root := t.TempDir()
 	for _, tc := range []struct{ file, server string }{{"a.py", "pyright-langserver"}, {"b.ts", "typescript-language-server"}, {"c.rs", "rust-analyzer"}, {"d.cpp", "clangd"}} {
 		path := filepath.Join(root, tc.file)
-		if err := os.WriteFile(path, []byte("value = 1\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(path, []byte("value = 1\n"), 0600))
 		called := false
 		tools := semantic(t, func(ctx context.Context, c lsp.Command) (io.ReadWriteCloser, error) {
 			called = true
@@ -287,9 +277,7 @@ func TestClangdReferencesRenameAndDiagnostics(t *testing.T) {
 	path := filepath.Join(root, "sample.c")
 	write := func(text string) {
 		t.Helper()
-		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(path, []byte(text), 0600))
 	}
 	write("int twice(int x){return x+x;}\nint main(void){return twice(1);}\n")
 	tools := semantic(t, nil)
@@ -297,9 +285,7 @@ func TestClangdReferencesRenameAndDiagnostics(t *testing.T) {
 	run := func(name, args string) string {
 		t.Helper()
 		out, err := semanticRun(t, t.Context(), tools, root, name, args)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return out
 	}
 	const loc = `"path":"sample.c","line":1,"symbol":"twice"`
@@ -313,22 +299,16 @@ func TestClangdReferencesRenameAndDiagnostics(t *testing.T) {
 		t.Fatalf("renamed %d uses", got)
 	}
 	write("int main(void){return missing;}\n")
-	if got := run(codegraph.CodeDiagnosticsTool, `{"paths":["sample.c"]}`); !strings.Contains(got, "missing") {
-		t.Fatalf("missing diagnostic: %s", got)
-	}
+	must.Contain(t, run(codegraph.CodeDiagnosticsTool, `{"paths":["sample.c"]}`), "missing")
 	write("int main(void){return 0;}\n")
-	if got := run(codegraph.CodeDiagnosticsTool, `{"paths":["sample.c"]}`); got != codegraph.NoDiagnostics {
-		t.Fatalf("stale diagnostic: %s", got)
-	}
+	must.Equal(t, run(codegraph.CodeDiagnosticsTool, `{"paths":["sample.c"]}`), codegraph.NoDiagnostics)
 }
 
 func TestDeclarationMoveCarriesImportsAndPreservesPreview(t *testing.T) {
 	source := "package retry\n\nimport (\n\"fmt\"\nstr \"strings\"\n)\n\nfunc Call() string { return Trim() }\n\n// Trim formats the string.\nfunc Trim() string { return str.TrimSpace(fmt.Sprint(1)) }\n"
 	root := newCodeRepo(t, "source.go", source)
 	target := filepath.Join(root, "target.go")
-	if err := os.WriteFile(target, []byte("package retry\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(target, []byte("package retry\n"), 0600))
 	tools := semantic(t, missingServer)
 	tools.Writes = true
 	request := `{"mode":"preview","symbol":"Trim","destination":"target.go"}`
@@ -355,18 +335,14 @@ func TestMoveRefusesPlatformConstraintsAndChangedDestinations(t *testing.T) {
 	tools := semantic(t, missingServer)
 	tools.Writes = true
 	request := `{"mode":"preview","symbol":"backoff","destination":"use.go"}`
-	if err := os.WriteFile(filepath.Join(repo.root, "use_linux.go"), []byte("package retry\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(repo.root, "use_linux.go"), []byte("package retry\n"), 0600))
 	if _, err := semanticRun(t, t.Context(), tools, repo.root, codegraph.CodeRenameTool, strings.Replace(request, "use.go", "use_linux.go", 1)); err == nil {
 		t.Fatal("moved into a platform file")
 	}
 	if _, err := semanticRun(t, t.Context(), tools, repo.root, codegraph.CodeRenameTool, request); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(repo.use, []byte("package retry\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(repo.use, []byte("package retry\n"), 0600))
 	_, err := semanticRun(t, t.Context(), tools, repo.root, codegraph.CodeRenameTool, strings.Replace(request, "preview", "apply", 1))
 	if !errors.Is(err, codegraph.ErrRenameStale) || contents(t, repo.decl) != retrySource {
 		t.Fatal(err)

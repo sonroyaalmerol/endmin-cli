@@ -8,25 +8,21 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/codegraph"
 )
 
 func goModule(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	files = maps.Clone(files)
 	files["go.mod"] = "module example.org/m\n\ngo 1.22\n"
 	for name, text := range files {
 		path := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		must.OK(t, os.WriteFile(path, []byte(text), 0o600))
 	}
 	return root
 }
@@ -69,9 +65,7 @@ func TestMoveAcrossPackagesKeepsTheModuleBuilding(t *testing.T) {
 		"cmd/tool/main.go":  "package main\n\nimport (\n\t\"example.org/m/a\"\n)\n\nfunc main() { println(a.Name(4)) }\n",
 		"a/testdata/bad.go": "not Go\n",
 	})
-	if err := moveSymbol(t, root, "a/a.go", "12", "Name", "b/b.go"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, moveSymbol(t, root, "a/a.go", "12", "Name", "b/b.go"))
 	for file, want := range map[string]string{
 		"a/a.go":           "return b.Name(1)",
 		"a/a_test.go":      "b.Name(2)",
@@ -102,9 +96,7 @@ func TestMoveAcrossPackagesTakesTheMethodsOfAType(t *testing.T) {
 		"b/b.go":    "package b\n\ntype Size int\n",
 		"c/c.go":    "package c\n\nimport \"example.org/m/a\"\n\ntype C struct{ *a.Pair[int] }\n\nfunc (c C) Up() string { return c.Pair.Upper() }\n",
 	})
-	if err := moveSymbol(t, root, "a/a.go", "5", "Pair", "b/b.go"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, moveSymbol(t, root, "a/a.go", "5", "Pair", "b/b.go"))
 	moved := contents(t, filepath.Join(root, "b", "b.go"))
 	for _, want := range []string{"\ta.Unit\n", "size Size", "Upper() string", "low() string", "a.New()", `"strings"`} {
 		if !strings.Contains(moved, want) {

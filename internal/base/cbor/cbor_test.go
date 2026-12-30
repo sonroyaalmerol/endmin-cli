@@ -3,6 +3,8 @@ package cbor
 import (
 	"bytes"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestInvalidUTF8RoundTrips(t *testing.T) {
@@ -11,9 +13,7 @@ func TestInvalidUTF8RoundTrips(t *testing.T) {
 	}
 	in := event{Text: "head -5 /usr/bin/greet: \x9b\xff\x00ELF"}
 	data, err := Marshal(in)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var out event
 	if err := Unmarshal(data, &out); err != nil {
 		t.Fatalf("typed decode: %v", err)
@@ -58,20 +58,14 @@ func TestEncoderMatchesMarshal(t *testing.T) {
 		B string `cbor:"b"`
 	}{A: 1, B: "two"}
 	want, err := Marshal(in)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var buf bytes.Buffer
-	if err := NewEncoder(&buf).Encode(in); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, NewEncoder(&buf).Encode(in))
 	if !bytes.Equal(buf.Bytes(), want) {
 		t.Fatalf("Encode wrote %x, want Marshal bytes %x", buf.Bytes(), want)
 	}
 	buf.Reset()
-	if err := MarshalToBuffer(in, &buf); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, MarshalToBuffer(in, &buf))
 	if !bytes.Equal(buf.Bytes(), want) {
 		t.Fatalf("MarshalToBuffer wrote %x, want Marshal bytes %x", buf.Bytes(), want)
 	}

@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -540,9 +542,7 @@ func TestSetupExportsSpansToOTLPEndpoint(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("OTLP server received %d requests, want 1 export from shutdown", len(got))
 	}
-	if got[0].path != "/v1/traces" {
-		t.Fatalf("OTLP export path = %q, want %q", got[0].path, "/v1/traces")
-	}
+	must.Equal(t, got[0].path, "/v1/traces")
 	if !bytes.Contains(got[0].body, []byte("setup.endpoint.span")) {
 		t.Fatalf("OTLP export body does not contain span name %q", "setup.endpoint.span")
 	}
@@ -578,9 +578,7 @@ func TestSetupExportsSpansToTracesEndpoint(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("OTLP server received %d requests, want 1 export from shutdown", len(got))
 	}
-	if got[0].path != "/v1/traces" {
-		t.Fatalf("OTLP export path = %q, want %q", got[0].path, "/v1/traces")
-	}
+	must.Equal(t, got[0].path, "/v1/traces")
 	if !bytes.Contains(got[0].body, []byte("setup.traces.span")) {
 		t.Fatalf("OTLP export body does not contain span name %q", "setup.traces.span")
 	}

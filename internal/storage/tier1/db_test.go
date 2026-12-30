@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"modernc.org/sqlite"
 )
 
@@ -96,9 +98,7 @@ func TestCompactGivesFreePagesBackOnlyWhenTheyAreMany(t *testing.T) {
 	size := func(suffix string) int64 {
 		t.Helper()
 		info, err := os.Stat(db.Path() + suffix)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return info.Size()
 	}
 
@@ -384,9 +384,7 @@ func TestFTS5QueryFindsArtifactBody(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fts query: %v", err)
 	}
-	if found != "artifact://repo/run1/execute/a.md" {
-		t.Fatalf("fts match = %q, want artifact://repo/run1/execute/a.md", found)
-	}
+	must.Equal(t, found, "artifact://repo/run1/execute/a.md")
 }
 
 func TestStateKVPersistsNamespacedBuckets(t *testing.T) {
@@ -551,9 +549,7 @@ func TestSettingsVersionIncrementsOnEverySettingsWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("initial Version: %v", err)
 	}
-	if start != 0 {
-		t.Fatalf("initial version = %d, want 0", start)
-	}
+	must.Equal(t, start, 0)
 	if err := db.UpdateTx(ctx, func(tx *Tx) error {
 		return tx.Put(bucketValues, "default.model", []byte("foo/bar"))
 	}); err != nil {
@@ -563,9 +559,7 @@ func TestSettingsVersionIncrementsOnEverySettingsWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Version after put: %v", err)
 	}
-	if afterPut != start+1 {
-		t.Fatalf("version after put = %d, want %d", afterPut, start+1)
-	}
+	must.Equal(t, afterPut, start+1)
 	if err := db.UpdateTx(ctx, func(tx *Tx) error {
 		return tx.Delete(bucketValues, "default.model")
 	}); err != nil {
@@ -575,9 +569,7 @@ func TestSettingsVersionIncrementsOnEverySettingsWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Version after delete: %v", err)
 	}
-	if afterDelete != afterPut+1 {
-		t.Fatalf("version after delete = %d, want %d", afterDelete, afterPut+1)
-	}
+	must.Equal(t, afterDelete, afterPut+1)
 }
 
 func TestStateSchemaVersionReportsSettingsOnly(t *testing.T) {
@@ -911,9 +903,7 @@ func TestWALConcurrentReadersObserveLatestCommittedValue(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if len(observed) != maxOpenConns {
-		t.Fatalf("reader observations = %d, want %d", len(observed), maxOpenConns)
-	}
+	must.Equal(t, len(observed), maxOpenConns)
 	for i, seen := range observed {
 		if !slices.IsSorted(seen) {
 			t.Fatalf("reader %d observed %v, want monotonic non-decreasing values", i, seen)
@@ -956,9 +946,7 @@ func TestRetryBusyRetriesBusyAndStops(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retryBusy = %v, want nil after one retry", err)
 	}
-	if attempts != 2 {
-		t.Fatalf("attempts = %d, want 2", attempts)
-	}
+	must.Equal(t, attempts, 2)
 	nonBusy := errors.New("not busy")
 	attempts = 0
 	err = retryBusy(context.Background(), func() error {
@@ -968,9 +956,7 @@ func TestRetryBusyRetriesBusyAndStops(t *testing.T) {
 	if !errors.Is(err, nonBusy) {
 		t.Fatalf("retryBusy(non-busy) = %v, want %v", err, nonBusy)
 	}
-	if attempts != 1 {
-		t.Fatalf("non-busy attempts = %d, want 1", attempts)
-	}
+	must.Equal(t, attempts, 1)
 }
 
 func captureBusyError(t *testing.T, db *DB) error {
@@ -1028,9 +1014,7 @@ func TestRetryBusyStopsAtAttemptLimit(t *testing.T) {
 	if !errors.Is(err, busyErr) {
 		t.Fatalf("retryBusy = %v, want %v after exhausting retries", err, busyErr)
 	}
-	if attempts != maxBusyRetries+1 {
-		t.Fatalf("attempts = %d, want %d", attempts, maxBusyRetries+1)
-	}
+	must.Equal(t, attempts, maxBusyRetries+1)
 }
 
 func TestRetryBusyHonorsCanceledContext(t *testing.T) {
@@ -1054,16 +1038,10 @@ func TestRetryBusyHonorsCanceledContext(t *testing.T) {
 func TestAReadOnlyDatabaseRefusesWrites(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
 	writer, err := OpenSQLite(t.Context(), path, defaultPerm)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, writer.Close())
 	reader, err := OpenSQLiteReadOnly(t.Context(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := reader.Close(); err != nil {
 			t.Error(err)
@@ -1077,9 +1055,7 @@ func TestAReadOnlyDatabaseRefusesWrites(t *testing.T) {
 
 func BenchmarkKVGet(b *testing.B) {
 	db, err := OpenSQLite(context.Background(), filepath.Join(b.TempDir(), "state.db"), defaultPerm)
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	b.Cleanup(func() {
 		if err := db.Close(); err != nil {
 			b.Error(err)
@@ -1097,17 +1073,13 @@ func BenchmarkKVGet(b *testing.B) {
 			_, _, err := tx.Get(bucketKVState, "hot")
 			return err
 		})
-		if err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, err)
 	}
 }
 
 func BenchmarkKVPut(b *testing.B) {
 	db, err := OpenSQLite(context.Background(), filepath.Join(b.TempDir(), "state.db"), defaultPerm)
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	b.Cleanup(func() {
 		if err := db.Close(); err != nil {
 			b.Error(err)
@@ -1120,9 +1092,7 @@ func BenchmarkKVPut(b *testing.B) {
 		err := db.UpdateTx(context.Background(), func(tx *Tx) error {
 			return tx.Put(bucketKVState, "hot", value)
 		})
-		if err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, err)
 	}
 }
 

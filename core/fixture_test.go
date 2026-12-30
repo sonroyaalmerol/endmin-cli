@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -30,9 +32,7 @@ func newFixture(t testing.TB, mutate func(*Options)) *hostFixture {
 func newFixtureWith(t testing.TB, fakeHost *testkit.ACPHost, mutate func(*Options)) *hostFixture {
 	t.Helper()
 	rt, err := agent.New(t.Context(), agent.Options{Starter: fakeHost.Starter(), FileSystem: true, CancelGrace: 500 * time.Millisecond})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -46,9 +46,7 @@ func newFixtureWith(t testing.TB, fakeHost *testkit.ACPHost, mutate func(*Option
 		mutate(&opts)
 	}
 	host, err := NewHost(context.Background(), rt, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/targets"
@@ -53,9 +55,7 @@ func changingExec(host *targets.Host) (toolkit.Tool, *rejecter) {
 func execute(t *testing.T, tool toolkit.Tool, params execArgs) adapter.ToolResult {
 	t.Helper()
 	raw, err := json.Marshal(params)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return call(t, tool, string(raw))
 }
 
@@ -251,9 +251,7 @@ func TestExecHoldsNothingBackAfterARefusedRead(t *testing.T) {
 
 func TestExecHoldsBackTheChangeAfterOneStoppedForWantOfABackup(t *testing.T) {
 	conf := filepath.Join(t.TempDir(), "app.conf")
-	if err := os.WriteFile(conf, []byte("80"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(conf, []byte("80"), 0o600))
 	host := &targets.Host{}
 	vault := targets.NewVault(nil)
 	ui := &answers{"Apply it", "Stop here", "Apply it"}

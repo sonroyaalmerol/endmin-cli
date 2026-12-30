@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 )
@@ -19,9 +21,7 @@ import (
 func newDir(t *testing.T) *scratch.Dir {
 	t.Helper()
 	dir, err := scratch.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := dir.Close(); err != nil {
 			t.Error(err)
@@ -36,9 +36,7 @@ func newDir(t *testing.T) *scratch.Dir {
 func TestNewCreatesPrivateDirectory(t *testing.T) {
 	dir := newDir(t)
 	info, err := os.Stat(dir.Path())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !info.IsDir() {
 		t.Fatal("scratch path is not a directory")
 	}
@@ -58,9 +56,7 @@ func TestMap(t *testing.T) {
 	temp := filepath.Clean(os.TempDir())
 	outside := filepath.Join(filepath.VolumeName(temp)+string(filepath.Separator), "endmin-scratch-outside", "file.txt")
 	escape, err := filepath.Rel(temp, outside)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	tests := []struct {
 		name string
 		path string
@@ -97,23 +93,13 @@ func TestCloseRemovesNestedFilesWithReadOnlyDirs(t *testing.T) {
 	}
 	parent := t.TempDir()
 	dir, err := scratch.New(parent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	nested := filepath.Join(dir.Path(), "readonly", "deep")
-	if err := os.MkdirAll(nested, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(nested, "file.txt"), []byte("data"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(filepath.Join(dir.Path(), "readonly"), 0o500); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(nested, 0o700))
+	must.OK(t, os.WriteFile(filepath.Join(nested, "file.txt"), []byte("data"), 0o600))
+	must.OK(t, os.Chmod(filepath.Join(dir.Path(), "readonly"), 0o500))
 	path := dir.Path()
-	if err := dir.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, dir.Close())
 	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("scratch dir still exists: %v", err)
 	}
@@ -129,20 +115,12 @@ func TestSweepRemovesDeadProcessDirs(t *testing.T) {
 	live := filepath.Join(parent, fmt.Sprintf("%d-live", os.Getpid()))
 	unrelated := filepath.Join(parent, "notapid-dir")
 	for _, path := range []string{dead, live, unrelated} {
-		if err := os.Mkdir(path, 0o700); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.Mkdir(path, 0o700))
 	}
-	if err := os.WriteFile(filepath.Join(dead, ".owner.lock"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dead, ".owner.lock"), nil, 0o600))
 	deadFile := filepath.Join(parent, fmt.Sprintf("%d-file", pid))
-	if err := os.WriteFile(deadFile, []byte("keep"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := scratch.Sweep(parent); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(deadFile, []byte("keep"), 0o600))
+	must.OK(t, scratch.Sweep(parent))
 	if _, err := os.Stat(dead); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("dead process dir still exists: %v", err)
 	}
@@ -159,17 +137,11 @@ func TestSweepKeepsFreshLocklessDir(t *testing.T) {
 	fresh := filepath.Join(parent, fmt.Sprintf("%d-fresh", pid))
 	stale := filepath.Join(parent, fmt.Sprintf("%d-stale", pid))
 	for _, path := range []string{fresh, stale} {
-		if err := os.Mkdir(path, 0o700); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.Mkdir(path, 0o700))
 	}
 	old := time.Now().Add(-2 * time.Minute)
-	if err := os.Chtimes(stale, old, old); err != nil {
-		t.Fatal(err)
-	}
-	if err := scratch.Sweep(parent); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Chtimes(stale, old, old))
+	must.OK(t, scratch.Sweep(parent))
 	if _, err := os.Stat(fresh); err != nil {
 		t.Fatalf("fresh lockless dir was removed: %v", err)
 	}
@@ -181,15 +153,9 @@ func TestSweepKeepsFreshLocklessDir(t *testing.T) {
 func TestSweepRemovesUnlockedLockFileWithLivePID(t *testing.T) {
 	parent := t.TempDir()
 	path := filepath.Join(parent, fmt.Sprintf("%d-reused", os.Getpid()))
-	if err := os.Mkdir(path, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(path, ".owner.lock"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := scratch.Sweep(parent); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(path, 0o700))
+	must.OK(t, os.WriteFile(filepath.Join(path, ".owner.lock"), nil, 0o600))
+	must.OK(t, scratch.Sweep(parent))
 	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("unlocked dir with a live pid prefix still exists: %v", err)
 	}
@@ -201,17 +167,11 @@ func TestSweepRemovesStalePendingDirs(t *testing.T) {
 	stale := filepath.Join(parent, fmt.Sprintf(".pending-%d-stale", pid))
 	fresh := filepath.Join(parent, fmt.Sprintf(".pending-%d-fresh", pid))
 	for _, path := range []string{stale, fresh} {
-		if err := os.Mkdir(path, 0o700); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.Mkdir(path, 0o700))
 	}
 	old := time.Now().Add(-2 * time.Minute)
-	if err := os.Chtimes(stale, old, old); err != nil {
-		t.Fatal(err)
-	}
-	if err := scratch.Sweep(parent); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Chtimes(stale, old, old))
+	must.OK(t, scratch.Sweep(parent))
 	if _, err := os.Stat(fresh); err != nil {
 		t.Fatalf("fresh pending dir was removed: %v", err)
 	}
@@ -226,9 +186,7 @@ func useCacheHome(t *testing.T, home string) string {
 		t.Setenv(name, home)
 	}
 	cacheDir, err := os.UserCacheDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return cacheDir
 }
 
@@ -257,9 +215,7 @@ func takenTemp(t *testing.T) string {
 	}
 	t.Cleanup(func() { process.UseTemp("") })
 	dir, err := scratch.TakeTemp()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	closeDir(t, dir)
 	return dir.Path()
 }
@@ -268,9 +224,7 @@ func TestCheckTempRedirectsUnsetAndEmptyVariablesToOneDirectoryUntilClosed(t *te
 	cacheDir := useCacheHome(t, t.TempDir())
 	given := []string{"TMPDIR=" + t.TempDir(), "TMPDIR=", "GOTMPDIR="}
 	env, dir, err := scratch.CheckTemp(given)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if dir == nil {
 		t.Fatal("got no directory, want one because no variable names one")
 	}
@@ -283,9 +237,7 @@ func TestCheckTempRedirectsUnsetAndEmptyVariablesToOneDirectoryUntilClosed(t *te
 	if _, err := os.Stat(dir.Path()); err != nil {
 		t.Errorf("directory is missing before Close: %v", err)
 	}
-	if err := dir.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, dir.Close())
 	if _, err := os.Stat(dir.Path()); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("stat after Close = %v, want the directory removed", err)
 	}
@@ -296,9 +248,7 @@ func TestCheckTempRedirectsTheDirectoriesOfTakeTemp(t *testing.T) {
 	useCacheHome(t, t.TempDir())
 	given := append(assigned(taken, "TMPDIR", "TEMP", "GOTMPDIR"), "TMP="+filepath.Dir(taken)+string(filepath.Separator))
 	env, dir, err := scratch.CheckTemp(given)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if dir == nil {
 		t.Fatal("got no directory, want one because TakeTemp paths are no override")
 	}
@@ -313,9 +263,7 @@ func TestCheckTempKeepsADirectoryBelowOneOfTakeTemp(t *testing.T) {
 	useCacheHome(t, t.TempDir())
 	given := assigned(nested, "TMPDIR", "TMP", "TEMP", "GOTMPDIR")
 	env, dir, err := scratch.CheckTemp(given)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if dir != nil {
 		t.Errorf("made %s, want no directory because %s is an explicit override", dir.Path(), nested)
 	}
@@ -328,9 +276,7 @@ func TestCheckTempCreatesNothingWhenEveryVariableIsExplicit(t *testing.T) {
 	cacheDir := useCacheHome(t, t.TempDir())
 	given := assigned(t.TempDir(), "TMPDIR", "TMP", "TEMP", "GOTMPDIR")
 	env, dir, err := scratch.CheckTemp(given)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if dir != nil {
 		t.Errorf("made %s, want no directory beside explicit variables", dir.Path())
 	}
@@ -355,9 +301,7 @@ func TestCheckTempRedirectsOnlyTheVariablesLeftUnset(t *testing.T) {
 		t.Run(tt.explicit, func(t *testing.T) {
 			given := assigned(t.TempDir(), tt.explicit)
 			env, dir, err := scratch.CheckTemp(given)
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			if dir == nil {
 				t.Fatalf("got no directory, want one for %q", tt.redirected)
 			}
@@ -376,9 +320,7 @@ func TestCheckTempStartsFromTheProcessEnvironmentWhenGivenNone(t *testing.T) {
 	}
 	t.Setenv("ENDMIN_TEST_INHERITED", "1")
 	env, dir, err := scratch.CheckTemp(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if dir == nil {
 		t.Fatal("got no directory, want one because no variable names one")
 	}
@@ -413,12 +355,8 @@ func deadPID(t *testing.T) int {
 	t.Helper()
 	command := exec.Command(os.Args[0], "-test.run=^$")
 	command.Env = append(os.Environ(), "ENDMIN_TEST_DEAD_PID=1")
-	if err := command.Start(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, command.Start())
 	pid := command.Process.Pid
-	if err := command.Wait(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, command.Wait())
 	return pid
 }

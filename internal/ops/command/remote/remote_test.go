@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 )
@@ -191,9 +193,7 @@ func newExecutor(runner command.Runner, vault *fakeVault) *remote.Executor {
 func web1(t *testing.T) remote.Target {
 	t.Helper()
 	target, err := remote.ParseTarget("deploy@web-1")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return target
 }
 
@@ -215,9 +215,7 @@ func TestProfilesTellTheModelWhichShellItIsWritingFor(t *testing.T) {
 			h := &host{probe: tc.probe, dialect: tc.dialect, facts: tc.facts}
 			executor := newExecutor(h, newVault(nil))
 			profile, err := executor.Profile(t.Context(), web1(t))
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			if profile.Dialect != tc.dialect || profile.LoginShell != tc.login {
 				t.Fatalf("profile = %+v, want dialect %s and login shell %s", profile, tc.dialect, tc.login)
 			}
@@ -248,13 +246,9 @@ func TestSecretsTravelOnlyOnStdinAndComeBackRedacted(t *testing.T) {
 	h.command = command.Result{Stdout: "connected with p4ssw0rd-xyz"}
 	vault := newVault(map[string]string{"db": "p4ssw0rd-xyz"})
 	result, err := newExecutor(h, vault).Run(t.Context(), web1(t), `psql "postgres://app:{{secret:db}}@db/app" -c 'select 1'`, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	got := h.commands()[0]
-	if got.remoteCommand() != "sh -s" {
-		t.Fatalf("remote command = %q, want sh -s", got.remoteCommand())
-	}
+	must.Equal(t, got.remoteCommand(), "sh -s")
 	if !strings.Contains(got.stdin, "ENDMIN_SECRET_0='p4ssw0rd-xyz'") || !strings.Contains(got.stdin, `postgres://app:${ENDMIN_SECRET_0}@db/app`) {
 		t.Fatalf("script does not bind the secret:\n%s", got.stdin)
 	}
@@ -366,9 +360,7 @@ func TestSudoFollowsWhatTheProfileFound(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			script := h.commands()[0].stdin
 			if !strings.Contains(script, tc.want) {
 				t.Fatalf("script lacks %q:\n%s", tc.want, script)
@@ -453,9 +445,7 @@ func TestSecretNamesStayDistinctAfterSanitizing(t *testing.T) {
 		executor := &remote.Executor{Runner: h, Vault: vault, Askpass: []string{"/usr/bin/endmin", "askpass"}}
 		for _, host := range pair {
 			target, err := remote.ParseTarget(host)
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			if _, err := executor.Run(t.Context(), target, "sudo ls", 0); err != nil {
 				t.Fatalf("Run on %s: %v", host, err)
 			}
@@ -479,9 +469,7 @@ func TestSSHAccountWithoutAskpassDoesNotUseOne(t *testing.T) {
 	}
 	executor.Askpass = nil
 	result, err := executor.Run(t.Context(), web1(t), "uptime", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.Code != 255 {
 		t.Fatalf("result = %+v, want ssh's refusal", result)
 	}

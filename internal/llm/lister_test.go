@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -107,9 +109,7 @@ func TestProviderListerSkipsExcludedProviders(t *testing.T) {
 	if got := lister.Models(context.Background(), srv.Client(), cfg, testkit.Keys{"fake": "fake-key"}); len(got) != 0 {
 		t.Fatalf("listings = %+v", got)
 	}
-	if got := state.requests.Load(); got != 0 {
-		t.Fatalf("requests = %d, want 0", got)
-	}
+	must.Equal(t, state.requests.Load(), 0)
 }
 
 func TestParseModelIDsHandlesBothShapesAndTheCap(t *testing.T) {

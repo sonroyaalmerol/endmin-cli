@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -79,9 +81,7 @@ func runConfigured(t *testing.T, cfg implement.Config, root string, addDirs []st
 	cfg.Models = func() spec.ModelConfig { return spec.ModelConfig{Providers: providers} }
 	feed := worker.NewMonitor(nil, "").Start(spec.Implementer, "test/model", nil)
 	result, err := implement.RunImplementer(t.Context(), nil, cfg, client, implement.ImplementInput{Key: "test/model", Prompt: "Change the files.", Cwd: root, AddDirs: addDirs, Feed: feed})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	script.mu.Lock()
 	defer script.mu.Unlock()
 	return result, strings.Join(script.results, "\n"), strings.Join(script.prompts, "\n")
@@ -92,12 +92,8 @@ func TestImplementerReadsAndEditsFilesInAddDirs(t *testing.T) {
 	extra := t.TempDir()
 	read := filepath.Join(extra, "read.txt")
 	note := filepath.Join(extra, "note.txt")
-	if err := os.WriteFile(read, []byte("alpha\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(note, []byte("one\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(read, []byte("alpha\n"), 0o600))
+	must.OK(t, os.WriteFile(note, []byte("one\n"), 0o600))
 	result, results, _ := runAddDirsImplementer(t, root, []string{extra}, func(index int) string {
 		if index == 0 {
 			return testkit.LLMToolCall("call_read", toolloop.ReadFileToolName, fmt.Sprintf(`{"path":%q}`, read))
@@ -122,18 +118,14 @@ func TestImplementerRefusesPathsOutsideRootsAndAddDirs(t *testing.T) {
 	root := t.TempDir()
 	extra := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "note.txt")
-	if err := os.WriteFile(outside, []byte("secret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(outside, []byte("secret\n"), 0o600))
 	_, results, _ := runAddDirsImplementer(t, root, []string{extra}, func(index int) string {
 		if index == 0 {
 			return testkit.LLMToolCall("call_edit", toolloop.EditFileToolName, fmt.Sprintf(`{"path":%q,"old":"secret","new":"changed"}`, outside))
 		}
 		return testkit.LLMSubmit("## Changes\nEdited note.txt.\n\n## Checks\nnone\n", "done")
 	})
-	if !strings.Contains(results, toolloop.ErrPathEscape.Error()) {
-		t.Fatalf("tool results = %q, want %q", results, toolloop.ErrPathEscape.Error())
-	}
+	must.Contain(t, results, toolloop.ErrPathEscape.Error())
 	if data, err := os.ReadFile(outside); err != nil || string(data) != "secret\n" {
 		t.Fatalf("outside file = %q, err %v", data, err)
 	}
@@ -171,9 +163,7 @@ func TestACPImplementerPassesAddDirsToWorker(t *testing.T) {
 	}
 	feed := worker.NewMonitor(nil, "").Start(spec.Implementer, "acp/default", nil)
 	result, err := implement.RunImplementer(t.Context(), nil, cfg, nil, implement.ImplementInput{Key: "acp/default", Prompt: "Change the files.", Cwd: root, AddDirs: []string{extra}, Feed: feed})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !result.OK {
 		t.Fatalf("result = %+v, want a completed pass", result)
 	}

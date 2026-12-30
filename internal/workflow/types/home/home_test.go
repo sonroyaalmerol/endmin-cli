@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -29,9 +31,7 @@ func TestHomeReviewsCheckTheClaimAndTheEvidence(t *testing.T) {
 func TestThePromptNamesEachWorkflow(t *testing.T) {
 	text := Type(workflows).Prompt.String()
 	for _, want := range []string{"- coding (Coding): Changes to software. Entries: research, when facts are missing; design, when an approach must be chosen.", "- ops (Ops): Operating live systems.", "`workflow_start`"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("prompt lacks %q", want)
-		}
+		must.Contain(t, text, want)
 	}
 }
 
@@ -49,9 +49,7 @@ func TestThePromptDescribesEveryModelRole(t *testing.T) {
 
 func TestHomeHoldsARequestToAFewFiles(t *testing.T) {
 	d, err := Type(workflows).New(adapter.Deps{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	edits := make([]any, written.Limits.EditFiles+1)
 	for i := range edits {
 		edits[i] = map[string]any{"path": filepath.Join(t.TempDir(), "a.go")}

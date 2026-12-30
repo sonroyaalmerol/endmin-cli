@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/principles"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 
@@ -119,9 +121,7 @@ func TestTrackerLeavesTheUsersWorkAlone(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
 	}
 	testkit.GitInitEmpty(t, dir)
 	if Track(t.Context(), dir).Findings(t.Context()) != nil {
@@ -177,12 +177,8 @@ func TestLayoutAsksForNesting(t *testing.T) {
 	write := func(name string) {
 		t.Helper()
 		full := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte("package a\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(full), 0o700))
+		must.OK(t, os.WriteFile(full, []byte("package a\n"), 0o600))
 	}
 	for _, name := range []string{"documented/a.go", "documented/b.go", "documented/c.go", "documented/d.go", "documented/e.go", "documented/f.go", "documented/g.go", "documented/h.go", "documented/i.go", "documented/j.go", "documented/doc.go", "flat/a.go", "flat/b.go", "flat/c.go", "flat/d.go", "flat/e.go", "flat/f.go", "flat/g.go", "flat/h.go", "flat/i.go", "flat/j.go", "flat/k.go", "flat/k_test.go"} {
 		write(name)

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 var identity = []string{"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1"}
@@ -32,12 +34,8 @@ func fixture(t *testing.T) string {
 	write := func(name, text string) {
 		t.Helper()
 		path := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		must.OK(t, os.WriteFile(path, []byte(text), 0o644))
 	}
 	git("init", "-q", "-b", "main")
 	write("a.txt", "one\ntwo\nthree\n")
@@ -51,9 +49,7 @@ func fixture(t *testing.T) string {
 	write("dir/b.txt", "bee\nsea\n")
 	write("dir/new.txt", "new\n")
 	write("run.log", "ignored\n")
-	if err := os.Remove(filepath.Join(dir, "gone.txt")); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Remove(filepath.Join(dir, "gone.txt")))
 	git("tag", "v1", "HEAD")
 	return dir
 }
@@ -123,9 +119,7 @@ func TestGoGitAnswersAsGitDoes(t *testing.T) {
 		d2, errB := gogit.DiffStat(ctx, opts)
 		same(t, "diff stat "+opts.From+" "+strings.Join(opts.Paths, ","), d1, d2, errA, errB)
 		text, err := gogit.Diff(ctx, opts)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if len(d2) > 0 && !strings.Contains(text, "diff --git a/") {
 			t.Errorf("go-git diff %+v: %q", opts, text)
 		}
@@ -154,9 +148,7 @@ func TestGoGitAnswersAsGitDoes(t *testing.T) {
 		t.Error("go-git ResolveCommit accepted a path")
 	}
 	blob, err := cli.run(ctx, "rev-parse", "HEAD:a.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	blobHash := strings.TrimSpace(string(blob))
 	if _, err := cli.ResolveCommit(ctx, blobHash); err == nil {
 		t.Error("ResolveCommit accepted a blob")
@@ -184,9 +176,7 @@ func diverged(t *testing.T) string {
 	}
 	write := func(name, text string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644))
 	}
 	commit := func(message string) {
 		t.Helper()
@@ -326,9 +316,7 @@ func TestCommitTakesOnlyTheFilesItNames(t *testing.T) {
 			t.Fatalf("cli=%v log %+v %v", useCLI, log, err)
 		}
 		status, err := cli.Status(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		want := []Entry{{X: 'M', Y: ' ', Path: "a.txt"}}
 		if !reflect.DeepEqual(status, want) {
 			t.Errorf("cli=%v status after commit: %+v", useCLI, status)
@@ -356,16 +344,12 @@ func TestCommitTakesAStagedRename(t *testing.T) {
 			t.Fatal(useCLI, err)
 		}
 		files, err := cli.Files(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if slices.Contains(files, "dir/b.txt") || !slices.Contains(files, "dir/c.txt") {
 			t.Errorf("cli=%v files after commit: %v", useCLI, files)
 		}
 		status, err := cli.Status(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if slices.ContainsFunc(status, func(e Entry) bool { return e.Path == "dir/b.txt" || e.From == "dir/b.txt" }) {
 			t.Errorf("cli=%v status after commit: %+v", useCLI, status)
 		}
@@ -437,9 +421,7 @@ func TestRemoteWorkAsGitDoes(t *testing.T) {
 		if branch, err := g.Branch(ctx); err != nil || branch != "feature" {
 			t.Fatalf("cli=%v branch = %q, %v", useCLI, branch, err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "pushed.txt"), []byte("pushed\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(dir, "pushed.txt"), []byte("pushed\n"), 0o644))
 		if err := g.AddAll(ctx); err != nil {
 			t.Fatal(useCLI, err)
 		}

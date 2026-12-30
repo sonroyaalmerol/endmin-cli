@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -17,6 +19,7 @@ import (
 // TestAModelShowsWhatItBuilds calls the preview tool as an agent does, over
 // the session's bridge, for a user on this machine.
 func TestAModelShowsWhatItBuilds(t *testing.T) {
+	t.Parallel()
 	app := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	t.Cleanup(app.Close)
 	_, port, _ := strings.Cut(strings.TrimPrefix(app.URL, "http://"), ":")
@@ -43,9 +46,7 @@ func TestAModelShowsWhatItBuilds(t *testing.T) {
 		}})
 		c := newCore(t, starter, core.WithPreviews(service))
 		run, err := c.StartRun(context.Background(), core.Task{Text: "Show me the app", Cwd: testkit.GitRepo(t), WorkflowType: workflow})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		select {
 		case got := <-answers:
 			if !strings.Contains(got, "http://localhost:"+port) {
@@ -57,9 +58,7 @@ func TestAModelShowsWhatItBuilds(t *testing.T) {
 		if shown := service.List(run.ID()); len(shown) != 1 {
 			t.Errorf("%s: the run shows %+v", workflow, shown)
 		}
-		if err := run.Close(context.Background()); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, run.Close(context.Background()))
 		if shown := service.List(run.ID()); len(shown) != 0 {
 			t.Errorf("%s: the closed run still shows %+v", workflow, shown)
 		}

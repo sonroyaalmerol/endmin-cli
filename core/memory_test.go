@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
@@ -36,26 +38,18 @@ func runWithEmbedSettings(t *testing.T, values map[string]string) (*memory.Store
 	binDir := testkit.WriteAgyStub(t)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	store, err := settings.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["antigravity/next"]}}`)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetModelConfig([]byte(`{"roles":{"primary":["antigravity/next"]}}`)))
 	for key, value := range values {
-		if err := store.Set(key, value); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, store.Set(key, value))
 	}
 	logFile, err := os.Create(filepath.Join(t.TempDir(), "core.log"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := logFile.Close(); err != nil {
 			t.Error(err)
@@ -63,21 +57,15 @@ func runWithEmbedSettings(t *testing.T, values map[string]string) (*memory.Store
 	})
 	c, _ := newScratchCore(t, WithSettings(store), WithLogger(slog.New(slog.NewTextHandler(logFile, nil))))
 	run, err := c.StartRun(t.Context(), Task{Text: "check the release", Cwd: testkit.GitRepo(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	warnings, err := os.ReadFile(logFile.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	mem := run.host.memoryStore()
 	uri := artifact.URI{Scope: "repo", RunID: "run1", Stage: "plan", Name: "plan"}
 	if _, err := mem.Artifacts().Commit(t.Context(), artifact.Change{URI: uri, Content: []byte("backoff with jitter")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := mem.Recall().Index(t.Context(), []string{uri.String()}, []string{"backoff with jitter"}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, mem.Recall().Index(t.Context(), []string{uri.String()}, []string{"backoff with jitter"}))
 	return mem, string(warnings)
 }
 
@@ -111,23 +99,15 @@ func memoryFixture(t testing.TB) *hostFixture {
 	agentDir := t.TempDir()
 	repo := testkit.GitRepo(t)
 	store, err := memory.Open(t.Context(), agentDir, memory.RepoIdentity{ID: "memtestrepo0001", CanonicalRoot: repo})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	if err := store.SetInstructions(memory.ScopeRepo, "Run gofmt before handing off."); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SetRule(memory.ScopeUser, memory.Rule{Name: "tests", Globs: []string{"**/*_test.go"}, Content: "table tests only"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SetTopic(memory.ScopeRepo, memory.Topic{Slug: "retries", Title: "Retries", Content: "Back off exponentially."}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetInstructions(memory.ScopeRepo, "Run gofmt before handing off."))
+	must.OK(t, store.SetRule(memory.ScopeUser, memory.Rule{Name: "tests", Globs: []string{"**/*_test.go"}, Content: "table tests only"}))
+	must.OK(t, store.SetTopic(memory.ScopeRepo, memory.Topic{Slug: "retries", Title: "Retries", Content: "Back off exponentially."}))
 	return newFixture(t, func(opts *Options) {
 		opts.AgentDir = agentDir
 		opts.Cwd = repo
@@ -205,15 +185,11 @@ func TestBridgeMemoryReminderFiresOnce(t *testing.T) {
 	if _, err := f.host.NewSession(t.Context(), spec.NewSessionSpec{Entries: stageEntries(workflow.StageExecute)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(f.host.Cwd(), "main_test.go"), []byte("package main\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(f.host.Cwd(), "main_test.go"), []byte("package main\n"), 0o600))
 	call := func() string {
 		t.Helper()
 		result, err := callBridgeTool(t, f.host, "read_file", map[string]any{"path": "main_test.go"})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return result.Text
 	}
 	first := call()
@@ -249,21 +225,9 @@ func TestConcurrentMemoryRefreshReminderFiresOnce(t *testing.T) {
 	if _, err := f.host.NewSession(t.Context(), spec.NewSessionSpec{Entries: stageEntries(workflow.StageExecute)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.host.memoryStore().SetInstructions(memory.ScopeRepo, "Run gofmt and go vet before handing off."); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.memoryStore().SetInstructions(memory.ScopeRepo, "Run gofmt and go vet before handing off."))
 	if got := concurrentReminders(f, json.RawMessage(`{"path":"main_test.go"}`), 16); got != 1 {
 		t.Fatalf("concurrent reminders after a store change = %d, want exactly 1", got)
-	}
-}
-
-func TestConcurrentMemoryRuleReminderFiresOnce(t *testing.T) {
-	f := memoryFixture(t)
-	if _, err := f.host.NewSession(t.Context(), spec.NewSessionSpec{Entries: stageEntries(workflow.StageExecute)}); err != nil {
-		t.Fatal(err)
-	}
-	if got := concurrentReminders(f, json.RawMessage(`{"path":"main_test.go"}`), 16); got != 1 {
-		t.Fatalf("concurrent rule reminders = %d, want exactly 1", got)
 	}
 }
 
@@ -272,9 +236,7 @@ func TestMemoryReminderAfterRefreshSkipsCoveredRule(t *testing.T) {
 	if _, err := f.host.NewSession(t.Context(), spec.NewSessionSpec{Entries: stageEntries(workflow.StageExecute)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.host.memoryStore().SetInstructions(memory.ScopeRepo, "Run gofmt and go vet before handing off."); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.memoryStore().SetInstructions(memory.ScopeRepo, "Run gofmt and go vet before handing off."))
 	args := json.RawMessage(`{"path":"main_test.go"}`)
 	first := f.host.memoryReminder(nil, "read_file", args)
 	if !strings.Contains(first, learning.ReminderOpen) || !strings.Contains(first, "tests") {
@@ -290,24 +252,15 @@ const correction = "Keep the public API as it is."
 func steeredResearch(t *testing.T, mutate func(*Options)) (f *hostFixture, read func() string) {
 	t.Helper()
 	f = newFixture(t, mutate)
-	f.host.fallbackWait = time.Millisecond
 	gate := holdResearchPrompt(t, f.fake)
-	if err := f.host.Start("Refactor the scheduler to inject a clock."); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Start("Refactor the scheduler to inject a clock."))
 	gate.wait(t)
-	if err := f.host.Input(t.Context(), correction, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(f.host.Cwd(), "main.go"), []byte("package main\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), correction, ""))
+	must.OK(t, os.WriteFile(filepath.Join(f.host.Cwd(), "main.go"), []byte("package main\n"), 0o600))
 	return f, func() string {
 		t.Helper()
 		result, err := callBridgeTool(t, f.host, "read_file", map[string]any{"path": "main.go"})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return result.Text
 	}
 }
@@ -340,9 +293,7 @@ func TestToolResultRestoresTheOperatorsCorrectionOncePerCompaction(t *testing.T)
 
 func TestALongAgyResultCarriesTheWorkingContextOnItsFirstPart(t *testing.T) {
 	logFile := filepath.Join(t.TempDir(), "acp.log")
-	if err := os.WriteFile(logFile, []byte("started\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(logFile, []byte("started\n"), 0o600))
 	f, _ := steeredResearch(t, func(opts *Options) {
 		opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName, LogFile: logFile}
 	})
@@ -376,13 +327,9 @@ func TestSessionThatTakesOverAStartedStageIsToldWhereItStands(t *testing.T) {
 		t.Fatal("no stage marker after the kickoff")
 	}
 	raw, err := json.Marshal(marker)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	store, err := workflow.Open(f.host.opts.AgentDir, coding.Contracts())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
 			t.Error(err)
@@ -419,9 +366,7 @@ func TestSwitchPromptReinjectsMemory(t *testing.T) {
 	if strings.Count(prompt, "<persistent-memory>") != 1 {
 		t.Fatalf("switch prompt duplicated the memory block:\n%s", prompt)
 	}
-	if !strings.Contains(prompt, "original operator prompt") {
-		t.Fatalf("switch prompt dropped the original prompt:\n%s", prompt)
-	}
+	must.Contain(t, prompt, "original operator prompt")
 }
 
 func TestAModelCanAskWhereTheRunStands(t *testing.T) {

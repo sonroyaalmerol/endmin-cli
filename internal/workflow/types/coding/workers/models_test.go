@@ -3,6 +3,8 @@ package workers_test
 import (
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/workers"
 )
@@ -17,9 +19,7 @@ func TestModelTextHidesReviewerWildcards(t *testing.T) {
 	cfg := spec.ModelConfig{Roles: map[spec.Role][]string{
 		spec.Reviewer: {"antigravity/*", "*/*"},
 	}}
-	if err := cfg.Validate(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, cfg.Validate())
 	if got := workers.DiscoverWorkerDescription(cfg).String(); got != plainDiscoverWorkerDescription {
 		t.Fatalf("DiscoverWorkerDescription = %q\nwant no wildcard in %q", got, plainDiscoverWorkerDescription)
 	}

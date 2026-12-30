@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func testGuard(free *uint64, sizes map[int]uint64) *memoryGuard {
@@ -56,9 +58,7 @@ func TestASmallCommandIsNotBlamedForFullMemory(t *testing.T) {
 
 func TestBuildJobsKeepWhatIsSet(t *testing.T) {
 	saved := filepath.Join(t.TempDir(), "env")
-	if err := os.WriteFile(saved, []byte("GOFLAGS=-mod=mod\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(saved, []byte("GOFLAGS=-mod=mod\n"), 0o600))
 	for _, c := range []struct{ env, want string }{
 		{"GOENV=" + saved, "-mod=mod -p=1"},
 		{"GOFLAGS=-race", "-race -p=1"},

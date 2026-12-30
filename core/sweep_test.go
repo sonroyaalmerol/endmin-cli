@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/sweep"
 	"github.com/sonroyaalmerol/endmin-cli/internal/rfc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
@@ -36,14 +38,10 @@ func (r *agyRecorder) Run(_ context.Context, name string, args []string, _ adapt
 func TestTidyAsksAgyToDeleteOnlyUnusedSessions(t *testing.T) {
 	dir, runner := t.TempDir(), &agyRecorder{}
 	c, err := New(WithAgentDir(dir), WithHome(t.TempDir()), WithRunner(runner), WithLogger(slog.New(slog.DiscardHandler)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	closeAtEnd(t, c)
 	conversations := filepath.Join(dir, "agy", "gemini", "antigravity-cli", "conversations")
-	if err := os.MkdirAll(conversations, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(conversations, 0o700))
 	const (
 		unused  = "00000000-0000-4000-8000-000000000001"
 		resumed = "00000000-0000-4000-8000-000000000002"
@@ -53,12 +51,8 @@ func TestTidyAsksAgyToDeleteOnlyUnusedSessions(t *testing.T) {
 	)
 	put := func(name, text string, at time.Time) {
 		path := filepath.Join(conversations, name)
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chtimes(path, at, at); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(path, []byte(text), 0o600))
+		must.OK(t, os.Chtimes(path, at, at))
 	}
 	now := time.Now()
 	put(unused+".db", "x", now)
@@ -68,9 +62,7 @@ func TestTidyAsksAgyToDeleteOnlyUnusedSessions(t *testing.T) {
 	put(writing+".db-wal", "x", now)
 	sweep.NoteUnused(dir, c.opts.logger, []string{unused, opened, resumed, writing, missing, "--older-than=0s"})
 	sweep.NoteResumed(dir, c.opts.logger, opened)
-	if err := sweep.WhenDue(t.Context(), c.sweep(), now); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, sweep.WhenDue(t.Context(), c.sweep(), now))
 	want := []string{"agy", "--log-file", os.DevNull, "conversations", "clean", "--yes", unused}
 	if len(runner.calls) != 1 || !slices.Equal(runner.calls[0], want) {
 		t.Fatalf("calls = %q, want %q", runner.calls, want)
@@ -91,23 +83,15 @@ func TestTidyAsksAgyToDeleteOnlyUnusedSessions(t *testing.T) {
 func TestTidyRemovesRFCNoOneReadsForAMonth(t *testing.T) {
 	dir := t.TempDir()
 	c, err := New(WithAgentDir(dir), WithHome(t.TempDir()), WithRunner(&agyRecorder{}), WithLogger(slog.New(slog.DiscardHandler)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	closeAtEnd(t, c)
 	texts := rfc.TextDir(rfctool.Dir(dir))
-	if err := os.MkdirAll(texts, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(texts, 0o700))
 	now := time.Now()
 	for name, at := range map[string]time.Time{"rfc2616.txt": now.Add(-31 * 24 * time.Hour), "rfc9110.txt": now.Add(-time.Hour)} {
 		path := filepath.Join(texts, name)
-		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chtimes(path, at, at); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(path, []byte("x"), 0o600))
+		must.OK(t, os.Chtimes(path, at, at))
 	}
 	if _, err := sweep.Tidy(t.Context(), c.sweep(), now); err != nil {
 		t.Fatal(err)
@@ -123,23 +107,15 @@ func TestTidyRemovesRFCNoOneReadsForAMonth(t *testing.T) {
 func TestTidyRemovesOldSessionsAndUnfinishedFiles(t *testing.T) {
 	dir, runner := t.TempDir(), &agyRecorder{}
 	c, err := New(WithAgentDir(dir), WithHome(t.TempDir()), WithRunner(runner), WithLogger(slog.New(slog.DiscardHandler)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	closeAtEnd(t, c)
 	now := time.Now()
 	old := now.Add(-31 * 24 * time.Hour)
 	put := func(at time.Time, path ...string) string {
 		file := filepath.Join(append([]string{dir}, path...)...)
-		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chtimes(file, at, at); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(file), 0o700))
+		must.OK(t, os.WriteFile(file, []byte("x"), 0o600))
+		must.OK(t, os.Chtimes(file, at, at))
 		return file
 	}
 	const (
@@ -180,29 +156,21 @@ func TestTidyRemovesOldSessionsAndUnfinishedFiles(t *testing.T) {
 func TestTidyTakesTheOldestHistoryWhenItIsTooLarge(t *testing.T) {
 	dir := t.TempDir()
 	c, err := New(WithAgentDir(dir), WithHome(t.TempDir()), WithRunner(&agyRecorder{}), WithLogger(slog.New(slog.DiscardHandler)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	closeAtEnd(t, c)
 	now := time.Now()
 	saved := &sessions.Store{Dir: filepath.Join(dir, "sessions")}
 	put := func(seed byte, days int) string {
 		saved.Now = func() time.Time { return now.AddDate(0, 0, -days) }
 		journal, err := saved.Create("/work", nil, "kept")
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		noise := make([]byte, 700<<10)
 		if _, err := rand.NewChaCha8([32]byte{seed}).Read(noise); err != nil {
 			t.Fatal(err)
 		}
 		block, err := json.Marshal(noise)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := errors.Join(journal.AppendBlock(block), journal.Close(true)); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
+		must.OK(t, errors.Join(journal.AppendBlock(block), journal.Close(true)))
 		return journal.Path()
 	}
 	oldest, newest := put(1, 5), put(2, 0)

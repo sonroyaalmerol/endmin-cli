@@ -14,6 +14,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/probe"
 )
 
@@ -35,13 +37,9 @@ func serveStatus(t *testing.T, status int, body string) string {
 func closedAddress(t *testing.T) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	addr := listener.Addr().String()
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, listener.Close())
 	return addr
 }
 
@@ -239,9 +237,7 @@ func TestHTTPStopsWhenContextIsCanceled(t *testing.T) {
 
 func TestTCPReportsOpenPort(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := listener.Close(); err != nil {
 			t.Errorf("close listener: %v", err)

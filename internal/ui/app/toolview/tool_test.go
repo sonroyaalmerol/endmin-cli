@@ -2,8 +2,9 @@ package toolview
 
 import (
 	"encoding/json"
-	"slices"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestToolDisplayName(t *testing.T) {
@@ -24,9 +25,7 @@ func TestToolDisplayName(t *testing.T) {
 
 func TestToolArgsLine(t *testing.T) {
 	raw := json.RawMessage(`{"path":"README.md","command":"ls\n-la"}`)
-	if got := ToolArgsLine(raw); got != "README.md" {
-		t.Fatalf("args = %q", got)
-	}
+	must.Equal(t, ToolArgsLine(raw), "README.md")
 	for _, wrapped := range []string{
 		`{"Arguments":{"path":"README.md"},"ServerName":"workflow","ToolName":"read_file"}`,
 		`{"Arguments":"{\"path\":\"README.md\"}","ServerName":"workflow","ToolName":"read_file"}`,
@@ -40,9 +39,7 @@ func TestToolArgsLine(t *testing.T) {
 		t.Fatalf("args of a list of edits = %q, want each file once", got)
 	}
 	raw = json.RawMessage(`{"zeta":"z","alpha":"a\nb"}`)
-	if got := ToolArgsLine(raw); got != "alpha=a b zeta=z" {
-		t.Fatalf("fallback args = %q", got)
-	}
+	must.Equal(t, ToolArgsLine(raw), "alpha=a b zeta=z")
 }
 
 func TestParseUnifiedDiffNumbersHunksAndFiles(t *testing.T) {
@@ -55,9 +52,7 @@ func TestParseUnifiedDiffNumbersHunksAndFiles(t *testing.T) {
 		t.Fatalf("a.go = %+v", a)
 	}
 	want := []DiffLine{{' ', 10, 10, "ctx"}, {'-', 11, 0, "old"}, {'+', 0, 11, "new"}, {Kind: '~'}, {' ', 30, 30, "tail"}, {'+', 0, 31, "more"}}
-	if !slices.Equal(a.Lines, want) {
-		t.Fatalf("a.go lines = %+v", a.Lines)
-	}
+	must.EqualSlices(t, a.Lines, want)
 	if created := files[1]; created.Path != "new.go" || !created.Created || created.Added != 2 {
 		t.Fatalf("new.go = %+v", created)
 	}

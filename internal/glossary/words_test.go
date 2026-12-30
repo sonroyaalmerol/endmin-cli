@@ -3,6 +3,8 @@ package glossary
 import (
 	"slices"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestNamesAreSplitIntoWords(t *testing.T) {
@@ -81,12 +83,8 @@ func TestTheGlossaryKeepsNamesApart(t *testing.T) {
 	if err := g.Rename(term, "work stream"); err != nil || term.ID != "job-stream" || !slices.Equal(term.Aliases, []string{"TaskQueue", "job stream"}) {
 		t.Fatalf("%+v, %v", term, err)
 	}
-	if err := g.Merge("work stream", "task channel"); err != nil {
-		t.Fatal(err)
-	}
-	if err := g.Save(root); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, g.Merge("work stream", "task channel"))
+	must.OK(t, g.Save(root))
 	again, err := Load(root)
 	if err != nil || len(again.Terms) != 1 || !slices.Equal(again.Terms[0].Aliases, []string{"TaskQueue", "job stream", "task channel"}) {
 		t.Fatalf("%+v, %v", again, err)

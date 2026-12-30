@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
@@ -84,9 +86,7 @@ func TestWalkAccountsMovesToTheNextAccountOnRateLimit(t *testing.T) {
 		t.Fatalf("retries = %+v, want one", recorder.retries)
 	}
 	want := metrics.RetryRecord{Provider: "test", RequestModel: "m", Reason: "account", Attempt: 1}
-	if recorder.retries[0] != want {
-		t.Fatalf("retry = %+v, want %+v", recorder.retries[0], want)
-	}
+	must.Equal(t, recorder.retries[0], want)
 	if len(recorder.failovers) != 0 {
 		t.Fatalf("failovers = %+v, want none", recorder.failovers)
 	}
@@ -195,9 +195,7 @@ func TestWalkAccountsStopsOnUnclassifiedError(t *testing.T) {
 	if !errors.Is(err, unclassified) {
 		t.Fatalf("err = %v, want the unclassified error", err)
 	}
-	if tries != 1 {
-		t.Fatalf("tries = %d, want 1", tries)
-	}
+	must.Equal(t, tries, 1)
 	if len(recorder.retries) != 0 {
 		t.Fatalf("retries = %+v, want none", recorder.retries)
 	}
@@ -411,9 +409,7 @@ func TestWalkAccountsStopsWhenTheContextIsCancelled(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
-	if tries != 0 {
-		t.Fatalf("tries = %d, want 0", tries)
-	}
+	must.Equal(t, tries, 0)
 }
 
 func TestWalkAccountsStopsWhenTheContextIsCancelledDuringATry(t *testing.T) {
@@ -469,9 +465,7 @@ func TestAccountsExhaustionNamesEveryAccountAndReason(t *testing.T) {
 		t.Fatalf("failures = %v, want %v", exhausted.Failures, wantFailures)
 	}
 	want := "all 3 Test accounts failed: default rate limited, work authentication failed, other no API key: llm: no API key"
-	if err.Error() != want {
-		t.Fatalf("error = %q, want %q", err.Error(), want)
-	}
+	must.Equal(t, err.Error(), want)
 }
 
 func TestAccountsExhaustionClassifiesAsTheLastAccountsFailure(t *testing.T) {

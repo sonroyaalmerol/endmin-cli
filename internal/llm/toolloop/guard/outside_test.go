@@ -11,6 +11,8 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -30,12 +32,8 @@ func (a *outsideAsker) Select(ctx context.Context, title string, options []strin
 
 func writeOutsideFile(t *testing.T, path string) string {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("notes\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	must.OK(t, os.WriteFile(path, []byte("notes\n"), 0o600))
 	return path
 }
 
@@ -90,9 +88,7 @@ func TestOutsideAsksToMountAFolderApartFromReadingIt(t *testing.T) {
 func TestOutsideReadAsksAtMediumRisk(t *testing.T) {
 	notes := writeOutsideFile(t, filepath.Join(testkit.OutsideTempDir(t), "notes.md"))
 	asker := &outsideAsker{answer: outsideYes, ok: true}
-	if err := AskOutside(asker, "")(context.Background(), notes, ReadAccess); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, AskOutside(asker, "")(context.Background(), notes, ReadAccess))
 	if len(asker.asked) != 1 || asker.asked[0] != risk.Medium {
 		t.Fatalf("read asked %v, want one question at medium risk", asker.asked)
 	}

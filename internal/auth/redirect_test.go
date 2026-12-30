@@ -6,17 +6,16 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func freeAddress(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	defer func() { _ = ln.Close() }()
 	return ln.Addr().String()
 }
@@ -27,9 +26,7 @@ func TestTheBrowserComesBackWithItsCode(t *testing.T) {
 	redirect := "http://" + freeAddress(t) + "/callback"
 	link := "https://idp.example/auth?" + url.Values{"redirect_uri": {redirect}, "state": {"s1"}}.Encode()
 	back, err := ListenFor(ctx, link, "Example")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	came := make(chan string, 1)
 	go func() {
 		at, err := back.Wait(ctx)
@@ -43,26 +40,20 @@ func TestTheBrowserComesBackWithItsCode(t *testing.T) {
 		status int
 	}{{"other", http.StatusNotFound}, {"s1", http.StatusOK}} {
 		resp, err := http.Get(redirect + "?code=abc&state=" + step.state)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		_ = resp.Body.Close()
 		if resp.StatusCode != step.status {
 			t.Fatalf("state %s: status = %d, want %d", step.state, resp.StatusCode, step.status)
 		}
 	}
-	if at := <-came; !strings.Contains(at, "code=abc") {
-		t.Fatalf("came back with %q", at)
-	}
+	must.Contain(t, <-came, "code=abc")
 }
 
 func TestAnAbandonedSignInGivesUpItsAddress(t *testing.T) {
 	redirect := "http://" + freeAddress(t) + "/callback"
 	ctx, cancel := context.WithCancel(context.Background())
 	back, err := Listen(ctx, redirect, "s1", "Example")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	cancel()
 	if _, err := back.Wait(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want canceled", err)

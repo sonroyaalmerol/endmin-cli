@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
@@ -45,9 +47,7 @@ func commit(t testing.TB, store *artifact.Store, change artifact.Change) artifac
 func writeGlossary(t *testing.T, root, canonical string) {
 	t.Helper()
 	file := "[[term]]\nid = \"a\"\ncanonical = \"" + canonical + "\"\n"
-	if err := os.WriteFile(filepath.Join(root, glossary.File), []byte(file), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, glossary.File), []byte(file), 0o600))
 }
 
 func TestParsedURIsPrintAsTheyWereWritten(t *testing.T) {
@@ -127,9 +127,7 @@ func TestACommittedDocumentReadsBackWithItsRevision(t *testing.T) {
 	store := openEngine(t).Artifacts
 	written := commit(t, store, artifact.Change{URI: plan, Content: []byte(document)})
 	read, err := store.Read(t.Context(), plan, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if written.Rev != 1 || read.Revision != written || string(read.Content) != document {
 		t.Fatalf("read %+v %q; want revision %+v with the committed content", read.Revision, read.Content, written)
 	}
@@ -180,9 +178,7 @@ func TestReadingAHeadingGivesItsSectionOnly(t *testing.T) {
 	store := openEngine(t).Artifacts
 	commit(t, store, artifact.Change{URI: plan, Content: []byte(document)})
 	read, err := store.ReadHeading(t.Context(), plan, 0, "steps")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if want := "## Steps\n\none\n\n### Detail\n\ntwo\n\n"; string(read.Content) != want {
 		t.Fatalf("section = %q; want %q", read.Content, want)
 	}
@@ -282,9 +278,7 @@ func TestADiffShowsTheLinesThatChangedBetweenRevisions(t *testing.T) {
 	commit(t, store, artifact.Change{URI: plan, Content: []byte("kept\nold\n")})
 	commit(t, store, artifact.Change{URI: plan, ExpectedRev: 1, Content: []byte("kept\nnew\n")})
 	diff, err := store.Diff(t.Context(), plan, 1, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.Contains(diff, "@@ -1,2 +1,2 @@\n kept\n-old\n+new\n") {
 		t.Fatalf("diff = %q; want a unified hunk replacing old with new", diff)
 	}
@@ -294,9 +288,7 @@ func TestADiffFromRevisionZeroAddsTheWholeDocument(t *testing.T) {
 	store := openEngine(t).Artifacts
 	commit(t, store, artifact.Change{URI: plan, Content: []byte("first\n")})
 	diff, err := store.Diff(t.Context(), plan, 0, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.Contains(diff, "--- /dev/null") || !strings.Contains(diff, "+first\n") {
 		t.Fatalf("diff = %q; want the document added", diff)
 	}
@@ -313,9 +305,7 @@ func TestARevisionIsStaleOnceTheGlossaryChanges(t *testing.T) {
 	}
 	writeGlossary(t, root, "apricot")
 	read, err := store.Read(t.Context(), plan, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	after, err := read.Stale(root)
 	if err != nil || !after {
 		t.Fatalf("stale = %v, %v after a rename; want true", after, err)
@@ -330,9 +320,7 @@ func TestTheSearchIndexHoldsOnlyTheLatestRevision(t *testing.T) {
 		err := engine.DB.View(t.Context(), func(tx *sql.Tx) error {
 			return tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM artifacts_fts WHERE artifacts_fts MATCH ?`, word).Scan(&count)
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return count
 	}
 	if old, latest := matches("zebra"), matches("yak"); old != 0 || latest != 1 {

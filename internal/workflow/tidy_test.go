@@ -5,26 +5,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
 func TestTidyKeepsRunsUntilTheLimit(t *testing.T) {
 	store, err := workflow.Open(t.TempDir(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	defer func() {
 		if err := store.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
 	id, _, err := store.CreateRun(workflow.CreateRunOpts{Cwd: t.TempDir(), Task: "a task"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SaveState(id, workflow.State{SessionID: "s"}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, store.SaveState(id, workflow.State{SessionID: "s"}))
 	if _, err := store.UpdateState(id, func(state *workflow.State) { state.SessionID = "t" }); err != nil {
 		t.Fatal(err)
 	}
@@ -39,9 +35,7 @@ func TestTidyKeepsRunsUntilTheLimit(t *testing.T) {
 	}
 	locks := func() int {
 		files, err := filepath.Glob(filepath.Join(store.AgentDir, "workflow-locks", id+".*.lock"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return len(files)
 	}
 	if locks() == 0 {

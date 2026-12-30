@@ -12,10 +12,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -40,19 +40,19 @@ func TestExecuteAndCommandDispatch(t *testing.T) {
 		t.Fatal("invalid parameters must fail")
 	}
 
-	must(t, e.engine.RunCommand(e.ctx, "workflow-workers", ""))
+	must.OK(t, e.engine.RunCommand(e.ctx, "workflow-workers", ""))
 	e.expectNotify("info", "No worker activity logs yet.")
 
 	var updates []string
 	res, err := e.engine.Execute(e.ctx, "discover_worker", "watch", json.RawMessage(`{"prompt":"Audit","model":"gemini-4-hydrogen-low"}`), func(text string) { updates = append(updates, text) })
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError || res.Text == "" || len(updates) == 0 || res.Terminate {
 		t.Fatalf("discover_worker = %+v updates = %q", res, updates)
 	}
 	if res.Details["model"] != "gemini-4-hydrogen-low" || res.Details["exitCode"] != 0 {
 		t.Fatalf("details = %+v", res.Details)
 	}
-	must(t, e.engine.RunCommand(e.ctx, "workflow-workers", ""))
+	must.OK(t, e.engine.RunCommand(e.ctx, "workflow-workers", ""))
 	if len(e.fake.Editors) != 1 {
 		t.Fatalf("workflow-workers must open the log: %+v", e.fake.Editors)
 	}
@@ -205,13 +205,13 @@ func encodeDescription(t *testing.T, desc adapter.Description) []byte {
 	var buf bytes.Buffer
 	encoder := json.NewEncoder(&buf)
 	encoder.SetEscapeHTML(false)
-	must(t, encoder.Encode(desc))
+	must.OK(t, encoder.Encode(desc))
 	return buf.Bytes()
 }
 
 func TestDescribeDefaultGolden(t *testing.T) {
 	want, err := os.ReadFile(filepath.Join("testdata", "describe-default.json"))
-	must(t, err)
+	must.OK(t, err)
 	cases := map[string]adapter.Description{
 		"package func with a zero config": coding.Describe(spec.ModelConfig{}),
 		"engine with a zero config":       newTestEngine(t, newEnv(t).fake, nil, nil, coding.Config{}).Describe(),
@@ -229,14 +229,10 @@ func TestDesignGrepSearchReadsProjectAndExternalPaths(t *testing.T) {
 	outside := t.TempDir()
 	unrelated := t.TempDir()
 	for _, dir := range []string{outside, unrelated} {
-		if err := os.MkdirAll(filepath.Join(dir, "nested"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "nested", "notes.md"), []byte("# Notes\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Join(dir, "nested"), 0o700))
+		must.OK(t, os.WriteFile(filepath.Join(dir, "nested", "notes.md"), []byte("# Notes\n"), 0o600))
 	}
-	must(t, e.store.WriteFile(filepath.Join(e.store.RunDir(id), "task.md"), []byte(startPrompt+"\n"), 0o600))
+	must.OK(t, e.store.WriteFile(filepath.Join(e.store.RunDir(id), "task.md"), []byte(startPrompt+"\n"), 0o600))
 	e.advanceTo(workflow.StagePlan)
 	if marker := e.marker(); marker.Stage != workflow.StagePlan {
 		t.Fatalf("marker = %+v, want Plan", marker)
@@ -279,12 +275,10 @@ func TestGuardrails_WriteWorkerArtifact(t *testing.T) {
 	store := openTestStore(t, t.TempDir())
 	output := filepath.Join(store.Workspace(), "runs", "run-abc123", "01_research", "output")
 	firstPass, err := coding.WriteWorkerArtifact(store, output, "scout", "Initial findings\n")
-	workerMust(t, err)
+	must.OK(t, err)
 	secondPass, err := coding.WriteWorkerArtifact(store, output, "scout", "PrepareQueue follow-up\n")
-	workerMust(t, err)
-	if firstPass != filepath.Join(output, "scout.md") {
-		t.Fatalf("first artifact = %q", firstPass)
-	}
+	must.OK(t, err)
+	must.Equal(t, firstPass, filepath.Join(output, "scout.md"))
 	if firstPass == secondPass {
 		t.Fatalf("second artifact must differ: %q", secondPass)
 	}
@@ -292,15 +286,15 @@ func TestGuardrails_WriteWorkerArtifact(t *testing.T) {
 		t.Fatalf("follow-up artifact = %q", secondPass)
 	}
 	first, err := store.ReadFile(firstPass)
-	workerMust(t, err)
+	must.OK(t, err)
 	second, err := store.ReadFile(secondPass)
-	workerMust(t, err)
+	must.OK(t, err)
 	if string(first) != "Initial findings\n" || string(second) != "PrepareQueue follow-up\n" {
 		t.Fatalf("artifact contents = %q / %q", first, second)
 	}
 	for _, path := range []string{firstPass, secondPass} {
 		info, err := store.Stat(path)
-		workerMust(t, err)
+		must.OK(t, err)
 		if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o600 {
 			t.Fatalf("%s mode = %o, want 0600", path, perm)
 		}
@@ -318,9 +312,7 @@ func TestGuardrails_Citations(t *testing.T) {
 	if len(evidence) != 1 || !evidence["retry.go:4"] {
 		t.Fatalf("diffCitations = %v, want {retry.go:4}", evidence)
 	}
-	if got := coding.VerifyCitations("retry.go:4 and retry.go:40", evidence); got != "retry.go:4 and retry.go (line unverified)" {
-		t.Fatalf("verifyCitations = %q", got)
-	}
+	must.Equal(t, coding.VerifyCitations("retry.go:4 and retry.go:40", evidence), "retry.go:4 and retry.go (line unverified)")
 	multi := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -3,2 +3,2 @@\n-old\n+new\n context\n@@ -10 +10 @@\n+x\ndiff --git a/b.go b/b.go\n--- a/b.go\n+++ b/b.go\n@@ -1 +1,2 @@\n+y\n+z\n"
 	got := coding.DiffCitations(multi)
 	want := map[string]bool{"a.go:3": true, "a.go:4": true, "a.go:10": true, "b.go:1": true, "b.go:2": true}
@@ -333,90 +325,7 @@ func TestGuardrails_Citations(t *testing.T) {
 		}
 	}
 	ev := map[string]bool{"retry.go:4": true, "retry.go:6": true}
-	if got := coding.VerifyCitations("see retry.go:4-6 and retry.go:4-9 and retry.go:7", ev); got != "see retry.go:4-6 and retry.go:4 and retry.go (line unverified)" {
-		t.Fatalf("verifyCitations(ranges) = %q", got)
-	}
-}
-
-func TestGuardrails_ExecStream(t *testing.T) {
-	var lines []string
-	dir := t.TempDir()
-	runner := execrun.Runner{}
-	ctx := context.Background()
-	live, err := runner.Run(ctx, "sh", []string{"-c", "echo one; while [ ! -e seen ]; do sleep 0.05; done; echo two"}, adapter.RunOpts{Cwd: dir, Timeout: 30 * time.Second, MaxBuffer: 1024}, func(line string) {
-		lines = append(lines, line)
-		// The command goes on only once its first line arrived.
-		workerMust(t, os.WriteFile(filepath.Join(dir, "seen"), nil, 0o600))
-	})
-	workerMust(t, err)
-	if live.Code != 0 || live.Killed || live.Truncated {
-		t.Fatalf("live = %+v", live)
-	}
-	if !slices.Equal(lines, []string{"one", "two"}) {
-		t.Fatalf("lines = %q", lines)
-	}
-	if live.Stdout != "one\ntwo\n" {
-		t.Fatalf("stdout = %q", live.Stdout)
-	}
-
-	started := time.Now()
-	slow, err := runner.Run(ctx, "sh", []string{"-c", "sleep 60"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 200 * time.Millisecond, MaxBuffer: 1024}, nil)
-	workerMust(t, err)
-	if !slow.Killed || slow.Code == 0 {
-		t.Fatalf("slow = %+v, want killed with nonzero code", slow)
-	}
-	if elapsed := time.Since(started); elapsed > 30*time.Second {
-		t.Fatalf("kill took %s", elapsed)
-	}
-
-	started = time.Now()
-	forked, err := runner.Run(ctx, "sh", []string{"-c", "sleep 60; :"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 200 * time.Millisecond, MaxBuffer: 1024}, nil)
-	workerMust(t, err)
-	if !forked.Killed || forked.Code == 0 {
-		t.Fatalf("a forked child must not outlive the timeout: %+v, want killed with nonzero code", forked)
-	}
-	if elapsed := time.Since(started); elapsed > 30*time.Second {
-		t.Fatalf("process group kill took %s", elapsed)
-	}
-
-	var tail []string
-	truncated, err := runner.Run(ctx, "sh", []string{"-c", "head -c 20000 /dev/zero | tr '\\0' 'a'; echo; echo err >&2"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 5 * time.Second, MaxBuffer: 1024}, func(line string) {
-		tail = append(tail, line)
-	})
-	workerMust(t, err)
-	if !truncated.Truncated || len(truncated.Stdout) > 1024 || truncated.Stderr != "err\n" {
-		t.Fatalf("truncated = %+v", truncated)
-	}
-
-	tail = nil
-	overflow, err := runner.Run(ctx, "sh", []string{"-c", "head -c 20000 /dev/zero | tr '\\0' 'a'; echo; echo final"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 5 * time.Second, MaxBuffer: 1024}, func(line string) {
-		tail = append(tail, line)
-	})
-	workerMust(t, err)
-	if !overflow.Truncated || len(overflow.Stdout) > 1024 || overflow.Stdout != "final\n" {
-		t.Fatalf("overflow = %+v", overflow)
-	}
-	if len(tail) != 2 {
-		t.Fatalf("lines = %d, want 2", len(tail))
-	}
-	if tail[0] != strings.Repeat("a", 20000) || tail[1] != "final" {
-		t.Fatalf("lines = %d bytes then %q", len(tail[0]), tail[1])
-	}
-
-	missing, err := runner.Run(ctx, "endmin-missing-binary-xyz", nil, adapter.RunOpts{Cwd: t.TempDir(), Timeout: time.Second}, nil)
-	workerMust(t, err)
-	if missing.Code != 1 || missing.Stderr == "" {
-		t.Fatalf("missing = %+v", missing)
-	}
-
-	var pending []string
-	noNewline, err := runner.Run(ctx, "sh", []string{"-c", "printf 'abc\\ndef'"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 5 * time.Second}, func(line string) {
-		pending = append(pending, line)
-	})
-	workerMust(t, err)
-	if noNewline.Code != 0 || !slices.Equal(pending, []string{"abc", "def"}) {
-		t.Fatalf("noNewline = %+v lines = %q", noNewline, pending)
-	}
+	must.Equal(t, coding.VerifyCitations("see retry.go:4-6 and retry.go:4-9 and retry.go:7", ev), "see retry.go:4-6 and retry.go:4 and retry.go (line unverified)")
 }
 
 func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
@@ -442,7 +351,7 @@ func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 	e.runner.Reset()
 
 	fallback, err := e.discover.Execute(ctx, reviewParams("retry.go"), nil)
-	workerMust(t, err)
+	must.OK(t, err)
 	if fallback.IsError || fallback.Details["model"] != "zai/glm-5.4" {
 		t.Fatalf("fallback = %+v", fallback)
 	}
@@ -458,7 +367,7 @@ func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 	}
 	reviewPath := filepath.Join(run, "04_execute", "output", "review.md")
 	content, err := store.ReadFile(reviewPath)
-	workerMust(t, err)
+	must.OK(t, err)
 	if !strings.Contains(string(content), "See retry.go:4 and retry.go (line unverified)") {
 		t.Fatalf("review.md = %q", content)
 	}
@@ -484,12 +393,12 @@ func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 	}
 
 	e.discover.ClearSkipped()
-	workerMust(t, store.Remove(reviewPath))
+	must.OK(t, store.Remove(reviewPath))
 	e.runner.Reset()
 	e.resetLLM()
 	e.set(func() { e.failedReview = false })
 	agy, err := e.discover.Execute(ctx, reviewParams("retry.go"), nil)
-	workerMust(t, err)
+	must.OK(t, err)
 	if agy.IsError || agy.Details["model"] != "gemini-4-hydrogen-low" {
 		t.Fatalf("the configured chain head reviews first: %+v", agy)
 	}
@@ -514,7 +423,7 @@ func TestGuardrails_DiscoverWorkerStandalone(t *testing.T) {
 	e.resetLLM()
 	e.resetPrompts()
 	standalone, err := e.discover.Execute(ctx, standaloneParams(), nil)
-	workerMust(t, err)
+	must.OK(t, err)
 	if standalone.IsError || standalone.Details["model"] != "zai/glm-5.4" {
 		t.Fatalf("standalone = %+v", standalone)
 	}
@@ -543,7 +452,7 @@ func TestGuardrails_DiscoverWorkerStandalone(t *testing.T) {
 		e.agyResponse = ""
 	})
 	empty, err := e.discover.Execute(ctx, standaloneParams(), nil)
-	workerMust(t, err)
+	must.OK(t, err)
 	if !empty.IsError {
 		t.Fatalf("a review without a report counts as done: %+v", empty)
 	}
@@ -555,7 +464,7 @@ func TestGuardrails_DiscoverWorkerExplore(t *testing.T) {
 	e.runner.Reset()
 	e.resetPrompts()
 	explored, err := e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Map the architecture"}, nil)
-	workerMust(t, err)
+	must.OK(t, err)
 	if explored.IsError {
 		t.Fatalf("explored = %+v", explored)
 	}
@@ -576,9 +485,7 @@ func TestGuardrails_DiscoverWorkerExplore(t *testing.T) {
 	if models := e.llmModels(); !slices.Equal(models, []string{"glm-5.3-flash"}) {
 		t.Fatalf("scout models = %q", models)
 	}
-	if prompt := e.lastLLMPrompt(); prompt != fmt.Sprintf(coding.BaseTaskFmt, "Map the architecture") {
-		t.Fatalf("scout task = %q", prompt)
-	}
+	must.Equal(t, e.lastLLMPrompt(), fmt.Sprintf(coding.BaseTaskFmt, "Map the architecture"))
 }
 
 func TestGuardrails_DiscoverWorkerTimeout(t *testing.T) {
@@ -592,7 +499,7 @@ func TestGuardrails_DiscoverWorkerTimeout(t *testing.T) {
 	e.resetPrompts()
 	slow, err := e.discover.Execute(ctx, standaloneParams(), nil)
 	e.set(func() { e.agyFailure = nil })
-	workerMust(t, err)
+	must.OK(t, err)
 	if slow.IsError || slow.Details["model"] != "zai/glm-5.4" {
 		t.Fatalf("slow = %+v", slow)
 	}
@@ -604,7 +511,7 @@ func TestGuardrails_DiscoverWorkerTimeout(t *testing.T) {
 		t.Fatalf("a timeout must not open a picker: %q", prompts)
 	}
 	after, err := e.discover.Execute(ctx, standaloneParams(), nil)
-	workerMust(t, err)
+	must.OK(t, err)
 	if after.IsError {
 		t.Fatalf("a timeout must not lock the worker: %+v", after)
 	}
@@ -615,7 +522,7 @@ func TestDiscoverWorkerKilledAndFailed(t *testing.T) {
 	ctx := context.Background()
 	e.set(func() { e.agyFailure = &adapter.Result{Code: 1, Killed: true, Stderr: "x"} })
 	killed, err := e.discover.Execute(ctx, standaloneParams(), nil)
-	workerMust(t, err)
+	must.OK(t, err)
 	if !killed.IsError || !strings.HasPrefix(killed.Text, "gemini-4-hydrogen-low reviewer timed out.\nActivity log: ") {
 		t.Fatalf("killed = %+v", killed)
 	}
@@ -625,14 +532,14 @@ func TestDiscoverWorkerKilledAndFailed(t *testing.T) {
 		e.onAgy = cancel
 	})
 	cancelledResult, err := e.discover.Execute(cancelled, standaloneParams(), nil)
-	workerMust(t, err)
+	must.OK(t, err)
 	e.set(func() { e.onAgy = nil })
 	if !cancelledResult.IsError || !strings.HasPrefix(cancelledResult.Text, "gemini-4-hydrogen-low reviewer was cancelled.\nActivity log: ") {
 		t.Fatalf("cancelled = %+v", cancelledResult)
 	}
 	e.set(func() { e.agyFailure = &adapter.Result{Code: 7, Stderr: "boom"} })
 	exited, err := e.discover.Execute(ctx, standaloneParams(), nil)
-	workerMust(t, err)
+	must.OK(t, err)
 	if !exited.IsError || !strings.HasPrefix(exited.Text, "boom\nActivity log: ") {
 		t.Fatalf("exited = %+v", exited)
 	}
@@ -671,7 +578,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	expectResultError(t, adapter.ToolResult{}, err, "explicit repository-relative")
 	e.runner.Reset()
 	review, err := e.discover.Execute(ctx, unmanaged, nil)
-	workerMust(t, err)
+	must.OK(t, err)
 	reviewPath := filepath.Join(e.agentDir, "workflows", "workflow", "runs", "run-unman1", "03_verify", "output", "review.md")
 	if review.IsError || !strings.HasPrefix(review.Text, "Endmin review complete. Run ID: run-unman1\nSaved as: "+reviewPath+"\n\n") {
 		t.Fatalf("unmanaged review = %+v", review)
@@ -693,7 +600,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 
 	e.runner.Reset()
 	discover, err := e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Map it", Stage: "discover"}, nil)
-	workerMust(t, err)
+	must.OK(t, err)
 	if discover.IsError || !strings.HasPrefix(discover.Text, "Endmin discover complete. Run ID: run-") || !strings.Contains(filepath.ToSlash(discover.Text), "/01_discover/output/findings.md\n\n") {
 		t.Fatalf("discover = %+v", discover)
 	}
@@ -722,7 +629,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	expectResultError(t, adapter.ToolResult{}, err, "This workflow run belongs to a different working directory.")
 	writeRun(t, store, filepath.Join(store.RunDir(runID), "cwd.txt"), e.repo)
 	discover, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Map it", Stage: "discover", RunID: runID}, nil)
-	workerMust(t, err)
+	must.OK(t, err)
 	scoutPath := filepath.Join(store.RunDir(runID), "01_research", "output", "scout.md")
 	if discover.IsError || !strings.HasPrefix(discover.Text, fmt.Sprintf("Endmin discover complete. Run ID: %s\nSaved as: %s\n\n", runID, scoutPath)) {
 		t.Fatalf("managed discover = %+v", discover)
@@ -738,7 +645,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	}
 
 	big, err := e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Big", Model: "zai/glm-5.3-flash"}, nil)
-	workerMust(t, err)
+	must.OK(t, err)
 	if big.IsError || big.Details["model"] != "zai/glm-5.3-flash" {
 		t.Fatalf("forced glm = %+v", big)
 	}
@@ -753,51 +660,14 @@ func TestDiscoverWorkerSavesALongReviewWhole(t *testing.T) {
 	})
 	e.runner.Reset()
 	result, err := e.discover.Execute(context.Background(), coding.DiscoverParams{Prompt: "Review", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
-	workerMust(t, err)
+	must.OK(t, err)
 	if result.IsError {
 		t.Fatalf("result = %+v", result)
 	}
 	content, err := store.ReadFile(filepath.Join(store.StageOutput(runID, 3), "review.md"))
-	workerMust(t, err)
+	must.OK(t, err)
 	if !strings.Contains(string(content), strings.Repeat("finding\n", 999)) {
 		t.Fatalf("a long review must be saved whole, got %d bytes", len(content))
-	}
-}
-
-func TestGuardrails_ExecIdleTimeout(t *testing.T) {
-	runner := execrun.Runner{}
-	ctx := context.Background()
-	busy, err := runner.Run(ctx, "sh", []string{"-c", "for i in 1 2 3 4 5 6; do echo $i; sleep 0.5; done"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: time.Minute, Idle: 2 * time.Second, MaxBuffer: 1024}, nil)
-	workerMust(t, err)
-	if busy.Killed || busy.Code != 0 || busy.Stdout != "1\n2\n3\n4\n5\n6\n" {
-		t.Fatalf("a process that keeps writing must outlive the idle window: %+v", busy)
-	}
-
-	started := time.Now()
-	stalled, err := runner.Run(ctx, "sh", []string{"-c", "echo start; sleep 60"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 50 * time.Second, Idle: 300 * time.Millisecond, MaxBuffer: 1024}, nil)
-	workerMust(t, err)
-	if !stalled.Killed || stalled.Code == 0 {
-		t.Fatalf("a silent process must be killed after the idle window: %+v", stalled)
-	}
-	if elapsed := time.Since(started); elapsed > 30*time.Second {
-		t.Fatalf("idle kill took %s", elapsed)
-	}
-
-	started = time.Now()
-	forkedStall, err := runner.Run(ctx, "sh", []string{"-c", "echo start; sleep 60; :"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 50 * time.Second, Idle: 300 * time.Millisecond, MaxBuffer: 1024}, nil)
-	workerMust(t, err)
-	if !forkedStall.Killed || forkedStall.Code == 0 {
-		t.Fatalf("a forked child must not outlive the idle window: %+v, want killed with nonzero code", forkedStall)
-	}
-	if elapsed := time.Since(started); elapsed > 30*time.Second {
-		t.Fatalf("idle process group kill took %s", elapsed)
-	}
-
-	started = time.Now()
-	capped, err := runner.Run(ctx, "sh", []string{"-c", "while true; do echo x; sleep 0.05; done"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 400 * time.Millisecond, Idle: 300 * time.Millisecond, MaxBuffer: 1 << 20}, nil)
-	workerMust(t, err)
-	if !capped.Killed || time.Since(started) > 30*time.Second {
-		t.Fatalf("the overall timeout must still cap an active process: %+v", capped)
 	}
 }
 
@@ -891,9 +761,7 @@ func TestScopeTurnCountsCallsWithTheSameIDOnce(t *testing.T) {
 	e.scopeCallID("./a", "x1")
 	e.scopeUsage()
 	e.scopeCall("./b")
-	if turn.count() != 1 {
-		t.Fatalf("checks = %d, want 1", turn.count())
-	}
+	must.Equal(t, turn.count(), 1)
 	if summary := turn.lastCall().summary; strings.Count(summary, `"path":"./a"`) != 1 {
 		t.Fatalf("summary = %q, want the repeated id once", summary)
 	}
@@ -909,9 +777,7 @@ func TestScopeTurnCountsCallsWithoutIDsOnce(t *testing.T) {
 	e.scopeCall("./a")
 	e.scopeUsage()
 	e.scopeCall("./b")
-	if turn.count() != 1 {
-		t.Fatalf("checks = %d, want 1", turn.count())
-	}
+	must.Equal(t, turn.count(), 1)
 	if summary := turn.lastCall().summary; strings.Count(summary, `"path":"./a"`) != 1 {
 		t.Fatalf("summary = %q, want the repeated call once", summary)
 	}
@@ -936,24 +802,16 @@ func TestScopeTurnCountsToolUsingTurns(t *testing.T) {
 	}
 	e.scopeCall("./b")
 	e.scopeUsage()
-	if turn.count() != 0 {
-		t.Fatalf("the check must wait for the next call: checks = %d", turn.count())
-	}
+	must.Equal(t, turn.count(), 0)
 	e.scopeCall("./c")
-	if turn.count() != 1 {
-		t.Fatalf("checks = %d, want 1", turn.count())
-	}
+	must.Equal(t, turn.count(), 1)
 	call := turn.lastCall()
-	if call.stage != "execute" {
-		t.Fatalf("stage = %q, want execute", call.stage)
-	}
+	must.Equal(t, call.stage, "execute")
 	if !strings.Contains(call.contract, workflow.Stages[workflow.StageExecute].Label) {
 		t.Fatalf("contract = %q, want the research contract", call.contract)
 	}
 	for _, want := range []string{`"path":"./a"`, `"path":"./b"`, `"path":"./c"`} {
-		if !strings.Contains(call.summary, want) {
-			t.Fatalf("summary = %q, want %q", call.summary, want)
-		}
+		must.Contain(t, call.summary, want)
 	}
 }
 
@@ -1001,9 +859,7 @@ func TestScopeTurnResetsDriftOnInScopeVerdict(t *testing.T) {
 	if st := e.readState(id); st.Revises != 1 {
 		t.Fatalf("revises = %d, want 1", st.Revises)
 	}
-	if turn.count() != 4 {
-		t.Fatalf("checks = %d, want 4", turn.count())
-	}
+	must.Equal(t, turn.count(), 4)
 }
 
 func TestScopeTurnErrorsLeaveTheAgentAlone(t *testing.T) {
@@ -1019,9 +875,7 @@ func TestScopeTurnErrorsLeaveTheAgentAlone(t *testing.T) {
 	if len(e.fake.Notifies) != 0 {
 		t.Fatalf("notifies = %+v, want none", e.fake.Notifies)
 	}
-	if got := len(e.messages()); got != before {
-		t.Fatalf("messages = %d, want %d", got, before)
-	}
+	must.Equal(t, len(e.messages()), before)
 	if !slices.Equal(e.eventKinds(), []string{}) {
 		t.Fatalf("events = %v, want none", e.eventKinds())
 	}
@@ -1061,7 +915,7 @@ func TestStagePreset(t *testing.T) {
 			e.fake.SetCurrentModel(&spec.Current{Provider: provider, ID: id})
 			p := testkit.TestPrefs().PresetFor(provider, id)
 			err := e.engine.Start(e.ctx, adapter.Brief{Task: "task", Entry: " Design ", Context: "findings"})
-			must(t, err)
+			must.OK(t, err)
 			e.beginStage()
 			run := e.runID()
 			tail := strings.Join(append([]string{workflow.KickoffTail}, p.KickoffExtra...), " ")
@@ -1088,7 +942,7 @@ func TestStagePreset(t *testing.T) {
 					t.Fatal("accepted Pause")
 				}
 			} else {
-				must(t, err)
+				must.OK(t, err)
 			}
 			_, err = e.execute("workflow_handoff", `{"markdown":"result","outcome":"bogus"}`)
 			expectError(t, err, workflow.ErrOutcomeInvalid)
@@ -1097,7 +951,7 @@ func TestStagePreset(t *testing.T) {
 			if provider == "anthropic" {
 				expectError(t, err, workflow.ErrOutcomeInvalid)
 			} else {
-				must(t, err)
+				must.OK(t, err)
 				if e.readState(run).Outcome != workflow.OutcomeBlocked {
 					t.Fatal(e.readState(run))
 				}
@@ -1133,7 +987,7 @@ func TestAReviewTheHarnessAsksForVerifiesTheHandoffAndDiffItIsGiven(t *testing.T
 	params := coding.DiscoverParams{Prompt: "Verify it", Stage: "review", RunID: runID, Verify: &coding.VerifyInput{Handoff: "UNSAVED HANDOFF", Diff: diff}}
 	for round := range 3 {
 		res, err := e.discover.Execute(context.Background(), params, nil)
-		workerMust(t, err)
+		must.OK(t, err)
 		if res.IsError || res.Details["outcome"] != spec.OutcomeChanges || strings.Contains(res.Text, coding.ReviewLoopStopText) {
 			t.Fatalf("verification %d should report its outcome and leave the implementer's review loop alone, got %+v", round, res)
 		}
@@ -1159,9 +1013,7 @@ func TestScopeTurnWarnsOncePerDriftAndJudgesEachCallOnce(t *testing.T) {
 			t.Fatalf("check %d judged calls an earlier check found out of scope: %q", i, turn.lastCall().summary)
 		}
 	}
-	if turn.count() != 3 {
-		t.Fatalf("checks = %d, want 3", turn.count())
-	}
+	must.Equal(t, turn.count(), 3)
 	warned := 0
 	for _, notify := range e.fake.Notifies {
 		if strings.Contains(notify.Message, "Scope drift") {
@@ -1182,9 +1034,7 @@ func reviewInputs(t *testing.T, agentDir, runID string) (handoff, diff string) {
 	store := openTestStore(t, agentDir)
 	read := func(name string) string {
 		data, err := store.ReadFile(filepath.Join(store.RunDir(runID), name))
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return string(data)
 	}
 	return read("review-handoff.md"), read("review-diff.patch")
@@ -1194,9 +1044,7 @@ func savedReviewDiff(t *testing.T, agentDir, runID string) string {
 	t.Helper()
 	store := openTestStore(t, agentDir)
 	data, err := store.ReadFile(filepath.Join(store.RunDir(runID), "review-diff.patch"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return string(data)
 }
 
@@ -1205,14 +1053,14 @@ func TestResumeExecuteKeepsReviewAndReports(t *testing.T) {
 	id := executeDone(t, e)
 	dir := e.store.StageOutput(id, workflow.StageExecute)
 	for _, file := range []string{"implement.md", "review-6041522e-c2c7-41a5-bc71-cd0da0c48af9.md", "review-injected.md"} {
-		must(t, e.store.WriteFile(filepath.Join(dir, file), []byte("untrusted body"), 0600))
+		must.OK(t, e.store.WriteFile(filepath.Join(dir, file), []byte("untrusted body"), 0600))
 	}
 	_, err := e.store.UpdateState(id, func(st *workflow.State) {
 		st.PassReviewPending = "pass"
 		st.PassReviewFiles = []string{"file.go"}
 		st.ImplementCalls = 5
 	})
-	must(t, err)
+	must.OK(t, err)
 	e.engine.OnResume(e.ctx, adapter.ResumeEvent{})
 	e.beginStage()
 	st := e.readState(id)

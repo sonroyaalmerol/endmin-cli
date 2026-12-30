@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command"
@@ -58,9 +60,7 @@ func TestTheOrchestratorDelegatesWhenAWorkerIsConfigured(t *testing.T) {
 
 func TestOpsTaskRunsInParallel(t *testing.T) {
 	task := ops.Task(adapter.Deps{})
-	if task.Spec.Name != ops.TaskName {
-		t.Fatalf("tool = %q, want %s", task.Spec.Name, ops.TaskName)
-	}
+	must.Equal(t, task.Spec.Name, ops.TaskName)
 	if task.Spec.ExecutionMode != adapter.ExecutionParallel {
 		t.Fatalf("%s runs %q, want %q: it hands work to a worker", task.Spec.Name, task.Spec.ExecutionMode, adapter.ExecutionParallel)
 	}
@@ -71,9 +71,7 @@ func TestOpsTaskRunsInParallel(t *testing.T) {
 
 func TestOpsSessionsRefuseTheAgentsOwnShellAndEdits(t *testing.T) {
 	driver, err := ops.New(adapter.Deps{Runner: &targets.Host{}, Vault: targets.NewVault(nil)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, name := range []string{"bash", "run_shell_command", "write_file", "edit_file"} {
 		if block, _ := driver.OnToolCall(t.Context(), adapter.ToolCallEvent{ToolName: name}); block == nil || !block.Block {
 			t.Errorf("%s is not blocked", name)
@@ -87,32 +85,22 @@ func TestOpsSessionsRefuseTheAgentsOwnShellAndEdits(t *testing.T) {
 func TestChangeHistoryReadsAnAuditLogOfStepPlansAfterARestart(t *testing.T) {
 	agentDir := t.TempDir()
 	logs := filepath.Join(agentDir, "ops-logs")
-	if err := os.MkdirAll(logs, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(logs, 0o700))
 	entries := `{"time":"2026-12-22T10:00:00Z","plan":"restart endmin","phase":"approved"}` + "\n" +
 		`{"time":"2026-12-22T10:00:01Z","plan":"restart endmin","step":1,"phase":"run","target":"local","command":"systemctl restart endmin","code":0}` + "\n"
-	if err := os.WriteFile(filepath.Join(logs, "2026-12-22.jsonl"), []byte(entries), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(logs, "2026-12-22.jsonl"), []byte(entries), 0o600))
 	driver, err := ops.New(adapter.Deps{AgentDir: agentDir, Runner: &targets.Host{}, Vault: targets.NewVault(nil)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	result, err := driver.Execute(t.Context(), "ops_change_history", "", nil, nil)
 	if err != nil || result.IsError || !strings.Contains(result.Text, `"restart endmin"`) {
 		t.Fatalf("history = %+v, %v", result, err)
 	}
-	if !strings.Contains(result.Text, "1. local: run ok, check not recorded") {
-		t.Fatalf("history lost the recorded step: %+v", result.Text)
-	}
+	must.Contain(t, result.Text, "1. local: run ok, check not recorded")
 }
 
 func TestChangeHistorySaysSoWhenTheAuditLogIsEmpty(t *testing.T) {
 	driver, err := ops.New(adapter.Deps{AgentDir: t.TempDir(), Runner: &targets.Host{}, Vault: targets.NewVault(nil)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	result, err := driver.Execute(t.Context(), "ops_change_history", "", nil, nil)
 	if err != nil || result.IsError || result.Text != "No changes have reported results in this Ops session." {
 		t.Fatalf("history = %+v, %v", result, err)
@@ -144,9 +132,7 @@ func TestTheOpsWorkersRequestsAreScreened(t *testing.T) {
 			Roles:     map[spec.Role][]string{spec.Technician: {"test/worker"}},
 		}.Now,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	result, err := driver.Execute(t.Context(), ops.WorkerName, "", json.RawMessage(`{"task":"log in with s3cret-value","targets":["local"]}`), nil)
 	if err != nil || result.IsError {
 		t.Fatalf("%+v, %v", result, err)
@@ -201,9 +187,7 @@ func TestTheTechnicianFitsTheSystemsOfTheTask(t *testing.T) {
 					model, loop = key, l
 					return spec.StageOutput{Outcome: spec.OutcomeDone, Markdown: "ok"}, nil
 				}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			result, err := driver.Execute(t.Context(), ops.WorkerName, "", json.RawMessage(`{"task":"look",`+tc.params+`}`), nil)
 			if err != nil || result.IsError {
 				t.Fatalf("%+v, %v", result, err)
@@ -234,9 +218,7 @@ func TestNoTechnicianStartsOnWhatCannotBeSurveyed(t *testing.T) {
 			t.Error("a worker ran")
 			return spec.StageOutput{}, nil
 		}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for params, want := range map[string]string{
 		`{"task":"look"}`: "name the targets or clusters",
 		`{"task":"look","clusters":[{"context":"prdo"}]}`: `no kubeconfig context "prdo"; it has: prod, staging`,

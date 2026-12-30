@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -49,21 +51,13 @@ func inExecute(t *testing.T, strike Striker) (*Engine, spec.Marker) {
 	e := New(host, execrun.Runner{}, nil, Config{AgentDir: agent, Strike: strike})
 	closeAtCleanup(t, e)
 	id, _, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: host.Cwd(), Task: "speed it up"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := e.store.SaveState(id, workflow.State{Stage: workflow.StageExecute, SessionID: host.SessionID()}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, e.store.SaveState(id, workflow.State{Stage: workflow.StageExecute, SessionID: host.SessionID()}))
 	marker := spec.Marker{ID: id, Stage: workflow.StageExecute}
 	raw, err := json.Marshal(marker)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	host.AppendEntry(workflow.MarkerType, json.RawMessage(raw))
-	if err := e.store.WriteFile(e.store.ArtifactPath(id, workflow.StagePlan), []byte("## Steps\n1. Make internal/cache.go O(1).\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.store.WriteFile(e.store.ArtifactPath(id, workflow.StagePlan), []byte("## Steps\n1. Make internal/cache.go O(1).\n"), 0o600))
 	return e, marker
 }
 
@@ -90,9 +84,7 @@ func TestTheModelOfExecuteChangesNothingItself(t *testing.T) {
 // hand off without explaining it.
 func TestChangesOutsideThePlanAreExplained(t *testing.T) {
 	e, marker := inExecute(t, striker{planned: []string{"cache_test.go"}})
-	if err := e.recordBaseline(t.Context(), marker.ID); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.recordBaseline(t.Context(), marker.ID))
 	cwd := e.host.Cwd()
 	writeIn(t, cwd, "internal/cache.go", "package internal\n\nvar x = 1\n")
 	writeIn(t, cwd, "internal/cache_test.go", "package internal\n")
@@ -101,24 +93,16 @@ func TestChangesOutsideThePlanAreExplained(t *testing.T) {
 	if !strings.Contains(note, "internal/other.go") || strings.Contains(note, "cache_test.go") || strings.Contains(note, "cache.go,") {
 		t.Fatalf("note = %q", note)
 	}
-	if again := e.checkPlanned(t.Context(), marker.ID); again != "" {
-		t.Fatalf("the same file was reported twice: %q", again)
-	}
-	if problem := e.unexplained(marker, workflow.OutcomeDone, "## Changes\nx\n## Deviations\nNone.\n"); !strings.Contains(problem, "internal/other.go") {
-		t.Fatalf("an unexplained change was accepted: %q", problem)
-	}
+	must.Equal(t, e.checkPlanned(t.Context(), marker.ID), "")
+	must.Contain(t, e.unexplained(marker, workflow.OutcomeDone, "## Changes\nx\n## Deviations\nNone.\n"), "internal/other.go")
 	if problem := e.unexplained(marker, workflow.OutcomeDone, "## Deviations\n- internal/other.go: the cache needed a helper.\n## Remaining risks\nnone\n"); problem != "" {
 		t.Fatal(problem)
 	}
-	if problem := e.unexplained(marker, workflow.OutcomeDone, "## Deviations\n- `internal/`: helpers the cache needed.\n"); problem != "" {
-		t.Fatalf("a directory that holds the file: %q", problem)
-	}
+	must.Equal(t, e.unexplained(marker, workflow.OutcomeDone, "## Deviations\n- `internal/`: helpers the cache needed.\n"), "")
 	if problem := e.unexplained(marker, workflow.OutcomeDone, "## Deviations\n- internal/cache.go grew a helper.\n"); problem == "" {
 		t.Fatal("a file in the same directory explained another")
 	}
-	if problem := e.unexplained(marker, workflow.OutcomeBlocked, ""); problem != "" {
-		t.Fatalf("a blocked handoff is held to explaining: %q", problem)
-	}
+	must.Equal(t, e.unexplained(marker, workflow.OutcomeBlocked, ""), "")
 	if problem := e.unexplained(spec.Marker{ID: marker.ID, Stage: workflow.StagePlan}, workflow.OutcomeDone, ""); problem != "" {
 		t.Fatal("another stage is held to Execute's rule")
 	}
@@ -145,23 +129,13 @@ func TestTheTableNamesEveryToolOfTheWorkflow(t *testing.T) {
 func TestChangesFromBeforeTheRunAreNotTheImplementers(t *testing.T) {
 	e, marker := inExecute(t, striker{})
 	dir := filepath.Join(e.host.Cwd(), "internal")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(dir, 0o755))
 	for _, name := range []string{"stale.go", "touched.go"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("package internal\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(dir, name), []byte("package internal\n"), 0o600))
 	}
-	if err := e.recordBaseline(t.Context(), marker.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "touched.go"), []byte("package internal\n\nvar x = 1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.recordBaseline(t.Context(), marker.ID); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.recordBaseline(t.Context(), marker.ID))
+	must.OK(t, os.WriteFile(filepath.Join(dir, "touched.go"), []byte("package internal\n\nvar x = 1\n"), 0o600))
+	must.OK(t, e.recordBaseline(t.Context(), marker.ID))
 	note := e.checkPlanned(t.Context(), marker.ID)
 	if !strings.Contains(note, "internal/touched.go") || strings.Contains(note, "stale.go") {
 		t.Fatalf("note = %q", note)
@@ -171,10 +145,6 @@ func TestChangesFromBeforeTheRunAreNotTheImplementers(t *testing.T) {
 func writeIn(t *testing.T, dir, name, text string) {
 	t.Helper()
 	path := filepath.Join(dir, filepath.FromSlash(name))
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	must.OK(t, os.WriteFile(path, []byte(text), 0o600))
 }

@@ -5,6 +5,8 @@ import (
 	"os"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 )
@@ -14,13 +16,9 @@ import (
 func TestARunClosedWhileItBeginsHoldsNoLog(t *testing.T) {
 	dir := t.TempDir()
 	c, err := New(WithAgentDir(dir), WithHome(t.TempDir()), WithRunStore())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	r := &Run{id: "0123456789abcdef", core: c, bus: pubsub.New[Event](0)}
-	if err := r.Close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, r.Close(t.Context()))
 	if err := r.keep(); !errors.Is(err, ErrClosed) {
 		t.Fatalf("err = %v, want ErrClosed", err)
 	}
@@ -32,18 +30,14 @@ func TestARunClosedWhileItBeginsHoldsNoLog(t *testing.T) {
 	if _, err := runs.ReadMeta(dir, r.id); err != nil {
 		t.Fatalf("where the run stood was not kept: %v", err)
 	}
-	if err := c.Close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, c.Close(t.Context()))
 }
 
 func TestCoreCloseWaitsForConcurrentRunKeep(t *testing.T) {
 	for range 20 {
 		dir := t.TempDir()
 		c, err := New(WithAgentDir(dir), WithHome(t.TempDir()), WithRunStore())
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		r := &Run{id: "0123456789abcdef", core: c, bus: pubsub.New[Event](0)}
 		c.mu.Lock()
 		c.runs[r.id] = r
@@ -64,9 +58,7 @@ func TestCoreCloseWaitsForConcurrentRunKeep(t *testing.T) {
 			t.Fatal("the run's bus closed with an event still queued")
 		}
 		close(release)
-		if err := <-closed; err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, <-closed)
 		select {
 		case err := <-kept:
 			if !errors.Is(err, ErrClosed) {

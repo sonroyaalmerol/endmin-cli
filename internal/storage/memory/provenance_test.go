@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func sourceStore(t *testing.T) (*Store, string, string) {
@@ -19,13 +21,9 @@ func sourceStore(t *testing.T) (*Store, string, string) {
 func reopen(t *testing.T, agentDir, root string) *Store {
 	t.Helper()
 	repo, err := ResolveRepoID(t.Context(), root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	store, err := Open(t.Context(), agentDir, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
 			t.Error(err)
@@ -36,17 +34,13 @@ func reopen(t *testing.T, agentDir, root string) *Store {
 
 func writeSource(t *testing.T, root, name, content string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, name), []byte(content), 0o600))
 }
 
 func keepRule(t *testing.T, store *Store, basis string) {
 	t.Helper()
 	rule := Rule{Name: "build", Content: "make builds", Provenance: Provenance{Basis: basis, Sources: []string{"build.txt"}}}
-	if err := store.SetRule(ScopeRepo, rule); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetRule(ScopeRepo, rule))
 }
 
 func onlyRule(t *testing.T, store *Store) Rule {
@@ -70,17 +64,13 @@ func TestAFactWhoseSourceIsUnchangedIsNotStaleAfterAReopen(t *testing.T) {
 func TestAChangedSourceMarksAFactStaleEverywhereItIsShown(t *testing.T) {
 	store, _, root := sourceStore(t)
 	keepRule(t, store, BasisFactual)
-	if err := store.SetTopic(ScopeRepo, Topic{Slug: "ops", Content: "make builds", Provenance: Provenance{Sources: []string{"build.txt"}}}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetTopic(ScopeRepo, Topic{Slug: "ops", Content: "make builds", Provenance: Provenance{Sources: []string{"build.txt"}}}))
 	if block, _ := store.RenderFor(nil, ModeMain); strings.Contains(block.String(), staleMark) {
 		t.Fatalf("block = %s, want no stale mark before the source changes", block.String())
 	}
 	writeSource(t, root, "build.txt", "two")
 	topic, _, err := store.Topic(ScopeRepo, "ops")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	block, _ := store.RenderFor(nil, ModeMain)
 	if !onlyRule(t, store).Stale || !topic.Stale || strings.Count(block.String(), staleMark) != 2 {
 		t.Fatalf("topic stale = %v, block = %s; want the rule and the topic marked stale", topic.Stale, block.String())
@@ -90,9 +80,7 @@ func TestAChangedSourceMarksAFactStaleEverywhereItIsShown(t *testing.T) {
 func TestARemovedSourceMarksAFactStale(t *testing.T) {
 	store, _, root := sourceStore(t)
 	keepRule(t, store, BasisFactual)
-	if err := os.Remove(filepath.Join(root, "build.txt")); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Remove(filepath.Join(root, "build.txt")))
 	if !onlyRule(t, store).Stale {
 		t.Fatal("rule is not stale, want stale because its source is gone")
 	}

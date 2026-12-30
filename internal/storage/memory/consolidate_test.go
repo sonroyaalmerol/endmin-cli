@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 type fakeConsolidator struct {
@@ -35,15 +37,9 @@ func seedJournal(t *testing.T, store *Store, runs int) {
 
 func TestConsolidateWritesTopicsAndClearsJournal(t *testing.T) {
 	store, _ := openStore(t)
-	if err := store.SetInstructions(ScopeRepo, "keep diffs small"); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SetRule(ScopeRepo, Rule{Name: "retry", Globs: []string{"internal/retry/**"}, Content: "retries back off"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SetTopic(ScopeRepo, Topic{Slug: "old-topic", Title: "Old", Content: "stale", Kind: TopicObserved}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetInstructions(ScopeRepo, "keep diffs small"))
+	must.OK(t, store.SetRule(ScopeRepo, Rule{Name: "retry", Globs: []string{"internal/retry/**"}, Content: "retries back off"}))
+	must.OK(t, store.SetTopic(ScopeRepo, Topic{Slug: "old-topic", Title: "Old", Content: "stale", Kind: TopicObserved}))
 	seedJournal(t, store, 3)
 
 	client := &fakeConsolidator{plan: ConsolidatePlan{Topics: []Topic{
@@ -52,23 +48,17 @@ func TestConsolidateWritesTopicsAndClearsJournal(t *testing.T) {
 	if err := store.Consolidate(context.Background(), "", client); err != nil {
 		t.Fatalf("consolidate: %v", err)
 	}
-	if client.calls != 1 {
-		t.Fatalf("consolidator calls = %d, want 1", client.calls)
-	}
+	must.Equal(t, client.calls, 1)
 	if len(client.seen.Journal) != 3 || len(client.seen.Topics) != 1 {
 		t.Fatalf("request = %+v, want 3 journal entries and 1 topic", client.seen)
 	}
 	topics, err := store.Topics(ScopeRepo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(topics) != 1 || topics[0].Slug != "retry-policy" {
 		t.Fatalf("topics = %+v, want only the planned topic", topics)
 	}
 	index, err := store.Index(ScopeRepo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(index) != 1 || index[0].Slug != "retry-policy" {
 		t.Fatalf("index = %+v, want the planned topic", index)
 	}
@@ -76,9 +66,7 @@ func TestConsolidateWritesTopicsAndClearsJournal(t *testing.T) {
 		t.Fatalf("journal = %v, err = %v, want empty", entries, err)
 	}
 	meta, _, err := store.ReadMeta()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if meta.RunsSinceConsolidate != 0 || meta.LastConsolidatedAt.IsZero() || !meta.LeaseUntil.IsZero() {
 		t.Fatalf("meta = %+v, want a reset, stamped and unlocked record", meta)
 	}
@@ -86,13 +74,9 @@ func TestConsolidateWritesTopicsAndClearsJournal(t *testing.T) {
 
 func TestConsolidateLeavesCuratedMemoryAlone(t *testing.T) {
 	store, _ := openStore(t)
-	if err := store.SetInstructions(ScopeRepo, "keep diffs small"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetInstructions(ScopeRepo, "keep diffs small"))
 	rule := Rule{Name: "retry", Globs: []string{"internal/retry/**"}, Content: "retries back off"}
-	if err := store.SetRule(ScopeRepo, rule); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetRule(ScopeRepo, rule))
 	seedJournal(t, store, 2)
 	client := &fakeConsolidator{plan: ConsolidatePlan{Topics: []Topic{{Slug: "t", Content: "c"}}}}
 	if err := store.Consolidate(context.Background(), "", client); err != nil {
@@ -102,9 +86,7 @@ func TestConsolidateLeavesCuratedMemoryAlone(t *testing.T) {
 		t.Fatalf("instructions = %q, err = %v", got, err)
 	}
 	rules, err := store.Rules(ScopeRepo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(rules) != 1 || rules[0].Name != "retry" || rules[0].Content != "retries back off" {
 		t.Fatalf("rules = %+v, want the curated rule untouched", rules)
 	}
@@ -184,9 +166,7 @@ func TestConsolidationDue(t *testing.T) {
 	if due, err = store.ConsolidationDue(now); err != nil || due {
 		t.Fatalf("due = %v, err = %v, want false inside the minimum age", due, err)
 	}
-	if err := store.SetJournal([]Observation{{Summary: strings.Repeat("y", MaxJournalBytes-64)}}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetJournal([]Observation{{Summary: strings.Repeat("y", MaxJournalBytes-64)}}))
 	if _, err := store.UpdateMeta(func(meta *RepoMeta) { meta.RunsSinceConsolidate = 0 }); err != nil {
 		t.Fatal(err)
 	}
@@ -270,26 +250,20 @@ func equalStrings(a, b []string) bool {
 
 func TestConsolidateLeavesTopicsWrittenOnPurpose(t *testing.T) {
 	store, _ := openStore(t)
-	if err := store.SetTopic(ScopeRepo, Topic{Slug: "deploys", Content: "Argo CD syncs main"}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetTopic(ScopeRepo, Topic{Slug: "deploys", Content: "Argo CD syncs main"}))
 	seedJournal(t, store, 1)
 	plan := ConsolidatePlan{Topics: []Topic{{Slug: "deploys", Content: "overwritten"}}}
 	for n := range 2 * MaxLearnedTopics {
 		plan.Topics = append(plan.Topics, Topic{Slug: fmt.Sprintf("learned-%d", n), Content: "x"})
 	}
-	if err := store.Consolidate(t.Context(), "", &fakeConsolidator{plan: plan}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.Consolidate(t.Context(), "", &fakeConsolidator{plan: plan}))
 	if kept, _, err := store.Topic(ScopeRepo, "deploys"); err != nil || kept.Content != "Argo CD syncs main" {
 		t.Fatalf("a topic written on purpose became %q, %v", kept.Content, err)
 	}
 	if topics, err := store.Topics(ScopeRepo); err != nil || len(topics) > MaxLearnedTopics+1 {
 		t.Fatalf("%d topics, %v", len(topics), err)
 	}
-	if err := store.Consolidate(t.Context(), "", &fakeConsolidator{plan: ConsolidatePlan{Topics: []Topic{}}}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.Consolidate(t.Context(), "", &fakeConsolidator{plan: ConsolidatePlan{Topics: []Topic{}}}))
 	if topics, err := store.Topics(ScopeRepo); err != nil || len(topics) != 1 {
 		t.Fatalf("topics = %+v, %v", topics, err)
 	}
@@ -299,15 +273,9 @@ func TestOpeningDropsTheOldDumpOfRunReports(t *testing.T) {
 	dir := t.TempDir()
 	repo := RepoIdentity{ID: "dump00000001"}
 	store, err := Open(t.Context(), dir, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SetTopic(ScopeRepo, Topic{Slug: "recent-work", Kind: TopicObserved, Content: "Observations from finished runs:\n- research: - **N+1"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, store.SetTopic(ScopeRepo, Topic{Slug: "recent-work", Kind: TopicObserved, Content: "Observations from finished runs:\n- research: - **N+1"}))
+	must.OK(t, store.Close())
 	if store, err = Open(t.Context(), dir, repo); err != nil {
 		t.Fatal(err)
 	}
@@ -327,9 +295,7 @@ func TestRulesAreShownByCategoryInAFixedOrder(t *testing.T) {
 		{Name: "zz", Content: "uncategorised"}, {Name: "deploy", Category: "decisions", Content: "Argo CD only"},
 		{Name: "comments", Category: "code", Content: "few comments"}, {Name: "flat", Category: "design", Content: "flat, no gradients"},
 	} {
-		if err := store.SetRule(ScopeRepo, rule); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, store.SetRule(ScopeRepo, rule))
 	}
 	if err := store.SetRule(ScopeUser, Rule{Name: "x", Category: "misc", Content: "y"}); err == nil {
 		t.Fatal("a category was made up")

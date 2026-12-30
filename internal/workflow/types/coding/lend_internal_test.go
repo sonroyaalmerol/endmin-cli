@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -36,9 +38,7 @@ func noModels() spec.ModelConfig { return spec.ModelConfig{} }
 func runLent(t *testing.T, agentDir, task string, models func() spec.ModelConfig) (adapter.ToolResult, error) {
 	t.Helper()
 	params, err := json.Marshal(map[string]string{"task": task})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	tool := lent(adapter.Deps{
 		AgentDir: agentDir,
 		Host:     testkit.NewFakePorts(agentDir, t.TempDir()),
@@ -71,9 +71,7 @@ func TestLentCallReleasesItsWorkflowStore(t *testing.T) {
 
 func TestLentCallReportsAStoreThatCannotBeOpened(t *testing.T) {
 	agentDir := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(agentDir, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(agentDir, nil, 0o600))
 	modelReads := 0
 	result, err := runLent(t, agentDir, "Fix the typo.", func() spec.ModelConfig {
 		modelReads++

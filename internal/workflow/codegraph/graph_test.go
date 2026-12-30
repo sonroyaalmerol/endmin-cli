@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestIndexRegexFileStripsCRLF(t *testing.T) {
@@ -22,9 +24,7 @@ func TestIndexRegexFileStripsCRLF(t *testing.T) {
 		t.Fatalf("decls = %+v, want one", want)
 	}
 	got := indexRegexFile("a.proto", []byte(crlf))
-	if !slices.Equal(got, want) {
-		t.Fatalf("CRLF decls = %+v, want %+v", got, want)
-	}
+	must.EqualSlices(t, got, want)
 	if len(got) != 0 && got[0].Line != want[0].Line {
 		t.Fatalf("line = %d, want %d", got[0].Line, want[0].Line)
 	}
@@ -132,24 +132,16 @@ func TestSymbolsAndFormat(t *testing.T) {
 	t.Parallel()
 	graph := buildFixture(t)
 
-	if got := len(graph.Decls); got != 13 {
-		t.Fatalf("decls = %d, want 13", got)
-	}
+	must.Equal(t, len(graph.Decls), 13)
 	decls := graph.Symbols("apply", 10)
 	if len(decls) != 2 {
 		t.Fatalf("apply symbols = %v", FormatDecls(decls))
 	}
 	for _, decl := range decls {
-		if !strings.Contains(FormatDecl(decl), decl.File+":") {
-			t.Fatalf("formatted decl = %q", FormatDecl(decl))
-		}
+		must.Contain(t, FormatDecl(decl), decl.File+":")
 	}
-	if got := FormatDecls(nil); !strings.Contains(got, "No declarations") {
-		t.Fatalf("empty format = %q", got)
-	}
-	if summary := FormatSummary(graph); !strings.Contains(summary, "precise=false") {
-		t.Fatalf("summary = %q", summary)
-	}
+	must.Contain(t, FormatDecls(nil), "No declarations")
+	must.Contain(t, FormatSummary(graph), "precise=false")
 }
 
 func TestPreciseUpgradesMethodEdges(t *testing.T) {
@@ -278,9 +270,7 @@ func TestTreeSitterCache(t *testing.T) {
 		t.Fatalf("parsed = %d, files = %d", parsed, len(first))
 	}
 	second, reparsed := indexGeneric(ctx, dir, first)
-	if reparsed != 0 {
-		t.Fatalf("re-parse count = %d, want 0", reparsed)
-	}
+	must.Equal(t, reparsed, 0)
 	if len(second) != len(first) {
 		t.Fatalf("second = %d files, first = %d files", len(second), len(first))
 	}
@@ -299,9 +289,7 @@ func TestTreeSitterCache(t *testing.T) {
 		t.Fatalf("chtimes: %v", err)
 	}
 	third, reparsed := indexGeneric(ctx, dir, second)
-	if reparsed != 1 {
-		t.Fatalf("re-parse count after edit = %d, want 1", reparsed)
-	}
+	must.Equal(t, reparsed, 1)
 	if !hasRef(third["pkg/app.py"].refs, "format_name") {
 		t.Fatalf("edited file refs = %+v", third["pkg/app.py"].refs)
 	}
@@ -337,9 +325,7 @@ func TestImpactNamespaces(t *testing.T) {
 	if !slices.Contains(result.Namespaces, "demo.app") {
 		t.Fatalf("impact namespaces = %v", result.Namespaces)
 	}
-	if formatted := FormatImpact(result); !strings.Contains(formatted, "namespaces: demo.app") {
-		t.Fatalf("formatted impact = %q", formatted)
-	}
+	must.Contain(t, FormatImpact(result), "namespaces: demo.app")
 
 	goGraph := buildFixture(t)
 	goResult := goGraph.Impact(nil, []string{"fixmod/a.Run"})
@@ -634,9 +620,7 @@ func TestTreeSitterGolden(t *testing.T) {
 			wantDecls := slices.Clone(tc.decls)
 			slices.SortFunc(gotDecls, compareGoldenDecls)
 			slices.SortFunc(wantDecls, compareGoldenDecls)
-			if !slices.Equal(gotDecls, wantDecls) {
-				t.Fatalf("decls = %+v, want %+v", gotDecls, wantDecls)
-			}
+			must.EqualSlices(t, gotDecls, wantDecls)
 			seen := map[goldenRef]bool{}
 			gotRefs := make([]goldenRef, 0, len(result.refs))
 			for _, ref := range result.refs {
@@ -650,9 +634,7 @@ func TestTreeSitterGolden(t *testing.T) {
 			wantRefs := slices.Clone(tc.refs)
 			slices.SortFunc(gotRefs, compareGoldenRefs)
 			slices.SortFunc(wantRefs, compareGoldenRefs)
-			if !slices.Equal(gotRefs, wantRefs) {
-				t.Fatalf("refs = %+v, want %+v", gotRefs, wantRefs)
-			}
+			must.EqualSlices(t, gotRefs, wantRefs)
 		})
 	}
 }
@@ -728,12 +710,8 @@ func TestIndexGenericSkipsNestedTestdataDirectories(t *testing.T) {
 	}
 	for rel, source := range sources {
 		path := filepath.Join(root, rel)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		must.OK(t, os.WriteFile(path, []byte(source), 0o644))
 	}
 	files, _ := indexGeneric(context.Background(), root, nil)
 	if _, ok := files["pkg/main.py"]; !ok {
@@ -767,9 +745,7 @@ func BenchmarkBuildSelf(b *testing.B) {
 
 func TestQualifiedGoDefinitions(t *testing.T) {
 	graph, err := Build(t.Context(), "testdata/qualified", Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for symbol, want := range map[string]string{
 		"scratch.Dir.Map":         "base/dir.go",
 		"Dir.Map":                 "base/dir.go",
@@ -889,9 +865,7 @@ func TestPathFollowsCallsToADistantSymbol(t *testing.T) {
 	t.Parallel()
 	graph := buildFixture(t)
 	steps, err := graph.Path("fixmod/a.TestRun", "fixmod/b.Scale")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	got := make([]string, len(steps))
 	for i, step := range steps {
 		got[i] = step.Edge + ":" + step.Decl.Name

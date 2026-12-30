@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"helm.sh/helm/v3/pkg/chart"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
@@ -15,12 +17,8 @@ import (
 
 func write(t *testing.T, path, text string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	must.OK(t, os.WriteFile(path, []byte(text), 0o600))
 }
 
 const deployment = `apiVersion: apps/v1
@@ -75,9 +73,7 @@ func TestKustomizeBuildsLikeKubectl(t *testing.T) {
 	write(t, filepath.Join(dir, "base", "kustomization.yaml"), "resources: [deployment.yaml]\n")
 	write(t, filepath.Join(dir, "prod", "kustomization.yaml"), "resources: [../base]\nnamePrefix: prod-\nimages: [{name: comet, newTag: \"2\"}]\n")
 	out, err := Kustomize(filepath.Join(dir, "prod"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	objects, problems := Parse(out, "build")
 	if len(problems) > 0 || !slices.Equal(ids(objects), []string{"Deployment/comet/prod-comet"}) || !strings.Contains(string(out), "image: comet:2") {
 		t.Fatalf("build = %s, problems %v", out, problems)
@@ -97,9 +93,7 @@ func TestHelmRendersWithValuesAndSchema(t *testing.T) {
 	write(t, filepath.Join(chart, "templates", "NOTES.txt"), "hello")
 	write(t, filepath.Join(dir, "prod.yaml"), "replicas: 3\n")
 	out, err := Helm(chart, "comet", "media", []string{filepath.Join(dir, "prod.yaml")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	objects, _ := Parse(out, "helm")
 	if !slices.Equal(ids(objects), []string{"ConfigMap/media/comet"}) || !strings.Contains(string(out), `replicas: "3"`) || strings.Contains(string(out), "hello") {
 		t.Fatalf("rendered %s", out)
@@ -195,9 +189,7 @@ func TestArgoApplicationsSayHowTheirPathsAreBuilt(t *testing.T) {
 	const repo = "https://codeberg.org/me/k8s-apps.git"
 	app := func(name, spec string) unstructured.Unstructured {
 		var u unstructured.Unstructured
-		if err := yaml.Unmarshal([]byte("apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata: {name: "+name+", namespace: argocd}\nspec:\n"+spec), &u.Object); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, yaml.Unmarshal([]byte("apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata: {name: "+name+", namespace: argocd}\nspec:\n"+spec), &u.Object))
 		return u
 	}
 	single := argoSources(app("comet", "  destination: {namespace: comet}\n  source: {repoURL: 'git@codeberg.org:me/k8s-apps', path: comet, directory: {recurse: true}}\n"), repo)

@@ -1,6 +1,10 @@
 package quota
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+)
 
 func TestChoicesHoldOnlyWhatDiffersFromTheDefault(t *testing.T) {
 	given := map[string]string{"zai": "work"}
@@ -10,9 +14,7 @@ func TestChoicesHoldOnlyWhatDiffersFromTheDefault(t *testing.T) {
 	if got := c.For("zai"); got != "work" {
 		t.Fatalf("zai = %q, want the choice at the time it was given", got)
 	}
-	if old := c.Set("zai", "home"); old != "work" {
-		t.Fatalf("before = %q, want work", old)
-	}
+	must.Equal(t, c.Set("zai", "home"), "work")
 	if old := c.Set("zai", ""); old != "home" || len(c.All()) != 0 {
 		t.Fatalf("before = %q, all = %v; want home and nothing left", old, c.All())
 	}

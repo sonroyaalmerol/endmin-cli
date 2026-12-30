@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 )
 
@@ -56,12 +58,8 @@ func dialWeb(t *testing.T, web *webServer) *mcp.Conn {
 	server := httptest.NewServer(web)
 	t.Cleanup(server.Close)
 	conn, err := mcp.NewHTTPConn(t.Context(), server.URL, map[string]string{"Authorization": "Bearer secret"}, server.Client())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := conn.Initialize(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, conn.Initialize(t.Context()))
 	t.Cleanup(func() {
 		if err := conn.Close(); err != nil {
 			t.Error(err)
@@ -79,9 +77,7 @@ func TestHTTPRequestsCarryTheSessionVersionAndHeaders(t *testing.T) {
 	if err != nil || result.Text != "one\ntwo" || !result.IsError {
 		t.Fatalf("result = %+v, %v", result, err)
 	}
-	if err := conn.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, conn.Close())
 	web.mu.Lock()
 	defer web.mu.Unlock()
 	want := []string{

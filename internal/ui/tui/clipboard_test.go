@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
@@ -20,9 +22,7 @@ func TestLinuxClipboardLeavesAnEmptyClipboardToWlClipboardOrXclip(t *testing.T) 
 	for _, tool := range []string{"wl-paste", "xclip"} {
 		bin := t.TempDir()
 		for _, file := range []string{tool, tool + ".exe"} {
-			if err := os.WriteFile(filepath.Join(bin, file), nil, 0o700); err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, os.WriteFile(filepath.Join(bin, file), nil, 0o700))
 		}
 		t.Setenv("PATH", bin)
 		var reads int

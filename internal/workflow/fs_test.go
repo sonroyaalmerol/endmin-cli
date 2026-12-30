@@ -12,6 +12,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
@@ -69,9 +71,7 @@ func TestFSTestConformance(t *testing.T) {
 		"stages/01_research/CONTEXT.md",
 		"stages/02_design/CONTEXT.md",
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 }
 
 func TestSymlinkedAgentDirIsCanonicalised(t *testing.T) {
@@ -105,13 +105,9 @@ func TestSymlinkedAgentDirIsCanonicalised(t *testing.T) {
 func TestWriteReadAndStat(t *testing.T) {
 	dir := t.TempDir()
 	fsys := newFS(t, openStore(t), filepath.Join(dir, "workflows", "workflow"), nil, nil)
-	if err := fsys.WriteFile("runs/run-a/cwd.txt", []byte("/repo\n"), 0o640); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, fsys.WriteFile("runs/run-a/cwd.txt", []byte("/repo\n"), 0o640))
 	info, err := fsys.Stat("runs/run-a/cwd.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if info.Size() != 6 || info.Mode().Perm() != 0o640 || info.IsDir() {
 		t.Fatalf("stat = %+v", info)
 	}
@@ -139,15 +135,11 @@ func TestWriteReadAndStat(t *testing.T) {
 		t.Fatalf("escaping write error = %v, want %v", err, fs.ErrInvalid)
 	}
 	names, err := fsys.ReadDir("runs")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(names) != 1 || names[0].Name() != "run-a" || !names[0].IsDir() {
 		t.Fatalf("runs entries = %+v", names)
 	}
-	if err := fsys.MkdirAll("runs/run-b/01_research/output", 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, fsys.MkdirAll("runs/run-b/01_research/output", 0o700))
 	if _, err := fsys.Stat("runs/run-b"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("mkdir created an entry: %v", err)
 	}
@@ -180,20 +172,14 @@ func TestCreateExclusiveUnderConcurrency(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if created != 1 {
-		t.Fatalf("created = %d, want 1", created)
-	}
+	must.Equal(t, created, 1)
 }
 
 func TestAppendAndRemove(t *testing.T) {
 	dir := t.TempDir()
 	fsys := newFS(t, openStore(t), filepath.Join(dir, "workflows", "workflow"), nil, nil)
-	if err := fsys.AppendFile("runs/run-a/notes.md", []byte("one\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := fsys.AppendFile("runs/run-a/notes.md", []byte("two\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, fsys.AppendFile("runs/run-a/notes.md", []byte("one\n"), 0o600))
+	must.OK(t, fsys.AppendFile("runs/run-a/notes.md", []byte("two\n"), 0o644))
 	data, err := fsys.ReadFile("runs/run-a/notes.md")
 	if err != nil || string(data) != "one\ntwo\n" {
 		t.Fatalf("appended = %q, %v", data, err)
@@ -202,9 +188,7 @@ func TestAppendAndRemove(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("append changed the mode: %+v, %v", info, err)
 	}
-	if err := fsys.Remove("runs/run-a/notes.md"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, fsys.Remove("runs/run-a/notes.md"))
 	if _, err := fsys.Stat("runs/run-a/notes.md"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("stat after remove = %v, want %v", err, fs.ErrNotExist)
 	}
@@ -212,9 +196,7 @@ func TestAppendAndRemove(t *testing.T) {
 		t.Fatalf("remove missing error = %v, want %v", err, fs.ErrNotExist)
 	}
 	mustWrite(t, fsys, "runs/run-a/01_research/output/research.md", "body\n")
-	if err := fsys.Remove("runs/run-a/01_research"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, fsys.Remove("runs/run-a/01_research"))
 	if _, err := fsys.Stat("runs/run-a/01_research/output/research.md"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("nested file survived: %v", err)
 	}
@@ -232,9 +214,7 @@ func TestContractsOverlayIsReadOnly(t *testing.T) {
 		t.Fatalf("contract stat = %+v, %v", info, err)
 	}
 	entries, err := fsys.ReadDir("stages")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var names []string
 	for _, entry := range entries {
 		names = append(names, entry.Name())
@@ -243,9 +223,7 @@ func TestContractsOverlayIsReadOnly(t *testing.T) {
 		t.Fatalf("stage folders = %v", names)
 	}
 	root, err := fsys.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	found := false
 	for _, entry := range root {
 		if entry.Name() == "stages" && entry.IsDir() {
@@ -292,9 +270,7 @@ func TestSynthOverlay(t *testing.T) {
 		t.Fatalf("read = %q, %v", data, err)
 	}
 	entries, err := fsys.ReadDir("runs/run-a")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var names []string
 	for _, entry := range entries {
 		names = append(names, entry.Name())
@@ -343,12 +319,8 @@ func TestConcurrentWriters(t *testing.T) {
 	}
 	wg.Wait()
 	data, err := fsys.ReadFile("runs/run-a/notes.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(data) != 200 {
-		t.Fatalf("appended length = %d, want 200", len(data))
-	}
+	must.OK(t, err)
+	must.Equal(t, len(data), 200)
 }
 
 func namesUnderFiles(t *testing.T, dir string, files ...string) []string {

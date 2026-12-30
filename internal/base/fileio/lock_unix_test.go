@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestLockSerializesWriters(t *testing.T) {
@@ -36,9 +38,7 @@ func TestLockSerializesWriters(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if got := counter.Load(); got != 200 {
-		t.Fatalf("counter = %d, want 200", got)
-	}
+	must.Equal(t, counter.Load(), 200)
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("lock file mode: %v %v", info, err)
@@ -48,12 +48,8 @@ func TestLockSerializesWriters(t *testing.T) {
 func TestUnlockReleasesLock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.lock")
 	unlock, err := Lock(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := unlock(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, unlock())
 	done := make(chan error, 1)
 	go func() {
 		unlock, err := Lock(path)
@@ -67,9 +63,7 @@ func TestUnlockReleasesLock(t *testing.T) {
 	defer timer.Stop()
 	select {
 	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 	case <-timer.C:
 		t.Fatal("a second Lock blocked after unlock")
 	}
@@ -81,22 +75,16 @@ func TestUnlockReleasesLock(t *testing.T) {
 func TestTryLockFailsWhenHeld(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.lock")
 	unlock, err := TryLock(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if _, err := TryLock(path); !errors.Is(err, ErrLocked) {
 		t.Fatalf("second TryLock = %v, want ErrLocked", err)
 	}
-	if err := unlock(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, unlock())
 	unlock, err = TryLock(path)
 	if err != nil {
 		t.Fatalf("TryLock after unlock: %v", err)
 	}
-	if err := unlock(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, unlock())
 }
 
 func TestIsLockedDoesNotCreateAndReportsState(t *testing.T) {
@@ -112,29 +100,21 @@ func TestIsLockedDoesNotCreateAndReportsState(t *testing.T) {
 	}
 
 	unlock, err := Lock(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if locked, err := IsLocked(path); err != nil || !locked {
 		t.Fatalf("IsLocked(held) = %v, %v; want true, nil", locked, err)
 	}
-	if err := unlock(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, unlock())
 	if locked, err := IsLocked(path); err != nil || locked {
 		t.Fatalf("IsLocked(released) = %v, %v; want false, nil", locked, err)
 	}
 
 	release, err := TryLock(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if locked, err := IsLocked(path); err != nil || !locked {
 		t.Fatalf("IsLocked(TryLock held) = %v, %v; want true, nil", locked, err)
 	}
-	if err := release(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, release())
 	if locked, err := IsLocked(path); err != nil || locked {
 		t.Fatalf("IsLocked(after TryLock release) = %v, %v; want false, nil", locked, err)
 	}
@@ -143,12 +123,8 @@ func TestIsLockedDoesNotCreateAndReportsState(t *testing.T) {
 func TestIsLockedConcurrentProbesDoNotContend(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.lock")
 	unlock, err := Lock(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := unlock(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, unlock())
 
 	const goroutines, iterations = 8, 100
 	var wg sync.WaitGroup
@@ -193,20 +169,14 @@ func TestIsLockedConcurrentProbesDoNotContend(t *testing.T) {
 func TestTryLockAndLockAreMutuallyExclusive(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.lock")
 	release, err := Lock(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if _, err := TryLock(path); !errors.Is(err, ErrLocked) {
 		t.Fatalf("TryLock while Lock held = %v, want ErrLocked", err)
 	}
-	if err := release(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, release())
 
 	unlock, err := TryLock(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	done := make(chan error, 1)
 	go func() {
 		release, err := Lock(path)
@@ -223,16 +193,12 @@ func TestTryLockAndLockAreMutuallyExclusive(t *testing.T) {
 		t.Fatalf("Lock acquired while TryLock held: %v", err)
 	case <-heldTimer.C:
 	}
-	if err := unlock(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, unlock())
 	releaseTimer := time.NewTimer(30 * time.Second)
 	defer releaseTimer.Stop()
 	select {
 	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 	case <-releaseTimer.C:
 		t.Fatal("Lock stayed blocked after the TryLock release")
 	}

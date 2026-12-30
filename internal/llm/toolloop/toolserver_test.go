@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -52,9 +54,7 @@ func TestASlowCallGoesOnInTheBackground(t *testing.T) {
 
 func TestAWorkerLoadsEveryToolEagerly(t *testing.T) {
 	server, err := testLoop(t, "http://127.0.0.1:0", t.TempDir(), spec.StageImplement, nil).Serve()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	tools := server.Tools()
 	if len(tools) == 0 {
 		t.Fatal("the worker has no tools")

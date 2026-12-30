@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
@@ -18,9 +20,7 @@ func TestWatchReportsWhatAnotherProcessChanged(t *testing.T) {
 	got := make(chan []string, 4)
 	go settings.Watch(ctx, daemon, 10*time.Millisecond, slog.New(slog.DiscardHandler), func(keys []string) { got <- keys })
 	time.Sleep(30 * time.Millisecond)
-	if err := open(t, dir).Set("log.level", "debug"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, open(t, dir).Set("log.level", "debug"))
 	select {
 	case keys := <-got:
 		if !slices.Equal(keys, []string{"log.level"}) {

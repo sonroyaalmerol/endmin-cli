@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 )
 
@@ -87,9 +89,7 @@ func TestLiveScopeIsReadAtEachRecordAndFixedScopeWins(t *testing.T) {
 		t.Fatalf("scope = %+v, want the live run and stage with the fixed session", got)
 	}
 	stage = "execute"
-	if got := metrics.ScopeFromContext(ctx).Stage; got != "execute" {
-		t.Fatalf("stage after it moved = %q, want execute", got)
-	}
+	must.Equal(t, metrics.ScopeFromContext(ctx).Stage, "execute")
 	worker := metrics.WithScope(ctx, metrics.CallScope{Stage: "plan"})
 	if got := metrics.ScopeFromContext(worker).Stage; got != "plan" {
 		t.Fatalf("worker stage = %q, want its own fixed plan over the live stage", got)
@@ -102,9 +102,7 @@ func TestSkillReadsExcludeFailuresAndDenials(t *testing.T) {
 	for _, status := range []string{metrics.ToolOK, metrics.ToolError, metrics.ToolDenied} {
 		c.RecordToolCall(ctx, metrics.ToolRecord{Name: "read_skill", Skill: "go", Status: status})
 	}
-	if got := c.Snapshot().Totals.SkillReads; got != 1 {
-		t.Fatalf("live reads = %d", got)
-	}
+	must.Equal(t, c.Snapshot().Totals.SkillReads, 1)
 	in := metrics.BuildInsights(c.Events(metrics.CallScope{}))
 	if in.Total.SkillReads != 1 || in.Total.ToolCalls != 3 || len(in.Skills) != 1 || in.Skills[0].Reads != 1 {
 		t.Fatalf("totals %+v, skills %+v", in.Total, in.Skills)

@@ -8,12 +8,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 var (
@@ -81,9 +82,7 @@ func TestLiveEvaluations(t *testing.T) {
 		t.Fatal("want positive -samples, -turn-cap and -cost-cap")
 	}
 	backend, ref, err := agent.NewBackendRegistry(agent.BackendDeps{}).Resolve(*liveModel)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if backend.Kind() == agent.KindACP {
 		t.Fatalf("%s runs as an agent process, whose calls the turn and cost caps cannot count", *liveModel)
 	}
@@ -93,10 +92,8 @@ func TestLiveEvaluations(t *testing.T) {
 	keys := llm.KeyResolver{AgentDir: *liveAgentDir}
 	if *liveAgentDir != "" {
 		saved, err := settings.Open(*liveAgentDir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { testkit.Must(t, saved.Close()) })
+		must.OK(t, err)
+		t.Cleanup(func() { must.OK(t, saved.Close()) })
 		keys.Secrets = saved
 	}
 	offlineGo(t)

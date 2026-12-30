@@ -14,10 +14,11 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -29,9 +30,7 @@ func newRuntime(t *testing.T, mutate func(*agent.Options)) (*agent.Runtime, *tes
 		mutate(&opts)
 	}
 	rt, err := agent.New(t.Context(), opts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -49,9 +48,7 @@ func newRuntime(t *testing.T, mutate func(*agent.Options)) (*agent.Runtime, *tes
 func newSession(t *testing.T, rt *agent.Runtime) *agent.Session {
 	t.Helper()
 	session, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return session
 }
 
@@ -85,11 +82,10 @@ func waitState(t *testing.T, session *agent.Session, want agent.State) {
 }
 
 func TestAModelEntryWithAnEffortSetsBoth(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, nil)
 	session, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir(), Model: "gemini-4-neon:max"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var configs []string
 	for _, call := range fake.ConfigCalls() {
 		configs = append(configs, call.ConfigID+"="+call.Value)
@@ -104,6 +100,7 @@ func TestAModelEntryWithAnEffortSetsBoth(t *testing.T) {
 }
 
 func TestNewSessionAppliesConfiguration(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, nil)
 	dir := t.TempDir()
 	session, err := rt.NewSession(context.Background(), agent.SessionOptions{
@@ -112,9 +109,7 @@ func TestNewSessionAppliesConfiguration(t *testing.T) {
 		Model:  "gemini-4-neon-low",
 		Effort: "high",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	sessions := fake.NewSessions()
 	if len(sessions) != 1 || sessions[0].Cwd != dir {
 		t.Fatalf("new sessions = %+v", sessions)
@@ -161,6 +156,7 @@ func TestNewSessionAppliesConfiguration(t *testing.T) {
 }
 
 func TestFileSystemCapabilityCanBeDisabled(t *testing.T) {
+	t.Parallel()
 	_, fake := newRuntime(t, func(o *agent.Options) { o.FileSystem = false })
 	caps := fake.InitializeParams().ClientCapabilities
 	if caps.FS == nil || caps.FS.ReadTextFile || caps.FS.WriteTextFile {
@@ -169,22 +165,20 @@ func TestFileSystemCapabilityCanBeDisabled(t *testing.T) {
 }
 
 func TestModelFallsBackToSetModel(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, nil)
 	fake.SetRejectConfigs("model")
 	session, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir(), Model: "gemini-unknown"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	calls := fake.ModelCalls()
 	if len(calls) != 1 || calls[0].ModelID != "gemini-unknown" {
 		t.Fatalf("model calls = %+v", calls)
 	}
-	if session.Model() != "gemini-unknown" {
-		t.Fatalf("model = %q", session.Model())
-	}
+	must.Equal(t, session.Model(), "gemini-unknown")
 }
 
 func TestPromptStreamsEventsAndTracksText(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, nil)
 	session := newSession(t, rt)
 	fake.SetScript(testkit.Script{
@@ -196,18 +190,10 @@ func TestPromptStreamsEventsAndTracksText(t *testing.T) {
 	sub := rt.Subscribe()
 	t.Cleanup(func() { sub.Unsubscribe() })
 	stop, err := session.Prompt(context.Background(), []acp.ContentBlock{acp.TextBlock("hi")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stop != acp.StopEndTurn {
-		t.Fatalf("stop reason = %q", stop)
-	}
-	if session.LastAssistantText() != "hello" {
-		t.Fatalf("assistant text = %q", session.LastAssistantText())
-	}
-	if session.State() != agent.StateIdle {
-		t.Fatalf("state = %s", session.State())
-	}
+	must.OK(t, err)
+	must.Equal(t, stop, acp.StopEndTurn)
+	must.Equal(t, session.LastAssistantText(), "hello")
+	must.Equal(t, session.State(), agent.StateIdle)
 	prompts := fake.Prompts()
 	if len(prompts) != 1 || len(prompts[0].Prompt) != 1 || prompts[0].Prompt[0].Text != "hi" {
 		t.Fatalf("prompts = %+v", prompts)
@@ -241,6 +227,7 @@ func TestPromptStreamsEventsAndTracksText(t *testing.T) {
 }
 
 func TestPromptReturnsBusyWhenRunning(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, nil)
 	session := newSession(t, rt)
 	fake.SetScript(testkit.Script{Delay: 200 * time.Millisecond})
@@ -254,24 +241,19 @@ func TestPromptReturnsBusyWhenRunning(t *testing.T) {
 	if !errors.Is(err, agent.ErrBusy) {
 		t.Fatalf("error = %v", err)
 	}
-	if err := <-errs; err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, <-errs)
 }
 
 func TestQuotaErrorRecorded(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, nil)
 	session := newSession(t, rt)
 	fake.SetScript(testkit.Script{MessageChunks: []string{"\nRESOURCE_EXHAUSTED (code 429): Individual quota reached.\n"}})
 	sub := rt.Subscribe()
 	t.Cleanup(func() { sub.Unsubscribe() })
 	stop, err := session.Prompt(context.Background(), []acp.ContentBlock{acp.TextBlock("hi")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stop != acp.StopEndTurn {
-		t.Fatalf("stop reason = %q", stop)
-	}
+	must.OK(t, err)
+	must.Equal(t, stop, acp.StopEndTurn)
 	if session.ErrorMessage() == "" {
 		t.Fatal("quota failure not recorded")
 	}
@@ -283,6 +265,7 @@ func TestQuotaErrorRecorded(t *testing.T) {
 }
 
 func TestAgyNoticeEndsTheTurnInError(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		chunks []string
@@ -302,14 +285,13 @@ func TestAgyNoticeEndsTheTurnInError(t *testing.T) {
 			if _, err := session.Prompt(context.Background(), []acp.ContentBlock{acp.TextBlock("hi")}); err != nil {
 				t.Fatal(err)
 			}
-			if got := session.ErrorMessage(); got != tc.want {
-				t.Fatalf("error message = %q, want %q", got, tc.want)
-			}
+			must.Equal(t, session.ErrorMessage(), tc.want)
 		})
 	}
 }
 
 func TestUnknownSession(t *testing.T) {
+	t.Parallel()
 	rt, _ := newRuntime(t, nil)
 	if _, err := rt.Session("missing"); !errors.Is(err, agent.ErrNotFound) {
 		t.Fatalf("error = %v", err)
@@ -317,6 +299,7 @@ func TestUnknownSession(t *testing.T) {
 }
 
 func TestResumeUnknownSessionFails(t *testing.T) {
+	t.Parallel()
 	var told []string
 	rt, _ := newRuntime(t, func(opts *agent.Options) { opts.Resumed = func(id string) { told = append(told, id) } })
 	if _, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir(), ResumeID: "session-missing"}); err == nil {
@@ -329,26 +312,19 @@ func TestResumeUnknownSessionFails(t *testing.T) {
 }
 
 func TestSessionIDsAreUniqueAcrossAgents(t *testing.T) {
-	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
-		return mcp.Result{Text: "ok"}, nil
-	}}
+	t.Parallel()
+	handler := &fakeMCP{tools: testTools(), hook: returning("ok")}
 	first := apiagentNewRuntime(t, agent.APIOptions{Client: &fakeCompleter{}}, handler)
 	second := apiagentNewRuntime(t, agent.APIOptions{Client: &fakeCompleter{}}, handler)
 	firstSession, err := first.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	secondSession, err := second.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if firstSession.ID() == secondSession.ID() {
 		t.Fatalf("two agents issued the same session id %q", firstSession.ID())
 	}
 	next, err := first.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if next.ID() == firstSession.ID() {
 		t.Fatalf("one agent reused session id %q", firstSession.ID())
 	}
@@ -360,15 +336,8 @@ func TestSessionIDsAreUniqueAcrossAgents(t *testing.T) {
 }
 
 func TestPromptPullsSteeringAfterToolRound(t *testing.T) {
-	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
-		if n == 1 {
-			return llm.ChatResponse{
-				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: "read", Arguments: `{}`}},
-				FinishReason: "tool_calls",
-			}, nil
-		}
-		return llm.ChatResponse{Content: "finished", FinishReason: "stop"}, nil
-	}}
+	t.Parallel()
+	comp := &fakeCompleter{hook: inTurn(calling(llm.ToolCall{ID: "call-1", Name: "read", Arguments: `{}`}), answered("finished"))}
 	handler := &fakeMCP{tools: testTools()}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, handler)
 	var mu sync.Mutex
@@ -384,21 +353,10 @@ func TestPromptPullsSteeringAfterToolRound(t *testing.T) {
 	})
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("do it")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stop != acp.StopEndTurn {
-		t.Fatalf("stop = %q, want end_turn", stop)
-	}
+	session := toolSession(t, rt)
+	ask(t, session, "do it")
 	requests := comp.Requests()
-	if len(requests) != 2 {
-		t.Fatalf("requests = %d, want 2", len(requests))
-	}
+	must.Equal(t, len(requests), 2)
 	second := requests[1]
 	toolIndex, steerIndex := -1, -1
 	for i, message := range second.Messages {
@@ -433,6 +391,7 @@ func TestPromptPullsSteeringAfterToolRound(t *testing.T) {
 }
 
 func TestCancelResolvesPendingPermission(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, func(o *agent.Options) {
 		o.CancelGrace = 2 * time.Second
 	})
@@ -452,16 +411,12 @@ func TestCancelResolvesPendingPermission(t *testing.T) {
 		results <- result{stop: stop, err: err}
 	}()
 	waitEvent(t, sub, agent.EventPermissionRequest, 2*time.Second)
-	if err := session.Cancel(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, session.Cancel(context.Background()))
 	out := <-results
 	if out.err != nil {
 		t.Fatal(out.err)
 	}
-	if out.stop != acp.StopCancelled {
-		t.Fatalf("stop reason = %q", out.stop)
-	}
+	must.Equal(t, out.stop, acp.StopCancelled)
 	outcomes := fake.Outcomes()
 	if len(outcomes) != 1 || outcomes[0].Outcome != acp.PermissionCancelled {
 		t.Fatalf("outcomes = %+v", outcomes)
@@ -483,6 +438,7 @@ func TestCancelResolvesPendingPermission(t *testing.T) {
 }
 
 func TestCancelGraceExpiryKillsProcess(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, func(o *agent.Options) {
 		o.CancelGrace = 50 * time.Millisecond
 	})
@@ -509,17 +465,15 @@ func TestCancelGraceExpiryKillsProcess(t *testing.T) {
 }
 
 func TestCancelWhenIdleIsNoop(t *testing.T) {
+	t.Parallel()
 	rt, _ := newRuntime(t, nil)
 	session := newSession(t, rt)
-	if err := session.Cancel(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if session.State() != agent.StateIdle {
-		t.Fatalf("state = %s", session.State())
-	}
+	must.OK(t, session.Cancel(context.Background()))
+	must.Equal(t, session.State(), agent.StateIdle)
 }
 
 func TestCancelTimeoutFailsOnlyTheStuckSession(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, func(o *agent.Options) {
 		o.CancelGrace = 50 * time.Millisecond
 	})
@@ -560,9 +514,7 @@ func TestCancelTimeoutFailsOnlyTheStuckSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("healthy prompt error = %v", err)
 	}
-	if stop != acp.StopEndTurn {
-		t.Fatalf("healthy stop reason = %q", stop)
-	}
+	must.Equal(t, stop, acp.StopEndTurn)
 	select {
 	case <-fake.Conn().Done():
 		t.Fatal("agent process was killed by the cancel timeout")
@@ -572,6 +524,7 @@ func TestCancelTimeoutFailsOnlyTheStuckSession(t *testing.T) {
 }
 
 func TestCancelTimeoutLeavesRuntimeUsable(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, func(o *agent.Options) {
 		o.CancelGrace = 50 * time.Millisecond
 	})
@@ -612,7 +565,7 @@ func (f *fakeStreamer) Stream(ctx context.Context, req llm.ChatRequest, onDelta 
 	if hook != nil {
 		return hook(ctx, req, onDelta)
 	}
-	return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
+	return answered("ok"), nil
 }
 
 func (f *fakeStreamer) Requests() []llm.ChatRequest {
@@ -637,6 +590,7 @@ func chunkText(events []agent.Event, eventType agent.EventType) []string {
 }
 
 func TestPromptStreamsReasoningAndContent(t *testing.T) {
+	t.Parallel()
 	comp := &fakeStreamer{hook: func(_ context.Context, _ llm.ChatRequest, onDelta func(llm.Delta)) (llm.ChatResponse, error) {
 		onDelta(llm.Delta{Reasoning: "weigh "})
 		onDelta(llm.Delta{Reasoning: "options"})
@@ -647,17 +601,8 @@ func TestPromptStreamsReasoningAndContent(t *testing.T) {
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("do it")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stop != acp.StopEndTurn {
-		t.Fatalf("stop = %q, want end_turn", stop)
-	}
+	session := toolSession(t, rt)
+	ask(t, session, "do it")
 	events := drain(sub)
 	thoughts := chunkText(events, agent.EventThoughtChunk)
 	messages := chunkText(events, agent.EventMessageChunk)
@@ -693,19 +638,15 @@ func TestPromptStreamsReasoningAndContent(t *testing.T) {
 }
 
 func TestPromptEmitsReasoningFromAPlainCompleter(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
 		return llm.ChatResponse{Content: "answer", Reasoning: "why", FinishReason: "stop"}, nil
 	}}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("do it")}); err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
+	ask(t, session, "do it")
 	events := drain(sub)
 	thoughts := chunkText(events, agent.EventThoughtChunk)
 	messages := chunkText(events, agent.EventMessageChunk)
@@ -715,12 +656,11 @@ func TestPromptEmitsReasoningFromAPlainCompleter(t *testing.T) {
 	if len(messages) != 1 || messages[0] != "answer" {
 		t.Fatalf("messages = %q", messages)
 	}
-	if got := session.LastAssistantText(); got != "answer" {
-		t.Fatalf("assistant text = %q", got)
-	}
+	must.Equal(t, session.LastAssistantText(), "answer")
 }
 
 func TestBorrowedPayloadsAreNotMutated(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, func(o *agent.Options) { o.Policy = allowAll() })
 	session := newSession(t, rt)
 	first := rt.Subscribe()
@@ -728,9 +668,7 @@ func TestBorrowedPayloadsAreNotMutated(t *testing.T) {
 
 	update := []byte(`{"sessionUpdate":"extension_update","payload":{"text":"shared"},"list":[1,2,3]}`)
 	envelope := map[string]any{"sessionId": session.ID(), "update": json.RawMessage(update)}
-	if err := fake.Notify(acp.MethodSessionUpdate, envelope); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, fake.Notify(acp.MethodSessionUpdate, envelope))
 	eventA := waitEvent(t, first, agent.EventSessionUpdate, 3*time.Second)
 	eventB := waitEvent(t, second, agent.EventSessionUpdate, 3*time.Second)
 	dataA, ok := eventA.Data.(agent.SessionUpdateData)
@@ -752,23 +690,13 @@ func TestBorrowedPayloadsAreNotMutated(t *testing.T) {
 	}
 	snapshot := append([]byte(nil), dataA.Update...)
 
-	if err := os.WriteFile(filepath.Join(session.Cwd(), "notes.txt"), []byte("a\nb\nc\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(session.Cwd(), "notes.txt"), []byte("a\nb\nc\n"), 0o644))
 	var read acp.ReadTextFileResult
-	if err := fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: "notes.txt"}, &read); err != nil {
-		t.Fatal(err)
-	}
-	if read.Content != "a\nb\nc\n" {
-		t.Fatalf("read content = %q", read.Content)
-	}
-	if err := fake.Call(context.Background(), acp.MethodWriteTextFile, acp.WriteTextFileParams{SessionID: session.ID(), Path: "written.txt", Content: "hello"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: "notes.txt"}, &read))
+	must.Equal(t, read.Content, "a\nb\nc\n")
+	must.OK(t, fake.Call(context.Background(), acp.MethodWriteTextFile, acp.WriteTextFileParams{SessionID: session.ID(), Path: "written.txt", Content: "hello"}, nil))
 	written, err := os.ReadFile(filepath.Join(session.Cwd(), "written.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if string(written) != "hello" {
 		t.Fatalf("written = %q", written)
 	}

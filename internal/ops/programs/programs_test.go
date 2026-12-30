@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestInstallFitsTheMachine(t *testing.T) {
@@ -63,18 +65,12 @@ func TestCommandAsksHandlesEmptyArgv(t *testing.T) {
 
 func TestLocateAddsEachBinDirToPathOnce(t *testing.T) {
 	writeExecutable := func(dir, name string) string {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(dir, 0o700))
 		if runtime.GOOS == "windows" {
-			if err := os.WriteFile(filepath.Join(dir, name+".cmd"), []byte("@echo off\r\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, os.WriteFile(filepath.Join(dir, name+".cmd"), []byte("@echo off\r\n"), 0o644))
 			return name
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755))
 		return name
 	}
 	gobin := t.TempDir()
@@ -115,9 +111,7 @@ func TestLocateAddsEachBinDirToPathOnce(t *testing.T) {
 		if len(entries) != len(pathEntries)+len(wantDirs) || !slices.Contains(entries, gobin) || !slices.Contains(entries, gopathBin) {
 			t.Fatalf("round %d PATH has %d entries, gobin %v, gopath bin %v; want both bin directories added exactly once", round, len(entries), slices.Contains(entries, gobin), slices.Contains(entries, gopathBin))
 		}
-		if err := os.Setenv(pathEnv, base); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.Setenv(pathEnv, base))
 	}
 	if !Locate(goName) || !Locate(gopathName) {
 		t.Fatal("Locate after the bin directories were added = false, want true")

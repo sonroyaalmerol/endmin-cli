@@ -6,14 +6,14 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/programs"
 )
 
 func TestUnittestRunsWhatPytestCannot(t *testing.T) {
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "python3"), []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(bin, "python3"), []byte("#!/bin/sh\n"), 0o700))
 	t.Setenv("PATH", bin)
 	t.Setenv("HOME", t.TempDir())
 	if programs.Locate("pytest") || !programs.Locate("python3") {

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -38,14 +40,31 @@ func (a *approver) sink(event HostEvent) {
 	}
 }
 
-func leaseFixture(t *testing.T) (*hostFixture, *approver) {
+func (a *approver) asked() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.titles)
+}
+
+// approving is a host whose user takes the first option of every question.
+func approving(t *testing.T, mutate func(*Options)) (*hostFixture, *approver) {
 	t.Helper()
 	answers := &approver{}
-	f := newFixture(t, func(opts *Options) { atHome(opts); opts.HasUI = true; opts.Events = answers.sink })
+	f := newFixture(t, func(opts *Options) {
+		opts.HasUI, opts.Events = true, answers.sink
+		if mutate != nil {
+			mutate(opts)
+		}
+	})
 	answers.mu.Lock()
+	defer answers.mu.Unlock()
 	answers.host = f.host
-	answers.mu.Unlock()
 	return f, answers
+}
+
+func leaseFixture(t *testing.T) (*hostFixture, *approver) {
+	t.Helper()
+	return approving(t, atHome)
 }
 
 // fileLease is a lease that is up while its file exists.
@@ -69,21 +88,15 @@ func (f *hostFixture) leaseItems(kind transcript.Kind) []transcript.Item {
 func TestALeaseForTheCallerIsToldToItAndEndsWithItsRun(t *testing.T) {
 	drivers := fakeWorkflows(t, "build", "ops")
 	f, answers := leaseFixture(t)
-	if err := f.host.Input(t.Context(), "/build add an integration test against postgres", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/build add an integration test against postgres", DeliverAsFollowUp))
 	f.inFront(t, "home>build")
 	buildRun := f.host.workflowRun()
-	if err := f.host.callWorkflow(adapter.Call{Workflow: "ops", Why: "the test needs postgres", Brief: adapter.Brief{Task: "start postgres"}}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.callWorkflow(adapter.Call{Workflow: "ops", Why: "the test needs postgres", Brief: adapter.Brief{Task: "start postgres"}}))
 	f.inFront(t, "home>build>ops")
 	spec, path := fileLease(t)
 	spec.StopWhen = "once the integration tests pass"
 	l, err := f.host.leases.Start(t.Context(), spec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !exists(path) || l.Holder != buildRun || !l.Holds(buildRun) || len(answers.titles) != 1 || !strings.Contains(answers.titles[0], spec.Stop) {
 		t.Fatalf("lease %+v, up %v, asked %q", l, exists(path), answers.titles)
 	}
@@ -112,9 +125,7 @@ func TestTheHolderStopsALease(t *testing.T) {
 	f, _ := leaseFixture(t)
 	spec, path := fileLease(t)
 	l, err := f.host.leases.Start(t.Context(), spec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if l.Until[0].Kind != lease.ConversationCloses {
 		t.Fatalf("home's lease ends %v", l.Until)
 	}
@@ -133,12 +144,8 @@ func TestAStopThatFailsIsToldToHome(t *testing.T) {
 	spec, _ := fileLease(t)
 	spec.Stop, spec.Gone = "echo 'cannot reach the cluster'; exit 3", ""
 	l, err := f.host.leases.Start(t.Context(), spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.host.Input(t.Context(), "/leases stop "+l.ID, DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, f.host.Input(t.Context(), "/leases stop "+l.ID, DeliverAsFollowUp))
 	testkit.WaitFor(t, 5*time.Second, func() bool { return len(f.leaseItems(transcript.LeaseEnded)) == 1 }, "the stop")
 	if ended := f.leaseItems(transcript.LeaseEnded)[0]; ended.Outcome != transcript.LeaseLeft || !strings.Contains(ended.Text, "cannot reach the cluster") {
 		t.Fatalf("ended = %+v", ended)
@@ -153,7 +160,7 @@ func TestAStartThatFailsKeepsNothing(t *testing.T) {
 	f, _ := leaseFixture(t)
 	spec, path := fileLease(t)
 	spec.Ready = "false"
-	f.host.leases.ReadyWait = time.Second
+	f.host.leases.ReadyWait = 100 * time.Millisecond
 	if _, err := f.host.leases.Start(t.Context(), spec); err == nil || !strings.Contains(err.Error(), "not ready") {
 		t.Fatalf("start = %v", err)
 	}
@@ -172,9 +179,7 @@ func TestLeasesComeBackAndWhatEndedThemMeanwhileEndsThem(t *testing.T) {
 	ranOut, overRun := fileLease(t)
 	kept, keptPath := fileLease(t)
 	for _, path := range []string{overRun, keptPath} {
-		if err := os.WriteFile(path, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(path, nil, 0o600))
 	}
 	ranOut.Until = []lease.Condition{{Kind: lease.RunEnds, Run: "build-1"}}
 	kept.Until = []lease.Condition{{Kind: lease.After, Minutes: 60}}
@@ -206,9 +211,7 @@ func TestARestoredConversationHoldsItsLeases(t *testing.T) {
 	ended, endedPath := fileLease(t)
 	held, heldPath := fileLease(t)
 	for _, path := range []string{endedPath, heldPath} {
-		if err := os.WriteFile(path, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(path, nil, 0o600))
 	}
 	held.StopWhen = "once the tests pass"
 	items := []transcript.Item{
@@ -222,9 +225,7 @@ func TestARestoredConversationHoldsItsLeases(t *testing.T) {
 		atHome(opts)
 		opts.Resume = &HostResume{transcript: items}
 	})
-	if err := f.host.Resume(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Resume())
 	testkit.WaitFor(t, 5*time.Second, func() bool {
 		_, _, returns, _ := drivers["build"].record()
 		return len(returns) == 1 && !exists(endedPath)
@@ -240,18 +241,14 @@ func TestARestoredConversationHoldsItsLeases(t *testing.T) {
 
 func TestExpiredLeaseStopsOnceOnRestore(t *testing.T) {
 	spec, path := fileLease(t)
-	if err := os.WriteFile(path, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, nil, 0600))
 	spec.Until = []lease.Condition{{Kind: lease.After, Minutes: 1}}
 	l := lease.Lease{ID: "lease-7", Spec: spec, Started: time.Now().Add(-time.Hour)}
 	f := newFixture(t, func(opts *Options) {
 		atHome(opts)
 		opts.Resume = &HostResume{transcript: []transcript.Item{{Kind: transcript.LeaseStarted, Lease: &l}}}
 	})
-	if err := f.host.Resume(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Resume())
 	testkit.WaitFor(t, 5*time.Second, func() bool { return len(f.leaseItems(transcript.LeaseEnded)) > 0 }, "expired lease")
 	if exists(path) || len(f.leaseItems(transcript.LeaseEnded)) != 1 {
 		t.Fatal("expected one successful stop")
@@ -266,9 +263,7 @@ func TestCancelledStopStillCleansUpWorkspaceLease(t *testing.T) {
 	spec, _ := fileLease(t)
 	spec.Start, spec.Stop, spec.Ready, spec.Gone = "touch up", "rm up", "test -f up", "test ! -f up"
 	l, err := f.host.leases.Start(t.Context(), spec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	path := filepath.Join(f.host.Cwd(), "up")
 	if !exists(path) {
 		t.Fatal("start ran outside workspace")

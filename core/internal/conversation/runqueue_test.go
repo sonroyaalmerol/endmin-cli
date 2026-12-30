@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func newQueue() *RunQueue {
@@ -51,9 +53,7 @@ func TestQueueClearUserKeepsGovernanceAndCommands(t *testing.T) {
 	if !slices.Equal(cleared.Steering, []string{"steer"}) || !slices.Equal(cleared.FollowUp, []string{"follow"}) {
 		t.Fatalf("cleared queue = %+v", cleared)
 	}
-	if q.Pending() != 2 {
-		t.Fatalf("pending = %d, want 2", q.Pending())
-	}
+	must.Equal(t, q.Pending(), 2)
 	governance, ok := q.Next()
 	if !ok || !governance.Governance {
 		t.Fatalf("first remaining = %+v, %v", governance, ok)
@@ -66,17 +66,13 @@ func TestQueueClearUserKeepsGovernanceAndCommands(t *testing.T) {
 		t.Fatal("clearUser dropped non-user items unexpectedly")
 	}
 	data, err := json.Marshal(cleared)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if string(data) != `{"steering":["steer"],"followUp":["follow"]}` {
 		t.Fatalf("cleared json = %s", data)
 	}
 	empty := q.ClearUser()
 	data, err = json.Marshal(empty)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if string(data) != `{"steering":[],"followUp":[]}` {
 		t.Fatalf("empty cleared json = %s", data)
 	}
@@ -134,28 +130,20 @@ func TestGuardBlockedStopsRepeatedNoticeUntilReset(t *testing.T) {
 	if q.GuardBlocked("blocked: edit") {
 		t.Fatal("first notice was treated as repeated")
 	}
-	if got := q.TakeNotice(); got != "blocked: edit" {
-		t.Fatalf("first notice = %q, want blocked: edit", got)
-	}
+	must.Equal(t, q.TakeNotice(), "blocked: edit")
 	if q.GuardBlocked("blocked: bash") {
 		t.Fatal("a different notice was treated as repeated")
 	}
-	if got := q.TakeNotice(); got != "blocked: bash" {
-		t.Fatalf("second notice = %q, want blocked: bash", got)
-	}
+	must.Equal(t, q.TakeNotice(), "blocked: bash")
 	if !q.GuardBlocked("blocked: edit") {
 		t.Fatal("a repeated notice did not stop re-prompting")
 	}
-	if got := q.TakeNotice(); got != "" {
-		t.Fatalf("repeated notice was still delivered as %q", got)
-	}
+	must.Equal(t, q.TakeNotice(), "")
 	q.ReviewGuard(false)
 	if q.GuardBlocked("blocked: edit") {
 		t.Fatal("notice after reset was treated as repeated")
 	}
-	if got := q.TakeNotice(); got != "blocked: edit" {
-		t.Fatalf("notice after reset = %q, want blocked: edit", got)
-	}
+	must.Equal(t, q.TakeNotice(), "blocked: edit")
 }
 
 func TestQueueDropHarnessSteerKeepsTypedAndCommands(t *testing.T) {

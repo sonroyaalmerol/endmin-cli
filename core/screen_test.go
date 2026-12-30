@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/history"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
@@ -116,22 +118,16 @@ func screened(t *testing.T, mutate func(*Options), replies ...string) (*hostFixt
 func (f *hostFixture) callTool(t *testing.T, name string, args map[string]any) string {
 	t.Helper()
 	raw, err := json.Marshal(args)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	result, err := f.host.toolHandler().Call(t.Context(), name, raw, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return result.Text
 }
 
 func (f *hostFixture) file(t *testing.T, name, content string) string {
 	t.Helper()
 	path := filepath.Join(f.host.opts.Cwd, name)
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, []byte(content), 0o600))
 	return path
 }
 
@@ -176,9 +172,7 @@ type screenNote struct {
 func TestHistoryToolResultIsScreened(t *testing.T) {
 	f, o := screened(t, nil, hideOne)
 	log, err := runs.OpenLog(f.host.opts.AgentDir, "run-screen1", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var h runs.History
 	h.StartLog(log)
 	h.Publish(runs.Event{Type: string(runs.EventUserMessage), Time: time.Unix(1, 0).UTC(), Data: screenNote{Text: "DB_PASSWORD=tr0ub4dor-3x"}}, pubsub.New[runs.Event](0), true)
@@ -187,22 +181,16 @@ func TestHistoryToolResultIsScreened(t *testing.T) {
 		Name:       "bash",
 		RawInput:   json.RawMessage(`{"command":"mysql -p'tr0ub4dor-3x'"}`),
 	}}, pubsub.New[runs.Event](0), true)
-	if err := log.Close(&h, false); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, log.Close(&h, false))
 	result, err := newBridgeHandler(f.host).Call(t.Context(), history.Name, []byte(`{"action":"events","session":"run-screen1"}`), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.IsError {
 		t.Fatalf("history call failed: %s", result.Text)
 	}
 	if strings.Contains(result.Text, "tr0ub4dor") || !strings.Contains(result.Text, "DB_PASSWORD="+held(t, result.Text, "db_password")) {
 		t.Fatalf("the model got:\n%s", result.Text)
 	}
-	if !strings.Contains(result.Text, `"command":"mysql -p'`+held(t, result.Text, "db_password")+`'"`) {
-		t.Fatalf("the tool call input was hidden or garbled:\n%s", result.Text)
-	}
+	must.Contain(t, result.Text, `"command":"mysql -p'`+held(t, result.Text, "db_password")+`'"`)
 	testkit.WaitFor(t, 5*time.Second, func() bool { return len(o.asked()) != 0 }, "classification question")
 	if asked := o.asked(); len(asked) != 1 || strings.Contains(asked[0], "tr0ub4dor-3x") {
 		t.Fatalf("questions = %q", asked)
@@ -218,17 +206,13 @@ func TestNotASecretIsRememberedAcrossSessionsWithoutItsValue(t *testing.T) {
 	testkit.WaitFor(t, 5*time.Second, func() bool {
 		return strings.Contains(f.host.vault.ToModel(t.Context(), modelio.Input{Text: "DB_PASSWORD=tr0ub4dor-3x", Urgent: true}), "tr0ub4dor-3x")
 	}, "allowed value")
-	if got := f.callTool(t, "read_file", map[string]any{"path": ".env"}); !strings.Contains(got, "tr0ub4dor-3x") {
-		t.Fatalf("an allowed string is still hidden:\n%s", got)
-	}
+	must.Contain(t, f.callTool(t, "read_file", map[string]any{"path": ".env"}), "tr0ub4dor-3x")
 	saved, err := os.ReadFile(filepath.Join(dir, notSecretsFile))
 	if err != nil || strings.Contains(string(saved), "tr0ub4dor") {
 		t.Fatalf("saved %s, %v", saved, err)
 	}
 	vault := newVault(f.host) // what the next session starts with
-	if got := vault.ToModel(t.Context(), modelio.Input{Text: envFile, Urgent: true}); got != envFile {
-		t.Fatalf("the next session hides it again: %q", got)
-	}
+	must.Equal(t, vault.ToModel(t.Context(), modelio.Input{Text: envFile, Urgent: true}), envFile)
 }
 
 func TestSeveralStringsAreOneQuestion(t *testing.T) {
@@ -260,12 +244,8 @@ func TestAWorkersTimeStandsStillWhileTheUserIsAsked(t *testing.T) {
 	if err := ctx.Err(); err != nil {
 		t.Fatalf("the worker ran out of time over a question: %v", err)
 	}
-	if err := f.host.RespondUI("ui-1", allowOne, true); err != nil {
-		t.Fatal(err)
-	}
-	if text := <-got; text != envFile {
-		t.Fatalf("the model got %q", text)
-	}
+	must.OK(t, f.host.RespondUI("ui-1", allowOne, true))
+	must.Equal(t, <-got, envFile)
 	select {
 	case <-ctx.Done():
 	case <-time.After(10 * time.Second):
@@ -297,9 +277,7 @@ func TestNoAnswerMeansHidden(t *testing.T) {
 			}
 			return id != ""
 		}, "the question to be asked")
-		if err := f.host.RespondUI(id, allowOne, true); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, f.host.RespondUI(id, allowOne, true))
 		testkit.WaitFor(t, 5*time.Second, func() bool {
 			return strings.Contains(f.callTool(t, "read_file", map[string]any{"path": ".env"}), "tr0ub4dor-3x")
 		}, "the late answer to count")
@@ -321,9 +299,7 @@ func TestNoAnswerMeansHidden(t *testing.T) {
 		if ctx.Err() != nil {
 			t.Fatalf("an oversized result waited for the unanswered question past its call budget: %v", ctx.Err())
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if strings.Contains(result.Text, "Ab3-") {
 			t.Fatal("the clipped reply kept a piece of the secret beyond the cut")
 		}
@@ -336,9 +312,7 @@ func TestNoAnswerMeansHidden(t *testing.T) {
 		}
 		path, _, _ := strings.Cut(rest, "`")
 		saved, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if strings.Contains(string(saved), "Ab3-") {
 			t.Fatal("the saved whole text holds the secret in clear")
 		}
@@ -350,14 +324,10 @@ func TestErrorsAndPromptsAreScreenedToo(t *testing.T) {
 	if got := f.callTool(t, "read_file", map[string]any{"path": "password=tr0ub4dor-3x"}); strings.Contains(got, "tr0ub4dor") {
 		t.Fatalf("an error reached the model with the value: %s", got)
 	}
-	if err := f.host.Input(t.Context(), "log in with password: hunter-22-x", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "log in with password: hunter-22-x", DeliverAsFollowUp))
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the prompt to reach the agent")
 	raw, err := json.Marshal(f.fake.Prompts())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if strings.Contains(string(raw), "hunter-22-x") || !strings.Contains(string(raw), "{{secret:password") {
 		t.Fatalf("the agent was prompted with %s", raw)
 	}
@@ -408,9 +378,7 @@ func TestAFoundSecretIsNotUsableInCommandsUntilAllowed(t *testing.T) {
 		t.Fatal("declined, yet usable")
 	}
 	o.reply(useSecret)
-	if err := f.host.vault.Ask(t.Context(), name, "log in"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.vault.Ask(t.Context(), name, "log in"))
 	if value, ok := f.host.vault.Value(name); !ok || value != "tr0ub4dor-3x" {
 		t.Fatalf("Value = %q, %v", value, ok)
 	}
@@ -426,9 +394,7 @@ func TestSecretsCommandChangesADecision(t *testing.T) {
 		t.Helper()
 		before := len(o.asked())
 		o.reply(append(replies, secretsDone)...)
-		if err := f.host.Input(t.Context(), "/secrets", DeliverAsFollowUp); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, f.host.Input(t.Context(), "/secrets", DeliverAsFollowUp))
 		testkit.WaitFor(t, 5*time.Second, func() bool { return len(o.asked()) > before && !f.host.reviewing.Load() }, "/secrets to close")
 	}
 	run("db_password", secretsShow)
@@ -500,9 +466,7 @@ func TestHelperCallsAndTheSystemPromptAreScreened(t *testing.T) {
 		t.Fatalf("the helper model was sent %s", body)
 	}
 	raw, err := json.Marshal(f.fake.NewSessions())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if strings.Contains(string(raw), "tr0ub4dor") || !strings.Contains(string(raw), "{{secret:") {
 		t.Fatalf("the session was opened with %s", raw)
 	}

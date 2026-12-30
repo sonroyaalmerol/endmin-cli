@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 type memFiles struct {
@@ -81,37 +83,27 @@ func TestAcceptAndLoadThroughInjectedFiles(t *testing.T) {
 	schema := mustSchema(t, StageResearch)
 	markdown := validMarkdown(schema)
 	violations, path, err := run.Accept(StageOutput{Stage: StageResearch, Outcome: OutcomeAdvance, Markdown: markdown})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(violations) != 0 {
 		t.Fatalf("violations = %+v", violations)
 	}
 	wantPath := filepath.Join(run.Dir, "01_research", "output", "research.md")
-	if path != wantPath {
-		t.Fatalf("path = %q, want %q", path, wantPath)
-	}
+	must.Equal(t, path, wantPath)
 	body, ok := files.content(wantPath)
 	if !ok {
 		t.Fatal("accepted output was not written through the injected files")
 	}
-	if body != strings.TrimSpace(markdown)+"\n" {
-		t.Fatalf("body = %q", body)
-	}
+	must.Equal(t, body, strings.TrimSpace(markdown)+"\n")
 	outcome, ok := files.content(wantPath + outcomeFileSuffix)
 	if !ok || outcome != string(OutcomeAdvance)+"\n" {
 		t.Fatalf("outcome sidecar = %q, %v", outcome, ok)
 	}
 	loaded, err := run.Load(StageResearch)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if loaded.Stage != StageResearch || loaded.Outcome != OutcomeAdvance {
 		t.Fatalf("loaded = %+v", loaded)
 	}
-	if loaded.Markdown != body {
-		t.Fatalf("markdown = %q, want %q", loaded.Markdown, body)
-	}
+	must.Equal(t, loaded.Markdown, body)
 	if _, err := os.Stat(filepath.Join(run.Dir, "01_research")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("injected writes reached the operating system: %v", err)
 	}
@@ -124,19 +116,13 @@ func TestInjectedFilesMissingOutput(t *testing.T) {
 		t.Fatalf("error = %v, want %v", err, ErrMissingOutput)
 	}
 	dir, err := run.outputDir(StageResearch)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	path := filepath.Join(dir, "research.md")
-	if err := files.WriteFile(path, []byte("## Evidence\n\nProse.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, files.WriteFile(path, []byte("## Evidence\n\nProse.\n"), 0o600))
 	if _, err := run.Load(StageResearch); !errors.Is(err, ErrInvalidOutput) {
 		t.Fatalf("no sidecar: error = %v, want %v", err, ErrInvalidOutput)
 	}
-	if err := files.WriteFile(path+outcomeFileSuffix, []byte("advance\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, files.WriteFile(path+outcomeFileSuffix, []byte("advance\n"), 0o600))
 	if _, err := run.Load(StageResearch); !errors.Is(err, ErrInvalidOutput) {
 		t.Fatalf("missing headings: error = %v, want %v", err, ErrInvalidOutput)
 	}
@@ -359,9 +345,7 @@ func TestAgyModelsRunsTheCommandOnce(t *testing.T) {
 	if err != nil || len(models) != 2 || models[0].Key() != "antigravity/gemini-4-hydrogen" || models[1].ID != "gemini-4-carbon" {
 		t.Fatalf("AgyModels = (%+v, %v)", models, err)
 	}
-	if runner.calls != 1 {
-		t.Fatalf("calls = %d, want 1", runner.calls)
-	}
+	must.Equal(t, runner.calls, 1)
 
 	if _, err = AgyModels(context.Background(), nil); err == nil || err.Error() != "agy models: the agy CLI runner is not available here" {
 		t.Fatalf("without a runner: %v", err)
@@ -469,9 +453,7 @@ func TestAgyCatalogCachesModelsAndErrors(t *testing.T) {
 	if models, err := catalog.Models(context.Background()); err == nil || err.Error() != "agy models: agy: offline" || models != nil {
 		t.Fatalf("a failed refresh is reported: (%+v, %v)", models, err)
 	}
-	if called != 3 {
-		t.Fatalf("calls = %d", called)
-	}
+	must.Equal(t, called, 3)
 	now = now.Add(AgyErrorTTL - time.Second)
 	if _, err := catalog.Models(context.Background()); err == nil || err.Error() != "agy models: agy: offline" || called != 3 {
 		t.Fatalf("a failure is remembered briefly: %d calls (%v)", called, err)
@@ -540,9 +522,7 @@ func TestAgyCatalogSharesOneFetchAmongConcurrentCallers(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if calls != 1 {
-		t.Fatalf("`agy models` calls = %d, want 1", calls)
-	}
+	must.Equal(t, calls, 1)
 }
 
 func TestAgyCatalogCancellationDoesNotAbortOrPoisonTheFetch(t *testing.T) {
@@ -604,9 +584,7 @@ func TestAgyCatalogCancellationDoesNotAbortOrPoisonTheFetch(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if calls != 1 {
-		t.Fatalf("`agy models` calls = %d, want 1", calls)
-	}
+	must.Equal(t, calls, 1)
 }
 
 func TestAgyCatalogDoesNotCacheACanceledFetch(t *testing.T) {
@@ -635,9 +613,7 @@ func TestAgyCatalogDoesNotCacheACanceledFetch(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if calls != 2 {
-		t.Fatalf("`agy models` calls = %d, want 2", calls)
-	}
+	must.Equal(t, calls, 2)
 }
 
 func newRun(t *testing.T, graph StageGraph) *StageRun {
@@ -648,13 +624,9 @@ func newRun(t *testing.T, graph StageGraph) *StageRun {
 func acceptStage(t *testing.T, run *StageRun, stage StageID, outcome Outcome) string {
 	t.Helper()
 	schema, err := run.Schema(stage)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	violations, path, err := run.Accept(StageOutput{Stage: stage, Outcome: outcome, Markdown: validMarkdown(schema)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(violations) != 0 {
 		t.Fatalf("%s/%s: violations = %+v", stage, outcome, violations)
 	}
@@ -664,31 +636,19 @@ func acceptStage(t *testing.T, run *StageRun, stage StageID, outcome Outcome) st
 func TestAdvanceRejectsCorruptStoredOutput(t *testing.T) {
 	run := newRun(t, mainStageGraph())
 	dir, err := run.outputDir(StageResearch)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	path := filepath.Join(dir, "research.md")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("## Evidence\n\nProse.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	must.OK(t, os.WriteFile(path, []byte("## Evidence\n\nProse.\n"), 0o600))
 	if _, err := run.Advance(StageResearch, VerdictAccept); !errors.Is(err, ErrInvalidOutput) {
 		t.Fatalf("no outcome sidecar: error = %v, want %v", err, ErrInvalidOutput)
 	}
-	if err := os.WriteFile(path+outcomeFileSuffix, []byte("advance\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path+outcomeFileSuffix, []byte("advance\n"), 0o600))
 	if _, err := run.Advance(StageResearch, VerdictAccept); !errors.Is(err, ErrInvalidOutput) {
 		t.Fatalf("missing heading: error = %v, want %v", err, ErrInvalidOutput)
 	}
-	if err := os.WriteFile(path, []byte("# Findings\n\n## Findings\n\nProse.\n\n## Evidence\n\nProse.\n\n## Open questions\n\nProse.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path+outcomeFileSuffix, []byte("changes\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, []byte("# Findings\n\n## Findings\n\nProse.\n\n## Evidence\n\nProse.\n\n## Open questions\n\nProse.\n"), 0o600))
+	must.OK(t, os.WriteFile(path+outcomeFileSuffix, []byte("changes\n"), 0o600))
 	if _, err := run.Advance(StageResearch, VerdictAccept); !errors.Is(err, ErrInvalidOutput) {
 		t.Fatalf("invalid outcome: error = %v, want %v", err, ErrInvalidOutput)
 	}
@@ -770,9 +730,7 @@ func TestRunUsesCustomSchemas(t *testing.T) {
 		Graph: mainStageGraph(), Folders: mainFolders,
 	}
 	violations, path, err := run.Accept(StageOutput{Stage: StageBrief, Outcome: OutcomeAdvance, Markdown: "## Other\nbody"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !hasCode(violations, ViolationMissingHeading) || path != "" {
 		t.Fatalf("violations = %+v, path = %q", violations, path)
 	}
@@ -934,9 +892,7 @@ func TestValidateReportsEveryViolationCode(t *testing.T) {
 			if got := schema.Validate(StageOutput{Stage: stage, Outcome: outcome, Markdown: long}); len(got) != 0 {
 				t.Fatalf("violations = %+v, want an oversized output accepted", got)
 			}
-			if note := schema.Over(long); !strings.Contains(note, "do not send it again") {
-				t.Fatalf("over note = %q", note)
-			}
+			must.Contain(t, schema.Over(long), "do not send it again")
 		})
 		t.Run(string(stage)+"/outcome", func(t *testing.T) {
 			disallowed := firstDisallowed(schema)
@@ -966,9 +922,7 @@ func TestValidateReportsEveryViolationCode(t *testing.T) {
 				t.Fatalf("missing heading count = %d, want 1 (%+v)", violations, got)
 			}
 			violation := requireCode(t, got, ViolationMissingHeading)
-			if !strings.Contains(violation.Detail, heading) {
-				t.Fatalf("missing heading detail = %q, want %q", violation.Detail, heading)
-			}
+			must.Contain(t, violation.Detail, heading)
 		})
 		t.Run(string(stage)+"/empty_section", func(t *testing.T) {
 			markdown := "## " + heading + "\n\n"
@@ -977,9 +931,7 @@ func TestValidateReportsEveryViolationCode(t *testing.T) {
 			}
 			got := schema.Validate(StageOutput{Stage: stage, Outcome: outcome, Markdown: markdown})
 			violation := requireCode(t, got, ViolationEmptySection)
-			if !strings.Contains(violation.Detail, heading) {
-				t.Fatalf("empty section detail = %q, want %q", violation.Detail, heading)
-			}
+			must.Contain(t, violation.Detail, heading)
 		})
 		t.Run(string(stage)+"/transcript", func(t *testing.T) {
 			var lines []string
@@ -988,9 +940,7 @@ func TestValidateReportsEveryViolationCode(t *testing.T) {
 			}
 			got := schema.Validate(StageOutput{Stage: stage, Outcome: outcome, Markdown: strings.Join(lines, "\n")})
 			violation := requireCode(t, got, ViolationTranscript)
-			if violation.Detail != "output contains only tool transcripts" {
-				t.Fatalf("transcript detail = %q", violation.Detail)
-			}
+			must.Equal(t, violation.Detail, "output contains only tool transcripts")
 		})
 		t.Run(string(stage)+"/transcript_fenced", func(t *testing.T) {
 			var lines []string
@@ -1047,9 +997,7 @@ func TestParseAgyModelsFoldsEffortVariantsIntoOneModel(t *testing.T) {
 		"tiny-max|Tiny Max|",
 		"claude-opus-5-5|Claude Opus 5.5|medium",
 	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("models = %q, want %q", got, want)
-	}
+	must.EqualSlices(t, got, want)
 	neon := models[0]
 	for id, want := range map[string]bool{"gemini-4-neon": true, "gemini-4-neon-xhigh": true, "gemini-4-neon-medium": false, "gemini-4-neo": false} {
 		if neon.Matches(id) != want {
@@ -1106,12 +1054,8 @@ func TestSomewhatTooLongIsUsedAndMentioned(t *testing.T) {
 	if got := schema.Validate(StageOutput{Stage: StageResearch, Outcome: OutcomeAdvance, Markdown: long}); len(got) != 0 {
 		t.Fatalf("finished work was thrown away: %+v", got)
 	}
-	if note := schema.Over(long); !strings.Contains(note, "over its limit of 16384") {
-		t.Fatalf("note = %q", note)
-	}
-	if note := schema.Over("short"); note != "" {
-		t.Fatalf("note = %q", note)
-	}
+	must.Contain(t, schema.Over(long), "over its limit of 16384")
+	must.Equal(t, schema.Over("short"), "")
 }
 
 func TestDiscoverAdvanceNeedsItsPathsValue(t *testing.T) {
@@ -1149,37 +1093,25 @@ func TestDiscoverAdvanceAcceptsOnePath(t *testing.T) {
 func TestReviewReportTextRendersFindingsAsCitations(t *testing.T) {
 	output := StageOutput{Stage: StageReview, Outcome: OutcomeChanges, Markdown: "## Verdict\nchanges", Value: json.RawMessage(`{"findings":[{"path":"retry.go","line":4,"problem":"drops the error"},{"path":"cache.go","problem":"no test"}]}`)}
 	text, err := output.ReportText()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := "## Verdict\nchanges\n\n## Cited findings\n- retry.go:4 drops the error\n- cache.go no test"
-	if text != want {
-		t.Fatalf("report text = %q, want %q", text, want)
-	}
+	must.Equal(t, text, want)
 }
 
 func TestImplementReportTextRendersDeviationsAsASection(t *testing.T) {
 	output := StageOutput{Stage: StageImplement, Outcome: OutcomeDone, Markdown: "## Changes\nEdited retry.go.", Value: json.RawMessage(`{"deviations":[{"path":"cache.go","why":"the retry needed a helper"}]}`)}
 	text, err := output.ReportText()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := "## Changes\nEdited retry.go.\n\n## Deviations\n- cache.go: the retry needed a helper"
-	if text != want {
-		t.Fatalf("report text = %q, want %q", text, want)
-	}
+	must.Equal(t, text, want)
 }
 
 func TestOperateReportTextRendersNextStepsAsASection(t *testing.T) {
 	output := StageOutput{Stage: StageOperate, Outcome: OutcomeDone, Markdown: "## Findings\nweb-1 is down.", Value: json.RawMessage(`{"next":["restart web-1"]}`)}
 	text, err := output.ReportText()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := "## Findings\nweb-1 is down.\n\n## Next\n- restart web-1"
-	if text != want {
-		t.Fatalf("report text = %q, want %q", text, want)
-	}
+	must.Equal(t, text, want)
 }
 
 func TestReportTextRefusesAValueThatIsNotJSON(t *testing.T) {
@@ -1192,21 +1124,15 @@ func TestReportTextRefusesAValueThatIsNotJSON(t *testing.T) {
 func TestReportTextRendersTheValueAsSections(t *testing.T) {
 	output := StageOutput{Stage: StageDiscover, Outcome: OutcomeAdvance, Markdown: "## Findings\nThe cache is cold.", Value: json.RawMessage(`{"paths":[{"path":"internal/cache.go","lines":"12-40","note":"holds the cache"}]}`)}
 	text, err := output.ReportText()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := "## Findings\nThe cache is cold.\n\n## Paths\n- internal/cache.go:12-40 holds the cache"
-	if text != want {
-		t.Fatalf("report text = %q, want %q", text, want)
-	}
+	must.Equal(t, text, want)
 }
 
 func TestReportTextKeepsTheMarkdownWithoutAValue(t *testing.T) {
 	output := StageOutput{Stage: StageDiscover, Outcome: OutcomeBlocked, Markdown: "## Findings\nNo files found."}
 	text, err := output.ReportText()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if text != "## Findings\nNo files found." {
 		t.Fatalf("report text = %q, want the markdown alone", text)
 	}

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/policy"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
@@ -200,6 +202,9 @@ func TestRunToolNamesTheArgumentThatFailsTheSchema(t *testing.T) {
 	if !result.IsError || !strings.Contains(result.Text, "/host") || len(p.driver.ran) != 0 {
 		t.Fatalf("run_tool = %+v, ran = %v, want a refusal that names /host and runs nothing", result, p.driver.ran)
 	}
+	if totals := p.metrics.Snapshot().Totals; totals.ToolCalls != 1 || totals.ToolErrors != 1 {
+		t.Fatalf("recorded %d calls and %d errors, want one failed call", totals.ToolCalls, totals.ToolErrors)
+	}
 }
 
 func TestRunToolIsGatedAndRunUnderTheToolsOwnName(t *testing.T) {
@@ -237,37 +242,11 @@ func TestPolicyKnowsLoadAndRunAsTheBridgesOwnTools(t *testing.T) {
 	}
 }
 
-func TestAnEndedTurnRefusesAndRecordsLoadTool(t *testing.T) {
-	p := newProbeHost(t)
-	p.host.queue.SetTerminate()
-	result := p.call(t, p.bridge, mcp.LoadToolName, `{"name":"deploy_probe"}`)
-	if totals := p.metrics.Snapshot().Totals; result.Text != endedTurnText || !result.IsError || totals.ToolCalls != 1 || totals.ToolErrors != 1 {
-		t.Fatalf("load_tool = %+v, recorded %d calls and %d errors, want the ended-turn refusal recorded once", result, totals.ToolCalls, totals.ToolErrors)
-	}
-}
-
-func TestAnEndedTurnRefusesAndRecordsAnInvalidRunTool(t *testing.T) {
-	p := newProbeHost(t)
-	p.host.queue.SetTerminate()
-	result := p.call(t, p.bridge, mcp.RunToolName, `{"name":"run_program","arguments":{}}`)
-	if totals := p.metrics.Snapshot().Totals; result.Text != endedTurnText || !result.IsError || totals.ToolCalls != 1 || totals.ToolErrors != 1 {
-		t.Fatalf("run_tool = %+v, recorded %d calls and %d errors, want the ended-turn refusal recorded once", result, totals.ToolCalls, totals.ToolErrors)
-	}
-}
-
 func TestALiveTurnRecordsASuccessfulLoadTool(t *testing.T) {
 	p := newProbeHost(t)
 	result := p.call(t, p.bridge, mcp.LoadToolName, `{"name":"deploy_probe"}`)
 	if totals := p.metrics.Snapshot().Totals; result.IsError || totals.ToolCalls != 1 || totals.ToolErrors != 0 {
 		t.Fatalf("load_tool = %+v, recorded %d calls and %d errors, want one successful call recorded", result, totals.ToolCalls, totals.ToolErrors)
-	}
-}
-
-func TestALiveTurnRecordsAnInvalidRunToolAsAnError(t *testing.T) {
-	p := newProbeHost(t)
-	result := p.call(t, p.bridge, mcp.RunToolName, `{"name":"deploy_probe","arguments":{"host":{"name":"db"}}}`)
-	if totals := p.metrics.Snapshot().Totals; !result.IsError || totals.ToolCalls != 1 || totals.ToolErrors != 1 {
-		t.Fatalf("run_tool = %+v, recorded %d calls and %d errors, want one failed call recorded", result, totals.ToolCalls, totals.ToolErrors)
 	}
 }
 
@@ -317,9 +296,7 @@ func TestLoadingADeferredToolLeavesTheAdvertisedToolsUnchanged(t *testing.T) {
 	bridge := newFixture(t, nil).host.bridge.ForStage(-1)
 	advertised := func() []byte {
 		listed, err := json.Marshal(bridge.Tools())
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return listed
 	}
 	before := advertised()
@@ -348,5 +325,19 @@ func BenchmarkDeferredDispatch(b *testing.B) {
 				p.driver.gated, p.driver.ran = p.driver.gated[:0], p.driver.ran[:0]
 			}
 		})
+	}
+}
+
+func TestAnEndedTurnRefusesAndRecordsLoadAndRun(t *testing.T) {
+	for tool, args := range map[string]string{
+		mcp.LoadToolName: `{"name":"deploy_probe"}`,
+		mcp.RunToolName:  `{"name":"run_program","arguments":{}}`,
+	} {
+		p := newProbeHost(t)
+		p.host.queue.SetTerminate()
+		result := p.call(t, p.bridge, tool, args)
+		if totals := p.metrics.Snapshot().Totals; result.Text != endedTurnText || !result.IsError || totals.ToolCalls != 1 || totals.ToolErrors != 1 {
+			t.Errorf("%s = %+v, recorded %d calls and %d errors, want the ended-turn refusal recorded once", tool, result, totals.ToolCalls, totals.ToolErrors)
+		}
 	}
 }

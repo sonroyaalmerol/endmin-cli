@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 )
@@ -37,20 +39,14 @@ func TestMain(m *testing.M) {
 func putEchoingProgramOnPath(t *testing.T, name string) {
 	t.Helper()
 	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	binary, err := os.ReadFile(self)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, name), binary, 0700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, name), binary, 0700))
 	t.Setenv("PATH", dir)
 	t.Setenv(echoArgsEnv, "1")
 }
@@ -60,9 +56,7 @@ func TestGoTestRunsWithBoundedParallelismAndJSONOutput(t *testing.T) {
 	t.Setenv("GOFLAGS", "")
 	dir := t.TempDir()
 	report, err := Workspace{Root: dir}.runProjectCheck(context.Background(), projectcheck.Request{Runner: projectcheck.RunnerGo, Kind: projectcheck.KindTest}, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if want := "ran with test -json -p=" + strconv.Itoa(projectcheck.ParallelJobs()) + " -count=1 ./..."; !strings.Contains(report, want) {
 		t.Errorf("report = %q, want %q since go must get both flags", report, want)
 	}
@@ -78,14 +72,10 @@ func TestCheckGetsTemporaryDirectoriesInTheUserCacheThatAreRemovedAfterwards(t *
 		t.Setenv(name, home)
 	}
 	cacheDir, err := os.UserCacheDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	dir := t.TempDir()
 	report, err := Workspace{Root: dir}.runProjectCheck(t.Context(), projectcheck.Request{Runner: projectcheck.RunnerGo, Kind: projectcheck.KindTest}, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	_, after, found := strings.Cut(report, checkTmpPresent)
 	if !found {
 		t.Fatalf("report = %q, want go to see one existing directory in TMPDIR, TMP, TEMP and GOTMPDIR", report)
@@ -104,13 +94,9 @@ func cargoTestReport(t *testing.T, jobs string) string {
 	putEchoingProgramOnPath(t, projectcheck.RunnerCargo)
 	t.Setenv("CARGO_BUILD_JOBS", jobs)
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Cargo.toml"), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "Cargo.toml"), nil, 0600))
 	report, err := Workspace{Root: dir}.runProjectCheck(t.Context(), projectcheck.Request{Runner: projectcheck.RunnerCargo, Kind: projectcheck.KindTest}, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return report
 }
 
@@ -148,7 +134,5 @@ func TestFailureIndexIncludesTestAndLocation(t *testing.T) {
 {"Action":"output","Package":"calc","Test":"TestSum","Output":"calc_test.go:12: want 4\n"}
 {"Action":"fail","Package":"calc","Test":"TestSum"}
 `})
-	if got := failureNote(result); got != "Failure index (1 tests, 1 diagnostics)\ntest \"calc\" \"TestSum\"\ncalc_test.go:12: want 4\n" {
-		t.Fatalf("index %q", got)
-	}
+	must.Equal(t, failureNote(result), "Failure index (1 tests, 1 diagnostics)\ntest \"calc\" \"TestSum\"\ncalc_test.go:12: want 4\n")
 }

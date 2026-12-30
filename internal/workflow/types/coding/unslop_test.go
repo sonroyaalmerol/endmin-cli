@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
@@ -42,14 +44,10 @@ func TestADoneRunsProseIsRewrittenBeforeItsCommit(t *testing.T) {
 	}}
 	e.cfg.Rewrite = rewriter
 	handoff := "## Changes\nx\n\n## Commits\n- feat(cache): add a cache, ensuring fast answers. | cache/cache.go\n- docs: describe the cache | docs/cache.md\n"
-	if err := e.store.WriteFile(e.store.ArtifactPath(marker.ID, workflow.StageExecute), []byte(handoff), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.store.WriteFile(e.store.ArtifactPath(marker.ID, workflow.StageExecute), []byte(handoff), 0o600))
 	e.commitRun(t.Context(), marker)
 	data, err := os.ReadFile(filepath.Join(e.host.Cwd(), "docs", "cache.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := "# Cache\n\nThe cache keeps `Get` results.\n\nWe use it to answer at once.\n\nThis line is wrong — but the reviewer keeps it.\n"
 	if string(data) != want {
 		t.Fatalf("docs/cache.md =\n%s\nwant\n%s", data, want)
@@ -61,9 +59,7 @@ func TestADoneRunsProseIsRewrittenBeforeItsCommit(t *testing.T) {
 	if want := []string{"docs: describe the cache", "docs/cache.md", "feat(cache): add a cache for fast answers", "cache/cache.go"}; !slices.Equal(log, want) {
 		t.Fatalf("log = %q, want %q", log, want)
 	}
-	if status := uncommitted(t, e.host.Cwd()); status != "?? mine.txt" {
-		t.Fatalf("the rewrite was left out of the commit: %q", status)
-	}
+	must.Equal(t, uncommitted(t, e.host.Cwd()), "?? mine.txt")
 }
 
 func TestUnslopCanBeTurnedOff(t *testing.T) {
@@ -77,9 +73,7 @@ func TestUnslopCanBeTurnedOff(t *testing.T) {
 		return ""
 	}
 	handoff := "## Changes\nx\n\n## Commits\n- docs: describe the cache | docs/cache.md\n"
-	if err := e.store.WriteFile(e.store.ArtifactPath(marker.ID, workflow.StageExecute), []byte(handoff), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.store.WriteFile(e.store.ArtifactPath(marker.ID, workflow.StageExecute), []byte(handoff), 0o600))
 	e.commitRun(t.Context(), marker)
 	if data, _ := os.ReadFile(filepath.Join(e.host.Cwd(), "docs", "cache.md")); string(data) != text {
 		t.Fatalf("docs/cache.md = %q", data)

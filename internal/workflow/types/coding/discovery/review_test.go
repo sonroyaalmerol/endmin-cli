@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -20,9 +22,7 @@ func TestReviewNeedsDeliveredChanges(t *testing.T) {
 	call := func(name, args string) string {
 		t.Helper()
 		page, err := scoutTool(t, tools, name).Run(t.Context(), json.RawMessage(args))
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		r.delivered(llm.ToolCall{Name: name, Arguments: args}, page)
 		return page
 	}
@@ -46,9 +46,7 @@ func TestReviewNeedsDeliveredChanges(t *testing.T) {
 		t.Fatal(text)
 	}
 	call("read_file", `{"path":"/run/diff","limit":6}`)
-	if err := r.check(approved); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, r.check(approved))
 	approved.Markdown = "## Verdict\napprove\n\n## Findings\nNone."
 	if err := r.check(approved); err == nil {
 		t.Fatal("accepted without a reference to the inspected code")
@@ -70,9 +68,7 @@ func TestLargeReviewUsesPriorApprovalsAndInspectsRemainingChanges(t *testing.T) 
 		t.Fatal("credited an undelivered page")
 	}
 	r.delivered(llm.ToolCall{Name: ReviewDiff}, page)
-	if err := r.check(output); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, r.check(output))
 }
 
 func TestAReviewPageFitsWhatAnAgyModelIsShown(t *testing.T) {
@@ -93,7 +89,5 @@ func TestFinalReviewNeedsCodeEvenWithPriorApprovals(t *testing.T) {
 		t.Fatal("final review reused all pass approvals without inspecting code")
 	}
 	output.Outcome = spec.OutcomeChanges
-	if err := r.check(output); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, r.check(output))
 }

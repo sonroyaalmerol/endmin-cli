@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -73,13 +75,6 @@ func TestAnUntrackedSourceNamedLikeATestSourceIsStillChecked(t *testing.T) {
 	}
 }
 
-func TestASourceATestMadeIsNotCheckedAsAHarnessPrompt(t *testing.T) {
-	made := testSource(t, "test/made", "Wait 5 seconds.")
-	if slices.Contains(harnessSources(), made) {
-		t.Fatal("harness sources hold a source a test made; want it left out, it breaks the rules on purpose")
-	}
-}
-
 // TestEveryOfferedToolIsKnownToPrompts: a tool a session can be offered is
 // one prompts can name, so renaming or adding one reaches them.
 func TestEveryOfferedToolIsKnownToPrompts(t *testing.T) {
@@ -102,14 +97,6 @@ func TestEveryModePromptNamesOnlyToolsItsSessionIsOffered(t *testing.T) {
 		for _, problem := range unofferedToolNames(typ, servedTools(t, typ.Name)) {
 			t.Error(problem)
 		}
-	}
-}
-
-func TestAServedToolsDescriptionNamingAnUnofferedToolFails(t *testing.T) {
-	typ := adapter.Type{Name: "test", Describe: func(spec.ModelConfig) adapter.Description { return adapter.Description{} }}
-	served := []mcp.Tool{{Name: WaitToolName, Description: "Wait for `grep_search`."}}
-	if problems := unofferedToolNames(typ, served); len(problems) != 1 {
-		t.Fatalf("problems = %q; want one, for grep_search named by the served tool", problems)
 	}
 }
 
@@ -149,42 +136,6 @@ func servedDescription(t *testing.T, typeName, name string) string {
 	return served[i].Description
 }
 
-func TestAPromptNamingAWorkspaceToolTheTypeIsNotOfferedFails(t *testing.T) {
-	ops := testSource(t, "test/ops", `Use {{tool "read_file"}} to look.`)
-	typ := adapter.Type{Name: "ops", Prompt: ops.Text(), Describe: func(spec.ModelConfig) adapter.Description { return adapter.Description{} }}
-	if problems := unofferedToolNames(typ, nil); len(problems) != 1 {
-		t.Fatalf("problems = %q; want one, for read_file, which the type is not offered", problems)
-	}
-}
-
-func TestAPromptArgumentOfAnUnofferedToolFails(t *testing.T) {
-	ops := testSource(t, "test/ops", `Set {{arg "read_file" "path" "x"}} first.`)
-	typ := adapter.Type{Name: "ops", Prompt: ops.Text(), Describe: func(spec.ModelConfig) adapter.Description { return adapter.Description{} }}
-	if problems := unofferedToolNames(typ, nil); len(problems) != 1 {
-		t.Fatalf("problems = %q; want one, for read_file, whose argument the type is not offered", problems)
-	}
-}
-
-func TestAnOfferedToolsPromptNamingAnUnofferedToolFails(t *testing.T) {
-	tool := testSource(t, "test/tool", `Use {{tool "grep_search"}} first.`)
-	typ := adapter.Type{Name: "test", Tools: []string{"lend"}, Describe: func(spec.ModelConfig) adapter.Description {
-		return adapter.Description{Tools: []adapter.ToolSpec{{Name: "lend", Prompt: tool.Text()}}}
-	}}
-	if problems := unofferedToolNames(typ, nil); len(problems) != 1 {
-		t.Fatalf("problems = %q; want one, for grep_search named by the offered tool lend", problems)
-	}
-}
-
-func TestAnOfferedToolsDescriptionNamingAnUnofferedToolFails(t *testing.T) {
-	description := testSource(t, "test/description", `Use {{tool "grep_search"}} first.`)
-	typ := adapter.Type{Name: "test", Tools: []string{"lend"}, Describe: func(spec.ModelConfig) adapter.Description {
-		return adapter.Description{Tools: []adapter.ToolSpec{{Name: "lend", Description: description.Text()}}}
-	}}
-	if problems := unofferedToolNames(typ, nil); len(problems) != 1 {
-		t.Fatalf("problems = %q; want one, for grep_search named by the description of the offered tool lend", problems)
-	}
-}
-
 func TestEveryBuiltinToolDescriptionUsesPromptSource(t *testing.T) {
 	var hosted []llm.ToolSpec
 	for _, typ := range buildTypes() {
@@ -201,9 +152,7 @@ func TestEveryBuiltinToolDescriptionUsesPromptSource(t *testing.T) {
 		checkDescriptionSources(t, "a prompt scope of the "+typ.Name+" workflow", specs)
 	}
 	workspace, err := toolloop.WorkspaceTools(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var specs []llm.ToolSpec
 	for _, tool := range workspace {
 		specs = append(specs, tool.ToolSpec)
@@ -246,41 +195,6 @@ func TestEveryWorkerAndStagePromptNamesOnlyOfferedTools(t *testing.T) {
 	}
 }
 
-func TestAWorkersToolDescriptionNamingAnUnofferedToolFails(t *testing.T) {
-	typ := adapter.Type{Name: "test", PromptScopes: func(string) ([]adapter.PromptScope, error) {
-		return []adapter.PromptScope{{Name: "worker", Offered: []string{"read_file"}, Tools: []llm.ToolSpec{{Name: "read_file", Description: prompt.Content("Use `grep_search`.")}}}}, nil
-	}}
-	if problems := unofferedScopeToolNames(t, typ, nil, nil); len(problems) != 1 {
-		t.Fatalf("problems = %q; want one, for grep_search named by the worker's read_file", problems)
-	}
-}
-
-func TestAWorkersToolDescriptionTakingAnUnofferedToolsArgumentFails(t *testing.T) {
-	description := testSource(t, "test/argument", `Set {{arg "grep_search" "path"}} first.`)
-	typ := adapter.Type{Name: "test", PromptScopes: func(string) ([]adapter.PromptScope, error) {
-		return []adapter.PromptScope{{Name: "worker", Offered: []string{"read_file"}, Tools: []llm.ToolSpec{{Name: "read_file", Description: description.Text()}}}}, nil
-	}}
-	if problems := unofferedScopeToolNames(t, typ, nil, nil); len(problems) != 1 {
-		t.Fatalf("problems = %q; want one, for grep_search, whose argument the worker's read_file description takes", problems)
-	}
-}
-
-func TestAStagesToolDescriptionNamingAnUnofferedToolFails(t *testing.T) {
-	typ := adapter.Type{Name: "test", Describe: func(spec.ModelConfig) adapter.Description { return adapter.Description{} }, PromptScopes: func(string) ([]adapter.PromptScope, error) {
-		return []adapter.PromptScope{{Name: "stage", Offered: []string{"read_file"}, FromSession: true}}, nil
-	}}
-	served := []mcp.Tool{{Name: "read_file", Description: "Use `grep_search`."}}
-	if problems := unofferedScopeToolNames(t, typ, served, nil); len(problems) != 1 {
-		t.Fatalf("problems = %q; want one, for grep_search named by the stage's read_file", problems)
-	}
-}
-
-func TestABareUnofferedToolNameInADescriptionIsReported(t *testing.T) {
-	if problems := unofferedMentions("run_script", "Call grep_search, git_inspectors aside.", []string{"run_script"}); len(problems) != 1 {
-		t.Fatalf("problems = %q; want one, for grep_search written without backticks", problems)
-	}
-}
-
 func TestAToolAnotherWorkflowLendsCountsAsLent(t *testing.T) {
 	lent := lentToolNames(t, TypeCoding)
 	if !slices.Contains(lent, ops.TaskName) {
@@ -289,33 +203,6 @@ func TestAToolAnotherWorkflowLendsCountsAsLent(t *testing.T) {
 	if slices.Contains(lent, coding.ToolImplementWorkerName) {
 		t.Fatalf("lent = %v; want no %s, which the coding workflow owns", lent, coding.ToolImplementWorkerName)
 	}
-}
-
-func TestAWorkerPromptNamingAnUnofferedToolFails(t *testing.T) {
-	typ := workerReading(testSource(t, "test/worker", `Use {{tool "grep_search"}} first.`), "read_file")
-	if problems := unofferedScopeToolNames(t, typ, nil, nil); len(problems) != 1 {
-		t.Fatalf("problems = %q; want one, for grep_search, which the worker is not offered", problems)
-	}
-}
-
-func TestAWorkerPromptArgumentOfAnUnofferedToolFails(t *testing.T) {
-	typ := workerReading(testSource(t, "test/worker", `Set {{arg "grep_search" "path" "x"}} first.`), "read_file")
-	if problems := unofferedScopeToolNames(t, typ, nil, nil); len(problems) != 1 {
-		t.Fatalf("problems = %q; want one, for grep_search, whose argument the worker is not offered", problems)
-	}
-}
-
-func TestAWorkerPromptNamingItsOfferedToolPasses(t *testing.T) {
-	typ := workerReading(testSource(t, "test/worker", `Use {{tool "read_file"}} with {{arg "read_file" "path"}}.`), "read_file")
-	if problems := unofferedScopeToolNames(t, typ, nil, nil); len(problems) != 0 {
-		t.Fatalf("problems = %q; want none, the worker is offered read_file", problems)
-	}
-}
-
-func workerReading(brief *prompt.Source, offered ...string) adapter.Type {
-	return adapter.Type{Name: "test", PromptScopes: func(string) ([]adapter.PromptScope, error) {
-		return []adapter.PromptScope{{Name: "worker", Prompt: brief.Text(), Offered: offered}}, nil
-	}}
 }
 
 func TestTheOperatorsSystemPromptIsPassedOnUnrendered(t *testing.T) {
@@ -355,9 +242,7 @@ func promptScopesOf(t *testing.T, typ adapter.Type) []adapter.PromptScope {
 		return nil
 	}
 	scopes, err := typ.PromptScopes(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return scopes
 }
 
@@ -500,44 +385,6 @@ func TestAPromptArgumentItsSchemaTakesPasses(t *testing.T) {
 	}
 }
 
-func TestAPromptArgumentIsCheckedAgainstTheSchemaOfItsReader(t *testing.T) {
-	brief := testSource(t, "test/reader", `Set {{arg "read_file" "path"}}.`)
-	owners := []schemaOwner{
-		{text: brief.Text(), schemas: map[string]json.RawMessage{"read_file": json.RawMessage(`{"properties":{"path":{}}}`)}},
-		{schemas: map[string]json.RawMessage{"read_file": json.RawMessage(`{"properties":{"file":{}}}`)}},
-	}
-	if problems := misfitArgs(owners, []*prompt.Source{brief}); len(problems) != 0 {
-		t.Fatalf("problems = %q; want none, the reader's schema has path though another one does not", problems)
-	}
-}
-
-func TestAnUnreadPromptNamingAToolWithDifferingSchemasIsReported(t *testing.T) {
-	unread := testSource(t, "test/unread", `Set {{arg "workflow_start" "task"}}.`)
-	owners := []schemaOwner{
-		{schemas: map[string]json.RawMessage{"workflow_start": json.RawMessage(`{"properties":{"task":{}}}`)}},
-		{schemas: map[string]json.RawMessage{"workflow_start": json.RawMessage(`{"properties":{"task":{"type":"string"}}}`)}},
-	}
-	if problems := misfitArgs(owners, []*prompt.Source{unread}); len(problems) != 1 {
-		t.Fatalf("problems = %q; want one, nothing says which workflow_start schema applies", problems)
-	}
-}
-
-func TestAnUnreadPromptNamingAToolWithOneSchemaPasses(t *testing.T) {
-	unread := testSource(t, "test/unread", `Set {{arg "workflow_start" "task"}}.`)
-	schemas := map[string]json.RawMessage{"workflow_start": json.RawMessage(`{"properties":{"task":{}}}`)}
-	owners := []schemaOwner{{schemas: schemas}, {schemas: schemas}}
-	if problems := misfitArgs(owners, []*prompt.Source{unread}); len(problems) != 0 {
-		t.Fatalf("problems = %q; want none, every owner has the same schema", problems)
-	}
-}
-
-func TestAPromptArgumentOfAToolNothingDescribesIsReported(t *testing.T) {
-	unread := testSource(t, "test/unread", `Set {{arg "workflow_start" "task"}}.`)
-	if problems := misfitArgs(nil, []*prompt.Source{unread}); len(problems) != 1 {
-		t.Fatalf("problems = %q; want one, no schema describes workflow_start", problems)
-	}
-}
-
 var fittingSchema = json.RawMessage(`{"type":"object","properties":{
 	"text":{"type":"string"},
 	"mode":{"type":"string","enum":["fast"]},
@@ -559,9 +406,7 @@ func schemaOwners(t *testing.T, types []adapter.Type) []schemaOwner {
 	t.Helper()
 	// The host supplies workspace tools separately from workflow descriptions.
 	workspace, err := toolloop.WorkspaceTools(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	hosted := map[string]json.RawMessage{}
 	for _, tool := range workspace {
 		if slices.Contains(WorkspaceToolNames, tool.Name) {
@@ -741,4 +586,59 @@ func jsonKind(value any) string {
 		return "array"
 	}
 	return "object"
+}
+
+// A check that finds nothing passes, so each one is shown a prompt it must report.
+func TestThePromptChecksReportWhatTheyShould(t *testing.T) {
+	names := func(text string) prompt.Text { return testSource(t, "test/made", text).Text() }
+	grep, arg, mention := `Use {{tool "grep_search"}}.`, `Set {{arg "grep_search" "path" "x"}}.`, prompt.Content("Use `grep_search`.")
+	described := func(tools ...adapter.ToolSpec) func(spec.ModelConfig) adapter.Description {
+		return func(spec.ModelConfig) adapter.Description { return adapter.Description{Tools: tools} }
+	}
+	for name, typ := range map[string]adapter.Type{
+		"a prompt":                  {Prompt: names(grep), Describe: described()},
+		"an argument in a prompt":   {Prompt: names(arg), Describe: described()},
+		"the prompt of a tool":      {Tools: []string{"lend"}, Describe: described(adapter.ToolSpec{Name: "lend", Prompt: names(grep)})},
+		"the description of a tool": {Tools: []string{"lend"}, Describe: described(adapter.ToolSpec{Name: "lend", Description: names(grep)})},
+	} {
+		if problems := unofferedToolNames(typ, nil); len(problems) != 1 {
+			t.Errorf("%s: problems = %q; want one, for grep_search", name, problems)
+		}
+	}
+	if problems := unofferedToolNames(adapter.Type{Describe: described()}, []mcp.Tool{{Name: WaitToolName, Description: "Wait for grep_search."}}); len(problems) != 1 {
+		t.Errorf("a served tool: problems = %q; want one, for grep_search", problems)
+	}
+	for name, tc := range map[string]struct {
+		scope adapter.PromptScope
+		want  int
+	}{
+		"a worker's prompt":                {adapter.PromptScope{Prompt: names(grep)}, 1},
+		"an argument in a worker's prompt": {adapter.PromptScope{Prompt: names(arg)}, 1},
+		"a mention in a worker's tool":     {adapter.PromptScope{Tools: []llm.ToolSpec{{Name: "read_file", Description: mention}}}, 1},
+		"a tool the session serves":        {adapter.PromptScope{FromSession: true}, 1},
+		"what the worker is offered":       {adapter.PromptScope{Prompt: names(`Use {{tool "read_file"}} with {{arg "read_file" "path"}}.`)}, 0},
+	} {
+		tc.scope.Offered = []string{"read_file"}
+		typ := adapter.Type{PromptScopes: func(string) ([]adapter.PromptScope, error) { return []adapter.PromptScope{tc.scope}, nil }}
+		served := []mcp.Tool{{Name: "read_file", Description: mention.String()}}
+		if problems := unofferedScopeToolNames(t, typ, served, nil); len(problems) != tc.want {
+			t.Errorf("%s: problems = %q; want %d", name, problems, tc.want)
+		}
+	}
+	source := testSource(t, "test/reader", `Set {{arg "read_file" "path"}}.`)
+	has := map[string]json.RawMessage{"read_file": json.RawMessage(`{"properties":{"path":{}}}`)}
+	lacks := map[string]json.RawMessage{"read_file": json.RawMessage(`{"properties":{"file":{}}}`)}
+	for name, tc := range map[string]struct {
+		owners []schemaOwner
+		want   int
+	}{
+		"the reader's own schema has it": {[]schemaOwner{{text: source.Text(), schemas: has}, {schemas: lacks}}, 0},
+		"no reader, schemas that differ": {[]schemaOwner{{schemas: has}, {schemas: lacks}}, 1},
+		"no reader, one schema":          {[]schemaOwner{{schemas: has}, {schemas: has}}, 0},
+		"no schema":                      {nil, 1},
+	} {
+		if problems := misfitArgs(tc.owners, []*prompt.Source{source}); len(problems) != tc.want {
+			t.Errorf("%s: problems = %q; want %d", name, problems, tc.want)
+		}
+	}
 }

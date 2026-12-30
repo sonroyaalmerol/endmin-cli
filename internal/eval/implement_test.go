@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
@@ -69,11 +71,11 @@ func implementScripted(t *testing.T, model *scriptedModel, dir string, scored ta
 	recorder := &testkit.MetricsRecorder{}
 	in.metrics = recorder
 	result, err := implementTask(t.Context(), in)
-	testkit.Must(t, err)
+	must.OK(t, err)
 	if !result.OK {
 		t.Fatalf("result = %+v, want the implementation accepted", result)
 	}
-	testkit.Must(t, score(t, dir, scored))
+	must.OK(t, score(t, dir, scored))
 	var checks []bool
 	for _, record := range recorder.ToolRecords() {
 		if record.Name == "project_check" {
@@ -90,7 +92,7 @@ func TestACrossPackageFixIsAppliedInOneCallAndVerified(t *testing.T) {
 		{"path": priceFile, "old": "return sum\n", "new": "return sum * (100 - off) / 100\n"},
 		{"path": shopFile, "old": "price.Total(cents)", "new": "price.Total(cents, 10)"},
 	}})
-	testkit.Must(t, err)
+	must.OK(t, err)
 	model.script(inTurn(t, say(call("edit_file", string(edits))), say(checkCall("")), say(submitDone())))
 	implementScripted(t, model, dir, crossPackageTask)
 	if report := model.answer(2); !strings.HasSuffix(strings.TrimSpace(report), ": pass") {

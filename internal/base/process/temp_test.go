@@ -9,15 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 )
 
 func shell(t *testing.T, script string, timeout time.Duration) process.RunResult {
 	t.Helper()
 	result, err := process.RunCommand(t.Context(), t.TempDir(), []string{"sh", "-c", script}, nil, timeout, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return result
 }
 
@@ -42,15 +42,11 @@ func TestAStoppedCommandLeavesNothing(t *testing.T) {
 	if err != nil || len(entries) != 1 || entries[0].Name() != "kept" {
 		t.Fatalf("left %v, %v; want only what the command that ended by itself kept", entries, err)
 	}
-	if err := process.TidyTemp(time.Now().Add(-time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, process.TidyTemp(time.Now().Add(-time.Hour)))
 	if _, err := os.Stat(filepath.Join(dir, "kept")); err != nil {
 		t.Fatalf("a recent file is gone: %v", err)
 	}
-	if err := process.TidyTemp(time.Now().Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, process.TidyTemp(time.Now().Add(time.Hour)))
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
 		t.Fatalf("an old file stayed: %v, %v", entries, err)
 	}
@@ -60,9 +56,7 @@ func TestCommandsAtOnceHaveTheirOwnDirectoriesAndLaterOnesReuseThem(t *testing.T
 	useTemp(t)
 	env := func() (string, *process.Temp) {
 		vars, temp, err := process.NewTemp([]string{"TMPDIR=/elsewhere"})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return vars[1], temp
 	}
 	first, a := env()
@@ -70,19 +64,13 @@ func TestCommandsAtOnceHaveTheirOwnDirectoriesAndLaterOnesReuseThem(t *testing.T
 	if first == second {
 		t.Fatalf("two running commands share %s", first)
 	}
-	if err := a.Close(false); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, a.Close(false))
 	again, c := env()
 	if again != first {
 		t.Fatalf("got %s, want %s again: the Go tool keeps test results only for the same TMPDIR", again, first)
 	}
-	if err := b.Close(false); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Close(false); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, b.Close(false))
+	must.OK(t, c.Close(false))
 }
 
 func BenchmarkTemp(b *testing.B) {
@@ -92,11 +80,7 @@ func BenchmarkTemp(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		_, temp, err := process.NewTemp(env)
-		if err != nil {
-			b.Fatal(err)
-		}
-		if err := temp.Close(true); err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, err)
+		must.OK(b, temp.Close(true))
 	}
 }

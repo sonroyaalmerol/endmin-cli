@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -82,9 +84,9 @@ func startRun(t *testing.T, plan string, configure func(*spec.ModelConfig)) *run
 		}
 	})
 	r.open()
-	testkit.Must(t, r.engine.Start(t.Context(), adapter.Brief{Task: "Add the three steps.", Entry: "execute", Context: "The plan is settled."}))
+	must.OK(t, r.engine.Start(t.Context(), adapter.Brief{Task: "Add the three steps.", Entry: "execute", Context: "The plan is settled."}))
 	r.engine.OnSessionStart(t.Context())
-	testkit.Must(t, r.engine.RunCommand(t.Context(), "workflow-begin", "--inherit"))
+	must.OK(t, r.engine.RunCommand(t.Context(), "workflow-begin", "--inherit"))
 	marker, ok := workflow.StageMarker(r.fake)
 	if !ok {
 		t.Fatal("the run has no stage marker, want one in Execute")
@@ -107,34 +109,34 @@ func (r *run) open() {
 
 func (r *run) restart() {
 	r.t.Helper()
-	testkit.Must(r.t, r.engine.Close())
+	must.OK(r.t, r.engine.Close())
 	r.open()
 	r.engine.OnSessionStart(r.t.Context())
 }
 
 func (r *run) writePlan(plan string) {
 	r.t.Helper()
-	testkit.Must(r.t, r.store.WriteFile(r.store.ArtifactPath(r.id, workflow.StagePlan), []byte(plan), 0o600))
+	must.OK(r.t, r.store.WriteFile(r.store.ArtifactPath(r.id, workflow.StagePlan), []byte(plan), 0o600))
 }
 
 func (r *run) execute(ctx context.Context, tool, params string) adapter.ToolResult {
 	r.t.Helper()
 	res, err := r.engine.Execute(ctx, tool, "call-1", []byte(params), nil)
-	testkit.Must(r.t, err)
+	must.OK(r.t, err)
 	return res
 }
 
 func (r *run) state() workflow.State {
 	r.t.Helper()
 	state, err := r.store.ReadState(r.id)
-	testkit.Must(r.t, err)
+	must.OK(r.t, err)
 	return state
 }
 
 func (r *run) workingContext(steered ...working.Correction) string {
 	r.t.Helper()
 	text, err := r.engine.WorkingContext(r.t.Context(), steered)
-	testkit.Must(r.t, err)
+	must.OK(r.t, err)
 	return text
 }
 

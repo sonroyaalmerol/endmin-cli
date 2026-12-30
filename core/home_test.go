@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -135,12 +137,8 @@ func shipping(t *testing.T, cwd string) {
 		"node_modules/x/Dockerfile": "FROM x\n",
 	} {
 		full := filepath.Join(cwd, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		must.OK(t, os.WriteFile(full, []byte(text), 0o600))
 	}
 }
 
@@ -166,9 +164,7 @@ func TestAQuestionIsAnsweredAtHome(t *testing.T) {
 	if got := f.host.driver.TypeName(); got != TypeHome {
 		t.Fatalf("in front = %q, want home", got)
 	}
-	if err := f.host.Start("what do you think of the retry design?"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Start("what do you think of the retry design?"))
 	testkit.WaitFor(t, 5*time.Second, func() bool { return len(f.fake.Prompts()) == 1 && f.host.IsIdle() }, "the answer")
 	testkit.WaitFor(t, 5*time.Second, func() bool { return len(f.kinds()) == 2 }, "the answer in the transcript")
 	if kinds := strings.Join(f.kinds(), ","); kinds != "asked,answered" || f.host.driver.TypeName() != TypeHome {
@@ -183,9 +179,7 @@ func TestAWorkflowRunsInFrontAndHandsBack(t *testing.T) {
 	f := newFixture(t, atHome)
 	cwd := f.host.opts.Cwd
 	shipping(t, cwd)
-	if err := f.host.Input(t.Context(), "/ops deploy the api", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/ops deploy the api", DeliverAsFollowUp))
 	testkit.WaitFor(t, 5*time.Second, func() bool { return f.host.driver.TypeName() == "ops" && len(f.kinds()) == 2 }, "ops in front")
 	driver.mu.Lock()
 	brief := driver.briefs[0]
@@ -202,18 +196,14 @@ func TestAWorkflowRunsInFrontAndHandsBack(t *testing.T) {
 		t.Fatalf("the project names files that do not ship it:\n%s", brief.Project)
 	}
 
-	if err := f.host.Input(t.Context(), "use the staging cluster", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "use the staging cluster", DeliverAsFollowUp))
 	testkit.WaitFor(t, 5*time.Second, func() bool { inputs, _ := driver.snapshot(); return len(inputs) == 1 }, "the message to reach ops")
 
 	f.host.workflowFinished(adapter.Finished{Workflow: "ops", Outcome: adapter.OutcomeDone, Report: "Deployed api v2 to staging."})
 	testkit.WaitFor(t, 5*time.Second, func() bool {
 		return f.host.homeInFront() && strings.Contains(lastSystemPrompt(f), "<conversation>")
 	}, "home in front again, in a new session")
-	if kinds := strings.Join(f.kinds(), ","); kinds != "asked,started,steered,ended" {
-		t.Fatalf("transcript = %s", kinds)
-	}
+	must.Equal(t, strings.Join(f.kinds(), ","), "asked,started,steered,ended")
 	if prompt := lastSystemPrompt(f); !strings.Contains(prompt, "Deployed api v2 to staging.") || !strings.Contains(prompt, "<conversation>") {
 		t.Fatalf("home's new session does not know how the run ended:\n%s", prompt)
 	}
@@ -223,13 +213,9 @@ func TestAWorkflowRunsInFrontAndHandsBack(t *testing.T) {
 func TestStopEndsTheWorkflowInFront(t *testing.T) {
 	driver := withOpsType(t)
 	f := newFixture(t, atHome)
-	if err := f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp))
 	testkit.WaitFor(t, 5*time.Second, func() bool { return f.host.driver.TypeName() == "ops" }, "ops in front")
-	if err := f.host.Input(t.Context(), "/stop", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/stop", DeliverAsFollowUp))
 	testkit.WaitFor(t, 5*time.Second, func() bool { return f.host.homeInFront() }, "home in front again")
 	driver.mu.Lock()
 	stopped := driver.stopped
@@ -247,15 +233,11 @@ func TestAFinishedRunCarriesIntoTheNextOne(t *testing.T) {
 	f := newFixture(t, atHome)
 	f.host.stack.log.Add(transcript.Item{Kind: transcript.Ended, Workflow: "coding", RunID: "run-abc", Outcome: "done", Text: "## Findings\nThe retry loop never backs off.", Value: json.RawMessage(`{"remaining":["retry the push"]}`), Checks: []adapter.Check{{Command: "go test ./...", Passed: true}}})
 	f.host.recordInput("ok go ahead and implement all that")
-	if notes := f.host.takeNotes(); !strings.Contains(notes, "run-abc") {
-		t.Fatalf("no note points at the run: %q", notes)
-	}
+	must.Contain(t, f.host.takeNotes(), "run-abc")
 	if err := f.host.callWorkflow(adapter.Call{Workflow: "ops", Brief: adapter.Brief{Task: "apply the fix", From: "run-nope"}}); err == nil || !strings.Contains(err.Error(), "run-abc") {
 		t.Fatalf("an unknown run must be refused with the runs that ended: %v", err)
 	}
-	if err := f.host.callWorkflow(adapter.Call{Workflow: "ops", Brief: adapter.Brief{Task: "apply the fix", From: "run-abc"}}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.callWorkflow(adapter.Call{Workflow: "ops", Brief: adapter.Brief{Task: "apply the fix", From: "run-abc"}}))
 	testkit.WaitFor(t, 5*time.Second, func() bool { driver.mu.Lock(); defer driver.mu.Unlock(); return len(driver.briefs) == 1 }, "ops to start")
 	driver.mu.Lock()
 	prior := driver.briefs[0].Prior
@@ -317,9 +299,7 @@ func TestEachSessionInFrontRunsOnItsOwnPool(t *testing.T) {
 	if got := f.host.leadList(); strings.Join(got, ",") != "zai/pinned,zai/home" || f.host.modelStatus().Role != "home" {
 		t.Fatalf("at home: %v, %+v", got, f.host.modelStatus())
 	}
-	if err := f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp))
 	testkit.WaitFor(t, 5*time.Second, func() bool { return f.host.driver.TypeName() == "ops" }, "ops in front")
 	status := f.host.modelStatus()
 	if got := f.host.leadList(); strings.Join(got, ",") != "zai/ops" || status.Role != string(spec.OpsOrchestrator) || status.Leader != "Ops orchestrator" {

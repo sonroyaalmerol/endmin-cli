@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -23,9 +25,7 @@ func TestDefaultFilesWalkFallback(t *testing.T) {
 		t.Fatalf("defaultFiles: %v", err)
 	}
 	want := []string{"a.txt", "sub/b.go"}
-	if !slices.Equal(files, want) {
-		t.Fatalf("defaultFiles = %v, want %v", files, want)
-	}
+	must.EqualSlices(t, files, want)
 }
 
 func TestDefaultFilesGit(t *testing.T) {

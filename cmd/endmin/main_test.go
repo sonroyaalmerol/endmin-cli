@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestChooseMode(t *testing.T) {
@@ -33,12 +35,8 @@ func TestChooseMode(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got != test.want {
-				t.Fatalf("mode = %v, want %v", got, test.want)
-			}
+			must.OK(t, err)
+			must.Equal(t, got, test.want)
 		})
 	}
 }
@@ -46,9 +44,7 @@ func TestChooseMode(t *testing.T) {
 func TestRunSendsTheMemSubcommandToTheMemCommands(t *testing.T) {
 	t.Setenv("ENDMIN_DIR", t.TempDir())
 	out, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	stdout := os.Stdout
 	os.Stdout = out
 	t.Cleanup(func() { os.Stdout = stdout })
@@ -58,9 +54,7 @@ func TestRunSendsTheMemSubcommandToTheMemCommands(t *testing.T) {
 		t.Fatalf("mem show must succeed: %v", err)
 	}
 	printed, err := os.ReadFile(out.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.Contains(string(printed), "scope: repo") {
 		t.Fatalf("mem show must print the repo scope, printed %q", printed)
 	}
@@ -110,9 +104,7 @@ func TestRunRejectsResumeFlagsInRPC(t *testing.T) {
 func TestDaemonFindsGoToolsAfterSystemPrograms(t *testing.T) {
 	home := t.TempDir()
 	bin := filepath.Join(home, "go", "bin")
-	if err := os.MkdirAll(bin, 0700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(bin, 0700))
 	path := t.TempDir()
 	want := path + string(os.PathListSeparator) + bin
 	if got := withGoBin(path, home); got != want || withGoBin(got, home) != want {

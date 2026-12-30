@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/cold"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
@@ -53,14 +55,10 @@ func TestAVectorShardKeepsDirectionsWithinTheQuantizationError(t *testing.T) {
 	dir := t.TempDir()
 	vectors := [][]float32{{1, 0, -1}, {0, 1, 0}}
 	name, err := cold.WriteVectorShard(dir, vectors)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 
 	shard, err := cold.LoadVectorShard(dir, name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 
 	for row, vector := range vectors {
 		got, err := shard.Cosine(vector, row)
@@ -82,18 +80,12 @@ func TestAVectorShardKeepsDirectionsWithinTheQuantizationError(t *testing.T) {
 func TestADamagedVectorShardIsRefused(t *testing.T) {
 	dir := t.TempDir()
 	name, err := cold.WriteVectorShard(dir, [][]float32{{1, 2}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	path := filepath.Join(dir, "vectors", name)
 	encoded, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	encoded[len(encoded)-5]++
-	if err := os.WriteFile(path, encoded, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, encoded, 0o600))
 
 	_, err = cold.LoadVectorShard(dir, name)
 
@@ -169,9 +161,7 @@ func recallFixture(t *testing.T) fixture {
 func TestRecallWithoutAnEmbedderRanksByWords(t *testing.T) {
 	f := recallFixture(t)
 	indexed := embedder{"v": {1, 0}}
-	if err := cold.NewRecall(f.db, f.dir, indexed).Index(t.Context(), []string{document("vector").String()}, []string{"v"}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, cold.NewRecall(f.db, f.dir, indexed).Index(t.Context(), []string{document("vector").String()}, []string{"v"}))
 
 	got := search(t, f, nil, "zebra")
 
@@ -200,9 +190,7 @@ func TestRecallFusesTheWordAndVectorRanks(t *testing.T) {
 	f := recallFixture(t)
 	vectors := embedder{"b": {1, 0}, "v": {0.9, 0.1}, "w": {0, 1}, "zebra": {1, 0}}
 	uris := []string{document("both").String(), document("vector").String(), document("words").String()}
-	if err := cold.NewRecall(f.db, f.dir, vectors).Index(t.Context(), uris, []string{"b", "v", "w"}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, cold.NewRecall(f.db, f.dir, vectors).Index(t.Context(), uris, []string{"b", "v", "w"}))
 
 	got := search(t, f, vectors, "zebra")
 
@@ -243,13 +231,9 @@ func BenchmarkVectorCosine(b *testing.B) {
 		query[i] = float32(i%7) - 3
 	}
 	name, err := cold.WriteVectorShard(dir, [][]float32{query})
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	shard, err := cold.LoadVectorShard(dir, name)
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := shard.Cosine(query, 0); err != nil {

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 )
 
@@ -22,12 +24,8 @@ func TestSkillHintsFollowEachSessionAcrossRequests(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"alpha", "beta"} {
 		dir := filepath.Join(root, name)
-		if err := os.Mkdir(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\ndescription: Inspect reports\n---\nBody\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.Mkdir(dir, 0o700))
+		must.OK(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\ndescription: Inspect reports\n---\nBody\n"), 0o600))
 	}
 	h := &hintHost{}
 	s := &Session{Guide: guidance.New(guidance.Config{Roots: []string{root}}), host: h}

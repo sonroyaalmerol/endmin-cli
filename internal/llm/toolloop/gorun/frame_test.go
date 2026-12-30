@@ -7,15 +7,15 @@ import (
 	"io"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 )
 
 func wireFrame(t *testing.T, kind frameKind, payload []byte) []byte {
 	t.Helper()
 	var wire bytes.Buffer
-	if err := (&frameWriter{w: &wire}).send(kind, "", payload); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, (&frameWriter{w: &wire}).send(kind, "", payload))
 	return wire.Bytes()
 }
 
@@ -84,9 +84,7 @@ func TestFrameSinkRefusesACallOverTheLimit(t *testing.T) {
 func TestFrameSinkAcceptsACallAtTheLimit(t *testing.T) {
 	calls := make(chan []byte, 1)
 	writeInPieces(t, &frameSink{calls: calls}, wireFrame(t, frameCall, make([]byte, maxCallBytes)), maxCallBytes)
-	if got := len(<-calls); got != maxCallBytes {
-		t.Fatalf("call length = %d, want %d", got, maxCallBytes)
-	}
+	must.Equal(t, len(<-calls), maxCallBytes)
 }
 
 func appended(t *testing.T, limit int, first, more string) *process.CapWriter {
@@ -95,9 +93,7 @@ func appended(t *testing.T, limit int, first, more string) *process.CapWriter {
 	if _, err := io.WriteString(stderr, first); err != nil {
 		t.Fatal(err)
 	}
-	if err := appendStderr(stderr, more); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, appendStderr(stderr, more))
 	return stderr
 }
 
@@ -134,9 +130,7 @@ func BenchmarkFrameRoundTrip(b *testing.B) {
 	b.SetBytes(int64(len(payload)))
 	b.ReportAllocs()
 	for b.Loop() {
-		if err := writer.send(frameReply, "", payload); err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, writer.send(frameReply, "", payload))
 		if _, err := reader.next(frameReply); err != nil {
 			b.Fatal(err)
 		}
@@ -146,9 +140,7 @@ func BenchmarkFrameRoundTrip(b *testing.B) {
 func BenchmarkFrameSink(b *testing.B) {
 	var wire bytes.Buffer
 	writer := &frameWriter{w: &wire}
-	if err := writer.send(frameStdout, "", bytes.Repeat([]byte("x"), pumpChunkBytes)); err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, writer.send(frameStdout, "", bytes.Repeat([]byte("x"), pumpChunkBytes)))
 	sink := &frameSink{stdout: io.Discard}
 	b.SetBytes(int64(wire.Len()))
 	b.ReportAllocs()

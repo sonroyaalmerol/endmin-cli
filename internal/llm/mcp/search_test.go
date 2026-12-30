@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
@@ -28,9 +30,7 @@ func numbered(t *testing.T, count int) mcp.DeferredSet {
 func deferredSet(t *testing.T, tools ...mcp.DeferredTool) mcp.DeferredSet {
 	t.Helper()
 	set, err := mcp.NewDeferredSet(tools)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return set
 }
 

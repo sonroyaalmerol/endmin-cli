@@ -2,9 +2,10 @@ package harness
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
@@ -18,9 +19,7 @@ func TestAnAgentWorkersPolicyAllowsItsServerOnly(t *testing.T) {
 	policy := agentWorkerPolicy("endmin-review")
 	decide := func(call acp.ToolCallUpdate) agent.Verdict {
 		decision, err := policy.Decide(t.Context(), agent.PermissionRequest{Request: acp.PermissionRequest{ToolCall: call}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return decision.Verdict
 	}
 	mcp := func(server string) acp.ToolCallUpdate {
@@ -41,9 +40,7 @@ func TestAnAgentWorkersPolicyAllowsItsServerOnly(t *testing.T) {
 func TestAnAgentWorkersBodyLeavesOutTheSchemasAgyShowsItself(t *testing.T) {
 	eager := mcp.Tool{Name: "scout_read", Description: "Read.", InputSchema: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}}}`), Meta: mcp.ToolMeta{AlwaysLoad: true}}
 	hidden := mcp.Tool{Name: "rare_tool", Description: "Rare.", InputSchema: json.RawMessage(`{"type":"object","properties":{"mode":{"type":"string"}}}`)}
-	if text := describeTools([]mcp.Tool{eager}).String(); text != "" {
-		t.Fatalf("eager tools were described again: %q", text)
-	}
+	must.Equal(t, describeTools([]mcp.Tool{eager}).String(), "")
 	text := describeTools([]mcp.Tool{eager, hidden}).String()
 	if strings.Contains(text, "scout_read") || !strings.Contains(text, "rare_tool") || !strings.Contains(text, `"mode"`) {
 		t.Fatalf("tool description = %q, want only the tool agy hides", text)
@@ -69,9 +66,7 @@ func TestAnAgentWorkerSaysWhatItThinksAndWrites(t *testing.T) {
 		{Kind: toolloop.LoopText, Text: "Looks fine."},
 		{Kind: toolloop.LoopText, Text: "Done."},
 	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("steps = %+v", got)
-	}
+	must.EqualSlices(t, got, want)
 }
 
 func TestAntigravityWorkerCountsTurnAfterContextUpdates(t *testing.T) {

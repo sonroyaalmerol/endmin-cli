@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
@@ -71,9 +73,7 @@ The parser edge cases stay untested.
 func TestCommandInterception(t *testing.T) {
 	f := newFixture(t, nil)
 	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	if err := f.host.Start("Write a design doc for the parser"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Start("Write a design doc for the parser"))
 	testkit.WaitFor(t, 5*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the research prompt")
 	for _, prompt := range testkit.PromptTexts(f.fake.Prompts()) {
 		if strings.HasPrefix(strings.TrimSpace(prompt), "/workflow") {
@@ -139,18 +139,14 @@ func TestFullRunStageOrder(t *testing.T) {
 			f.errs.Add(handoff(socket, token, "done"))
 		}
 	}})
-	if err := host.Start("Ship the parser rewrite"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, host.Start("Ship the parser rewrite"))
 	testkit.WaitFor(t, 20*time.Second, func() bool {
 		mu.Lock()
 		reached := slices.Contains(stages, workflow.StageExecute)
 		mu.Unlock()
 		return reached && host.homeInFront() && !host.queue.Busy()
 	}, "the run to end and home to take over")
-	if err := f.errs.First(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.errs.First())
 	mu.Lock()
 	seen := append([]int(nil), stages...)
 	mu.Unlock()
@@ -192,22 +188,14 @@ func handoff(socketPath, token, outcome string) error {
 func TestAbortCancelsAndDropsQueue(t *testing.T) {
 	f := newFixture(t, nil)
 	f.fake.SetScript(testkit.Script{Delay: 2 * time.Second})
-	if err := f.host.Start("Ship the parser rewrite"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Start("Ship the parser rewrite"))
 	testkit.WaitFor(t, 5*time.Second, func() bool { return f.fake.ActivePrompts() == 1 }, "the research prompt")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := f.host.Abort(ctx); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Abort(ctx))
 	testkit.WaitFor(t, 5*time.Second, func() bool { return f.host.IsIdle() }, "the aborted turn")
-	if got := f.host.LastAssistantStop(); got != coding.StopReasonAborted {
-		t.Fatalf("stop reason = %q, want %q", got, coding.StopReasonAborted)
-	}
-	if got := f.host.pending(); got != 0 {
-		t.Fatalf("queued messages = %d, want 0", got)
-	}
+	must.Equal(t, f.host.LastAssistantStop(), coding.StopReasonAborted)
+	must.Equal(t, f.host.pending(), 0)
 	if got := len(f.fake.NewSessions()); got != 2 {
 		t.Fatalf("sessions = %d, want 2 (no stage advance after abort)", got)
 	}
@@ -219,9 +207,7 @@ func TestStagePolicyMatrix(t *testing.T) {
 	_, baseActive := coding.ToolSets(coding.Describe(spec.ModelConfig{}))
 	t.Cleanup(func() { host.SetActive(baseActive) })
 	cwd := host.Cwd()
-	if err := os.WriteFile(filepath.Join(cwd, "main.go"), []byte("package main\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(cwd, "main.go"), []byte("package main\n"), 0o600))
 	cases := []struct {
 		name   string
 		stage  int
@@ -266,9 +252,7 @@ func TestStagePolicyMatrix(t *testing.T) {
 				request.Paths = []string{cwd}
 			}
 			decision, err := host.policy().Decide(context.Background(), request)
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			if decision.Verdict != tc.want {
 				t.Fatalf("verdict = %d (%s), want %d", decision.Verdict, decision.Reason, tc.want)
 			}
@@ -285,12 +269,8 @@ func inRun(t *testing.T, h *Host, stage int) {
 			t.Error(err)
 		}
 	})
-	if err := store.SaveState("run-AbCdEf", workflow.State{Stage: stage, SessionID: h.SessionID()}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.WriteFile(filepath.Join(store.RunDir("run-AbCdEf"), "cwd.txt"), []byte(h.Cwd()), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SaveState("run-AbCdEf", workflow.State{Stage: stage, SessionID: h.SessionID()}))
+	must.OK(t, store.WriteFile(filepath.Join(store.RunDir("run-AbCdEf"), "cwd.txt"), []byte(h.Cwd()), 0o600))
 	h.setEntries(stageEntries(stage))
 }
 
@@ -304,27 +284,19 @@ func TestBridgeRejectsInactiveToolAndBadToken(t *testing.T) {
 	host := f.host
 	host.SetActive([]string{"read"})
 	result, err := testkit.CallBridge(context.Background(), host.bridge.Path, host.bridge.Token, "workflow_handoff", map[string]any{"markdown": "x", "outcome": "advance"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !result.IsError {
 		t.Fatalf("inactive tool result = %+v, want an error", result)
 	}
-	if !strings.Contains(result.Text, "not active") {
-		t.Fatalf("inactive tool text = %q", result.Text)
-	}
+	must.Contain(t, result.Text, "not active")
 	network := "unix"
 	if runtime.GOOS == "windows" {
 		network = "tcp"
 	}
 	conn, err := net.Dial(network, host.bridge.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	defer func() { _ = conn.Close() }()
-	if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, conn.SetDeadline(time.Now().Add(30*time.Second)))
 	if _, err := fmt.Fprintf(conn, "wrong-token\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -353,9 +325,7 @@ func TestSpawnRacesClose(t *testing.T) {
 			}
 		})
 	}
-	if err := f.host.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Close(ctx))
 	close(stop)
 	wg.Wait()
 }
@@ -363,9 +333,7 @@ func TestSpawnRacesClose(t *testing.T) {
 func TestHostServesTheVirtualStore(t *testing.T) {
 	f := newFixture(t, nil)
 	gate := holdResearchPrompt(t, f.fake)
-	if err := f.host.Start("Refactor the scheduler to inject a clock."); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Start("Refactor the scheduler to inject a clock."))
 	gate.wait(t)
 	defer gate.open()
 	marker, ok := workflow.StageMarker(f.host)
@@ -378,9 +346,7 @@ func TestHostServesTheVirtualStore(t *testing.T) {
 		t.Fatalf("%s is not a virtual path", taskPath)
 	}
 	data, err := f.host.ReadFile(taskPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if string(data) != "Refactor the scheduler to inject a clock.\n" {
 		t.Fatalf("virtual task = %q", data)
 	}
@@ -400,9 +366,7 @@ func TestHostServesTheVirtualStore(t *testing.T) {
 func TestRunFilesAreReadableByTheFileToolsOnly(t *testing.T) {
 	f := newFixture(t, nil)
 	gate := holdResearchPrompt(t, f.fake)
-	if err := f.host.Start("Refactor the scheduler to inject a clock."); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Start("Refactor the scheduler to inject a clock."))
 	gate.wait(t)
 	defer gate.open()
 	marker, ok := workflow.StageMarker(f.host)
@@ -410,22 +374,16 @@ func TestRunFilesAreReadableByTheFileToolsOnly(t *testing.T) {
 		t.Fatal("no stage marker after the kickoff")
 	}
 	store, err := workflow.Open(f.host.opts.AgentDir, coding.Contracts())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	runDir := store.RunDir(marker.ID)
 	task := filepath.Join(runDir, "task.md")
 	other := filepath.Join(store.RunDir("run-other1"), "task.md")
-	if err := store.WriteFile(other, []byte("scheduler of another run\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.WriteFile(other, []byte("scheduler of another run\n"), 0o600))
 	call := func(tool string, args map[string]any) (string, bool) {
 		t.Helper()
 		result, err := callBridgeTool(t, f.host, tool, args)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return result.Text, result.IsError
 	}
 
@@ -477,9 +435,7 @@ func tildePath(t *testing.T, path string) string {
 func TestRunFilesAreWriteProtectedInExecute(t *testing.T) {
 	f := newFixture(t, nil)
 	gate := holdResearchPrompt(t, f.fake)
-	if err := f.host.Start("Refactor the scheduler to inject a clock."); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Start("Refactor the scheduler to inject a clock."))
 	gate.wait(t)
 	defer gate.open()
 	marker, ok := workflow.StageMarker(f.host)
@@ -494,9 +450,7 @@ func TestRunFilesAreWriteProtectedInExecute(t *testing.T) {
 		toolloop.EditFileToolName: {"path": task, "old": "scheduler", "new": "parser"},
 	} {
 		result, err := callBridgeTool(t, f.host, tool, args)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if !result.IsError || !strings.Contains(result.Text, workflow.ErrNativeVirtual) {
 			t.Fatalf("%s(%s) = %+v, want %q", tool, task, result, workflow.ErrNativeVirtual)
 		}
@@ -506,9 +460,7 @@ func TestRunFilesAreWriteProtectedInExecute(t *testing.T) {
 func TestBareReadsOfRunFilesAreLeftToTheStageGate(t *testing.T) {
 	f := newFixture(t, nil)
 	gate := holdResearchPrompt(t, f.fake)
-	if err := f.host.Start("Refactor the scheduler to inject a clock."); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Start("Refactor the scheduler to inject a clock."))
 	gate.wait(t)
 	defer gate.open()
 	marker, ok := workflow.StageMarker(f.host)
@@ -541,14 +493,10 @@ func TestRunFilesAreReadableThroughASymlinkedAgentDir(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	resolved, err := filepath.EvalSymlinks(real)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	f := newFixture(t, func(o *Options) { o.AgentDir = link })
 	gate := holdResearchPrompt(t, f.fake)
-	if err := f.host.Start("Refactor the scheduler to inject a clock."); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Start("Refactor the scheduler to inject a clock."))
 	gate.wait(t)
 	defer gate.open()
 	marker, ok := workflow.StageMarker(f.host)
@@ -558,9 +506,7 @@ func TestRunFilesAreReadableThroughASymlinkedAgentDir(t *testing.T) {
 	for _, root := range []string{link, resolved} {
 		task := filepath.Join(root, "workflows", "workflow", "runs", marker.ID, "task.md")
 		result, err := callBridgeTool(t, f.host, toolloop.ReadFileToolName, map[string]any{"path": task})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if result.IsError || !strings.Contains(result.Text, "inject a clock") {
 			t.Fatalf("read_file(%s) = %+v, want the task", task, result)
 		}
@@ -574,9 +520,7 @@ func (channelKeys) APIKey(context.Context, string) (string, error) { return "tes
 func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 	f := newFixture(t, nil)
 	gate := holdResearchPrompt(t, f.fake)
-	if err := f.host.Start("Refactor the scheduler to inject a clock."); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Start("Refactor the scheduler to inject a clock."))
 	session := gate.wait(t)
 	defer gate.open()
 	marker, ok := workflow.StageMarker(f.host)
@@ -584,9 +528,7 @@ func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 		t.Fatal("no stage marker after the kickoff")
 	}
 	store, err := workflow.Open(f.host.opts.AgentDir, coding.Contracts())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	paths := kickoffFiles(t, store, marker)
 	if len(paths) < 2 {
@@ -596,9 +538,7 @@ func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 	runFiles := make([]string, 0, len(paths))
 	for index, path := range paths {
 		data, err := store.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		wants[index] = string(data)
 		if strings.HasPrefix(path, store.RunDir(marker.ID)+string(filepath.Separator)) {
 			runFiles = append(runFiles, path)
@@ -608,9 +548,7 @@ func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 		t.Fatalf("kickoff files = %v, want at least the task", paths)
 	}
 	sub, err := fs.Sub(store.FS, "runs/"+marker.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	mounted := mountedReads(t, f.host.Cwd(), toolloop.WithMount(store.RunDir(marker.ID), sub), runFiles)
 	for index, path := range paths {
 		want := wants[index]
@@ -622,9 +560,7 @@ func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 			t.Fatalf("acp read(%s) = %d bytes, want %d bytes", path, len(read.Content), len(want))
 		}
 		native, err := callBridgeTool(t, f.host, toolloop.ReadFileToolName, map[string]any{"path": path})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if native.IsError || !readFileHasContent(native.Text, want) {
 			t.Fatalf("read_file(%s) = %q (error %v), want the store bytes %q", path, native.Text, native.IsError, want)
 		}
@@ -649,9 +585,7 @@ func indexOf(paths []string, want string) int {
 func kickoffFiles(t *testing.T, store workflow.Store, marker spec.Marker) []string {
 	t.Helper()
 	kickoff, err := store.Kickoff(marker.ID, marker.Stage, nil, working.Input{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	seen := map[string]bool{}
 	var out []string
 	for _, match := range regexp.MustCompile(`path="([^"]+)"`).FindAllStringSubmatch(kickoff, -1) {
@@ -742,9 +676,7 @@ func mountedReads(t *testing.T, project string, mount *toolloop.Mount, paths []s
 			out = append(out, content)
 		}
 	}
-	if len(out) != len(paths) {
-		t.Fatalf("llm tool results = %d, want %d", len(out), len(paths))
-	}
+	must.Equal(t, len(out), len(paths))
 	return out
 }
 
@@ -777,9 +709,7 @@ func resumeFixture(t *testing.T, log *eventLog, prepare func(*testkit.ACPHost), 
 func resumeStore(t *testing.T, f *hostFixture) workflow.Store {
 	t.Helper()
 	store, err := workflow.Open(f.host.opts.AgentDir, coding.Contracts())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	return store
 }
@@ -788,20 +718,12 @@ func seedResumeRun(t *testing.T, store workflow.Store, state workflow.State) {
 	t.Helper()
 	if state.Outcome != "" {
 		runDir := store.RunDir(resumeRun)
-		if err := store.WriteFile(filepath.Join(runDir, "task.md"), []byte("Ship the parser rewrite\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, store.WriteFile(filepath.Join(runDir, "task.md"), []byte("Ship the parser rewrite\n"), 0o600))
 		artifact := store.ArtifactPath(resumeRun, state.Stage)
-		if err := store.WriteFile(artifact, []byte(validHandoff), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.WriteFile(artifact+".outcome", []byte(string(state.Outcome)+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, store.WriteFile(artifact, []byte(validHandoff), 0o600))
+		must.OK(t, store.WriteFile(artifact+".outcome", []byte(string(state.Outcome)+"\n"), 0o600))
 	}
-	if err := store.SaveState(resumeRun, state); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SaveState(resumeRun, state))
 }
 
 func knownResumeHost(fakeHost *testkit.ACPHost) {
@@ -828,9 +750,7 @@ func TestResumeInterruptedSameSession(t *testing.T) {
 	})
 	store := resumeStore(t, f)
 	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: workflow.StageResearch, Attempt: 1})
-	if err := f.host.Resume(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Resume())
 	testkit.WaitFor(t, 10*time.Second, func() bool {
 		return slices.Contains(testkit.PromptTexts(f.fake.Prompts()), continuationPrompt)
 	}, "the continuation prompt")
@@ -840,12 +760,8 @@ func TestResumeInterruptedSameSession(t *testing.T) {
 			count++
 		}
 	}
-	if count != 1 {
-		t.Fatalf("continuation prompts = %d, want 1", count)
-	}
-	if got := f.host.SessionID(); got != resumeSession {
-		t.Fatalf("session = %q, want %q", got, resumeSession)
-	}
+	must.Equal(t, count, 1)
+	must.Equal(t, f.host.SessionID(), resumeSession)
 }
 
 func TestResumeDisabledRestartsStage(t *testing.T) {
@@ -862,9 +778,7 @@ func TestResumeDisabledRestartsStage(t *testing.T) {
 	store := resumeStore(t, f)
 	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: workflow.StageResearch})
 	notices := log.count(EventUINotify)
-	if err := f.host.Resume(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Resume())
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the kickoff prompt")
 	state := waitState(t, store, func(state workflow.State) bool {
 		return state.SessionID == f.host.SessionID() && state.Attempt == 1
@@ -887,16 +801,12 @@ func TestResumeCompletedRun(t *testing.T) {
 	store := resumeStore(t, f)
 	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: workflow.StageResearch, Attempt: 1, Completed: true})
 	base := log.count(EventUIStatus)
-	if err := f.host.Resume(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Resume())
 	waitEvents(t, log, EventUIStatus, base)
 	if prompts := f.fake.Prompts(); len(prompts) != 0 {
 		t.Fatalf("prompts = %v, want none", testkit.PromptTexts(prompts))
 	}
-	if got := f.host.SessionID(); got != resumeSession {
-		t.Fatalf("session = %q, want %q", got, resumeSession)
-	}
+	must.Equal(t, f.host.SessionID(), resumeSession)
 }
 
 func TestResumeSavedOutcomeAdvances(t *testing.T) {
@@ -905,9 +815,7 @@ func TestResumeSavedOutcomeAdvances(t *testing.T) {
 	})
 	store := resumeStore(t, f)
 	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: workflow.StageResearch, Attempt: 1, Outcome: workflow.OutcomeAdvance})
-	if err := f.host.Resume(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Resume())
 	state := waitState(t, store, func(state workflow.State) bool { return state.Stage == workflow.StagePlan })
 	if state.Outcome != "" {
 		t.Fatalf("outcome after advancing = %q, want empty", state.Outcome)
@@ -931,13 +839,9 @@ func TestResumeSavedOutcomeRebinds(t *testing.T) {
 	}
 	store := resumeStore(t, f)
 	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: workflow.StageResearch, Attempt: 1, Outcome: workflow.OutcomeAdvance})
-	if err := f.host.Resume(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Resume())
 	state := waitState(t, store, func(state workflow.State) bool { return state.Stage == workflow.StagePlan })
-	if state.SessionID != f.host.SessionID() {
-		t.Fatalf("state session = %q, want %q", state.SessionID, f.host.SessionID())
-	}
+	must.Equal(t, state.SessionID, f.host.SessionID())
 }
 
 func newTestQueue() *conversation.RunQueue {
@@ -968,9 +872,7 @@ func TestHostAbortRestoresClaimedAndSkipsPrompt(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := host.Abort(ctx); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, host.Abort(ctx))
 	restored, ok := log.first(EventQueueRestored)
 	if !ok {
 		t.Fatal("abort did not emit queue_restored")
@@ -983,12 +885,8 @@ func TestHostAbortRestoresClaimedAndSkipsPrompt(t *testing.T) {
 		t.Fatal("abort did not emit queue_update")
 	}
 	before := len(f.fake.Prompts())
-	if err := host.turn(ctx, claimed.Text); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(f.fake.Prompts()); got != before {
-		t.Fatalf("prompts = %d, want %d", got, before)
-	}
+	must.OK(t, host.turn(ctx, claimed.Text))
+	must.Equal(t, len(f.fake.Prompts()), before)
 }
 
 func TestHostAbortIdleAfterCommandReleaseDoesNotSkipPrompt(t *testing.T) {
@@ -1001,9 +899,7 @@ func TestHostAbortIdleAfterCommandReleaseDoesNotSkipPrompt(t *testing.T) {
 	}, "the command run to settle")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := host.Abort(ctx); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, host.Abort(ctx))
 	if log.count(EventQueueRestored) != 0 {
 		t.Fatal("idle abort restored an already finished command")
 	}
@@ -1024,9 +920,7 @@ func TestHostTakeSteeringRequiresActiveSession(t *testing.T) {
 		t.Fatalf("takeSteering not prompting = %q", got)
 	}
 	session, err := host.sess.currentSession()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	host.queue.BeginPrompt(session)
 	defer host.queue.EndPrompt()
 	if got := host.takeSteering("other"); len(got) != 0 {
@@ -1062,9 +956,7 @@ func TestHostQueueStateAndClear(t *testing.T) {
 	if err := host.SetSteeringMode("bogus"); !errors.Is(err, ErrDeliveryMode) {
 		t.Fatalf("bogus steering mode error = %v", err)
 	}
-	if err := host.SetFollowUpMode(string(DeliveryAll)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, host.SetFollowUpMode(string(DeliveryAll)))
 	host.queue.Push(conversation.Item{Text: "steer", Steer: true, User: true})
 	host.queue.Push(conversation.Item{Text: "follow", User: true, FollowUp: true})
 	queue := host.Queue()
@@ -1087,9 +979,7 @@ func TestHostQueueStateAndClear(t *testing.T) {
 func TestNewRejectsInvalidDeliveryMode(t *testing.T) {
 	fakeHost := testkit.NewACPHost()
 	rt, err := agent.New(t.Context(), agent.Options{Starter: fakeHost.Starter(), FileSystem: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -1109,9 +999,7 @@ func decideBare(t *testing.T, host *Host, call acp.ToolCallUpdate) agent.Decisio
 		SessionID: host.SessionID(),
 		Request:   acp.PermissionRequest{SessionID: host.SessionID(), ToolCall: call},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return decision
 }
 
@@ -1120,9 +1008,7 @@ func TestInactiveToolGuidanceNamesOnlyActiveTools(t *testing.T) {
 	f.host.setEntries(stageEntries(workflow.StageResearch))
 	f.host.SetActive([]string{toolloop.ReadToolName, "workflow_handoff"})
 	result, err := callBridgeTool(t, f.host, coding.ToolCodeSymbols, map[string]any{"query": "scheduler"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !result.IsError {
 		t.Fatalf("inactive code search = %+v, want an error", result)
 	}
@@ -1143,25 +1029,13 @@ func TestInactiveToolGuidanceNamesOnlyActiveTools(t *testing.T) {
 
 func TestResearchReadsOutsideTheWorkspace(t *testing.T) {
 	outside, err := filepath.EvalSymlinks(testkit.OutsideTempDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	notes := filepath.Join(outside, "notes.md")
-	if err := os.WriteFile(notes, []byte("outside notes\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(outside, ".ssh"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(notes, []byte("outside notes\n"), 0o600))
+	must.OK(t, os.MkdirAll(filepath.Join(outside, ".ssh"), 0o700))
 	secret := filepath.Join(outside, ".ssh", "id_rsa")
-	if err := os.WriteFile(secret, []byte("key\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	answers := &approver{}
-	f := newFixture(t, func(opts *Options) { opts.HasUI = true; opts.Events = answers.sink })
-	answers.mu.Lock()
-	answers.host = f.host
-	answers.mu.Unlock()
+	must.OK(t, os.WriteFile(secret, []byte("key\n"), 0o600))
+	f, answers := approving(t, nil)
 	f.host.setEntries(stageEntries(workflow.StageResearch))
 
 	decision := decideBare(t, f.host, acp.ToolCallUpdate{
@@ -1172,9 +1046,7 @@ func TestResearchReadsOutsideTheWorkspace(t *testing.T) {
 	if decision.Verdict != agent.VerdictAllow {
 		t.Fatalf("research read of an outside file = %d (%s), want allow", decision.Verdict, decision.Reason)
 	}
-	answers.mu.Lock()
-	asked := slices.Clone(answers.titles)
-	answers.mu.Unlock()
+	asked := answers.asked()
 	if len(asked) != 1 || !strings.Contains(asked[0], "read access to the folder "+outside) {
 		t.Fatalf("questions = %q, want one question for read access to %s", asked, outside)
 	}
@@ -1188,16 +1060,12 @@ func TestResearchReadsOutsideTheWorkspace(t *testing.T) {
 	}
 
 	result, err := callBridgeTool(t, f.host, toolloop.ReadFileToolName, map[string]any{"path": notes})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.IsError || !strings.Contains(result.Text, "outside notes") {
 		t.Fatalf("read_file(outside) = %+v", result)
 	}
 	denied, err := callBridgeTool(t, f.host, toolloop.ReadFileToolName, map[string]any{"path": secret})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !denied.IsError || !strings.Contains(denied.Text, toolloop.ErrPathEscape.Error()) {
 		t.Fatalf("read_file(hidden) = %+v, want a path escape", denied)
 	}
@@ -1220,14 +1088,8 @@ func quote(value string) string {
 func TestResearchOutsideRecursiveToolsAskOncePerFolder(t *testing.T) {
 	outside := testkit.OutsideTempDir(t)
 	notes := filepath.Join(outside, "notes.txt")
-	if err := os.WriteFile(notes, []byte("needle\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	answers := &approver{}
-	f := newFixture(t, func(opts *Options) { opts.HasUI = true; opts.Events = answers.sink })
-	answers.mu.Lock()
-	answers.host = f.host
-	answers.mu.Unlock()
+	must.OK(t, os.WriteFile(notes, []byte("needle\n"), 0o600))
+	f, answers := approving(t, nil)
 	f.host.setEntries(stageEntries(workflow.StageResearch))
 	f.host.SetActive([]string{toolloop.ReadToolName, toolloop.ListToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName, workflow.ToolDiscoverWorker})
 	for _, tc := range []struct {
@@ -1245,157 +1107,19 @@ func TestResearchOutsideRecursiveToolsAskOncePerFolder(t *testing.T) {
 			t.Fatalf("%s outside = %+v, want the file found", tc.tool, result)
 		}
 	}
-	answers.mu.Lock()
-	asked := slices.Clone(answers.titles)
-	answers.mu.Unlock()
+	asked := answers.asked()
 	if len(asked) != 1 {
 		t.Fatalf("questions = %q, want one for the folder", asked)
 	}
 	list, err := callBridgeTool(t, f.host, toolloop.ListToolName, map[string]any{"path": outside})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if list.IsError || !strings.Contains(list.Text, "notes.txt") {
 		t.Fatalf("ls(outside) = %+v, want notes.txt listed", list)
 	}
 	read, err := callBridgeTool(t, f.host, toolloop.ReadFileToolName, map[string]any{"path": notes, "offset": 1, "limit": 5})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if read.IsError || !strings.Contains(read.Text, "needle") {
 		t.Fatalf("read_file(outside) = %+v", read)
-	}
-}
-
-func TestHomeAgentDirectoryIsRefusedWithoutAsking(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	agentDir := filepath.Join(home, "endmin-agent")
-	if err := os.MkdirAll(filepath.Join(agentDir, "workflows"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	answers := &approver{}
-	f := newFixture(t, func(opts *Options) {
-		opts.HasUI = true
-		opts.Events = answers.sink
-		opts.AgentDir = agentDir
-	})
-	answers.mu.Lock()
-	answers.host = f.host
-	answers.mu.Unlock()
-	if err := f.host.workspaces.Allowed(t.Context(), "~/endmin-agent/workflows/plan.toml", guard.ReadAccess); err == nil {
-		t.Fatal("a read of ~/endmin-agent/workflows/plan.toml was allowed, want a refusal")
-	}
-	answers.mu.Lock()
-	asked := len(answers.titles)
-	answers.mu.Unlock()
-	if asked != 0 {
-		t.Fatalf("a read of the agent directory asked the user %d times, want 0", asked)
-	}
-}
-
-func TestHomePathsAreRefusedWithoutAskingWhenSecret(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	key := filepath.Join(home, ".ssh", "id_rsa")
-	if err := os.MkdirAll(filepath.Dir(key), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(key, []byte("key\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	answers := &approver{}
-	f := newFixture(t, func(opts *Options) { opts.HasUI = true; opts.Events = answers.sink })
-	answers.mu.Lock()
-	answers.host = f.host
-	answers.mu.Unlock()
-	if err := f.host.workspaces.Allowed(t.Context(), "~/.ssh/id_rsa", guard.ReadAccess); err == nil {
-		t.Fatal("a read of ~/.ssh/id_rsa was allowed, want a refusal")
-	}
-	answers.mu.Lock()
-	asked := len(answers.titles)
-	answers.mu.Unlock()
-	if asked != 0 {
-		t.Fatalf("a read of ~/.ssh/id_rsa asked the user %d times, want 0", asked)
-	}
-}
-
-func TestHomePathInsideAnAddedDirectoryIsAllowedWithoutAsking(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	notes := filepath.Join(home, "projects", "notes.md")
-	if err := os.MkdirAll(filepath.Dir(notes), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(notes, []byte("needle\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	answers := &approver{}
-	dirs := []string{filepath.Join(home, "projects")}
-	f := newFixture(t, func(opts *Options) {
-		opts.HasUI = true
-		opts.Events = answers.sink
-		opts.AddDirsNow = func() []string { return dirs }
-	})
-	answers.mu.Lock()
-	answers.host = f.host
-	answers.mu.Unlock()
-	if err := f.host.workspaces.Allowed(t.Context(), "~/projects/notes.md", guard.ReadAccess); err != nil {
-		t.Fatalf("a read of ~/projects/notes.md inside an added directory was refused: %v", err)
-	}
-	answers.mu.Lock()
-	asked := len(answers.titles)
-	answers.mu.Unlock()
-	if asked != 0 {
-		t.Fatalf("a read inside an added directory asked the user %d times, want 0", asked)
-	}
-	read, err := callBridgeTool(t, f.host, toolloop.ReadFileToolName, map[string]any{"path": "~/projects/notes.md"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if read.IsError || !strings.Contains(read.Text, "needle") {
-		t.Fatalf("read_file(~/projects/notes.md) = %+v, want the file content", read)
-	}
-	answers.mu.Lock()
-	asked = len(answers.titles)
-	answers.mu.Unlock()
-	if asked != 0 {
-		t.Fatalf("read_file(~/projects/notes.md) asked the user %d times, want 0", asked)
-	}
-}
-
-func TestHomePathOutsideTheAddedDirectoryIsAsked(t *testing.T) {
-	home := testkit.OutsideTempDir(t)
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	notes := filepath.Join(home, "elsewhere", "notes.md")
-	if err := os.MkdirAll(filepath.Dir(notes), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(notes, []byte("needle\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	answers := &approver{}
-	dirs := []string{filepath.Join(home, "projects")}
-	f := newFixture(t, func(opts *Options) {
-		opts.HasUI = true
-		opts.Events = answers.sink
-		opts.AddDirsNow = func() []string { return dirs }
-	})
-	answers.mu.Lock()
-	answers.host = f.host
-	answers.mu.Unlock()
-	if err := f.host.workspaces.Allowed(t.Context(), "~/elsewhere/notes.md", guard.ReadAccess); err != nil {
-		t.Fatalf("a read of ~/elsewhere/notes.md was refused: %v", err)
-	}
-	answers.mu.Lock()
-	asked := len(answers.titles)
-	answers.mu.Unlock()
-	if asked != 1 {
-		t.Fatalf("a read of ~/elsewhere/notes.md outside the added directory asked the user %d times, want 1", asked)
 	}
 }
 
@@ -1406,9 +1130,7 @@ func TestResearchOutsidePseudoFilesRefused(t *testing.T) {
 	f := newFixture(t, nil)
 	f.host.setEntries(stageEntries(workflow.StageResearch))
 	result, err := callBridgeTool(t, f.host, toolloop.ReadFileToolName, map[string]any{"path": "/proc/self/environ", "offset": 1, "limit": 5})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !result.IsError || !strings.Contains(result.Text, toolloop.ErrPathEscape.Error()) {
 		t.Fatalf("read_file(/proc/self/environ) = %+v, want a path escape", result)
 	}
@@ -1427,23 +1149,15 @@ func TestObserveUsageFeedsFastExecuteTokens(t *testing.T) {
 	host := f.host
 	marker := spec.Marker{ID: "run-AbCdEf", Stage: workflow.StageExecute}
 	raw, err := json.Marshal(marker)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	host.setEntries([]spec.Entry{{Type: workflow.MarkerType, Data: raw}})
 	store, err := workflow.Open(host.opts.AgentDir, coding.Contracts())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	if err := store.SaveState(marker.ID, workflow.State{SessionID: host.SessionID(), Stage: workflow.StageExecute, Fast: true}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SaveState(marker.ID, workflow.State{SessionID: host.SessionID(), Stage: workflow.StageExecute, Fast: true}))
 	host.observe(agent.Event{Type: agent.EventUsage, SessionID: host.SessionID(), Data: acp.UsageUpdate{Size: 128000, Meta: &acp.UsageMeta{PromptTokens: 7, CompletionTokens: 5}}})
 	st, err := store.ReadState(marker.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if st.FastTokens != 12 || st.FastContext != 7 {
 		t.Fatalf("fast tokens = %d, context = %d, want 12 and 7", st.FastTokens, st.FastContext)
 	}
@@ -1451,18 +1165,14 @@ func TestObserveUsageFeedsFastExecuteTokens(t *testing.T) {
 	defer host.queue.EndPrompt()
 	host.observe(agent.Event{Type: agent.EventUsage, SessionID: host.SessionID(), Data: acp.UsageUpdate{Size: 40000, Meta: &acp.UsageMeta{PromptTokens: 32000}}})
 	st, err = store.ReadState(marker.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !st.FastTripped || st.FastReason != "context reached 32000 tokens, the 32000-token red limit" {
 		t.Fatalf("state at 80%% of a 40000-token window = %+v, want a red trip", st)
 	}
 	host.observe(agent.Event{Type: agent.EventUsage, SessionID: host.SessionID(), Data: acp.UsageUpdate{}})
 	host.observe(agent.Event{Type: agent.EventUsage, SessionID: "other", Data: acp.UsageUpdate{Meta: &acp.UsageMeta{PromptTokens: 100}}})
 	st, err = store.ReadState(marker.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if st.FastTokens != 32012 {
 		t.Fatalf("fast tokens = %d, want usage without meta or from another session ignored", st.FastTokens)
 	}
@@ -1471,9 +1181,7 @@ func TestObserveUsageFeedsFastExecuteTokens(t *testing.T) {
 func TestTurnReplacesFailedSession(t *testing.T) {
 	f := newFixture(t, nil)
 	f.fake.SetScript(testkit.Script{IgnoreCancel: true, Delay: 2 * time.Second})
-	if err := f.host.Start("Ship the parser rewrite"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Start("Ship the parser rewrite"))
 	testkit.WaitFor(t, 5*time.Second, func() bool { return f.fake.ActivePrompts() == 1 }, "the research prompt")
 	abortCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -1481,9 +1189,7 @@ func TestTurnReplacesFailedSession(t *testing.T) {
 		t.Fatalf("abort error = %v", err)
 	}
 	failed, err := f.host.sess.currentSession()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	testkit.WaitFor(t, 3*time.Second, func() bool { return failed.State() == agent.StateFailed }, "the failed session")
 	testkit.WaitFor(t, 5*time.Second, func() bool { return f.host.IsIdle() }, "the aborted turn")
 	before := len(f.fake.NewSessions())
@@ -1498,9 +1204,7 @@ func TestTurnReplacesFailedSession(t *testing.T) {
 		t.Fatalf("prompts = %v", testkit.PromptTexts(f.fake.Prompts()))
 	}
 	current, err := f.host.sess.currentSession()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if current.ID() == failed.ID() {
 		t.Fatal("host kept prompting the failed session")
 	}
@@ -1509,9 +1213,7 @@ func TestTurnReplacesFailedSession(t *testing.T) {
 		t.Fatal("no stage marker")
 	}
 	store, err := workflow.Open(f.host.opts.AgentDir, coding.Contracts())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	if _, err := store.AssertActive(marker, current.ID()); err != nil {
 		t.Fatalf("stage not rebound to the replacement session: %v", err)
@@ -1576,9 +1278,7 @@ func TestPreflightPrimaryUniformAcrossBackends(t *testing.T) {
 	if len(primaryErr.Attempts) != 1 || primaryErr.Attempts[0].Model != "nobody/no-such-model" {
 		t.Fatalf("attempts: %+v", primaryErr.Attempts)
 	}
-	if !strings.Contains(err.Error(), "Home model: no runnable model") {
-		t.Fatalf("error = %q", err.Error())
-	}
+	must.Contain(t, err.Error(), "Home model: no runnable model")
 
 	// An empty pool is a preflight failure too, reported without attempts.
 	failed := preflightLead(t.Context(), uniformConfig(), spec.Home, "", runnable)
@@ -1760,9 +1460,7 @@ func TestRuntimePoolStartsBackendsLazily(t *testing.T) {
 	if err != nil {
 		t.Fatalf("claude/sonnet: runtimeForModel: %v", err)
 	}
-	if wire != "sonnet" {
-		t.Fatalf("claude/sonnet: wire model = %q, want %q", wire, "sonnet")
-	}
+	must.Equal(t, wire, "sonnet")
 	if got := mgr.started("acp:claude"); got != 1 {
 		t.Fatalf("acp:claude backend started %d times, want 1", got)
 	}
@@ -1791,12 +1489,39 @@ func TestAResumedRunIsToldOfTheBackgroundJobsTheRestartCutOff(t *testing.T) {
 	})
 	store := resumeStore(t, f)
 	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: workflow.StageExecute, Attempt: 1})
-	if err := f.host.Resume(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Resume())
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "a prompt after the restore")
 	prompts := testkit.PromptTexts(f.fake.Prompts())
 	if !strings.Contains(prompts[0], "implement_worker") || !strings.Contains(prompts[0], "will never come") {
 		t.Fatalf("prompts = %q, want the model told the worker was cut off", prompts)
+	}
+}
+
+func TestPathsUnderHomeAreJudgedWhereTheyLead(t *testing.T) {
+	for _, tc := range []struct {
+		name, path     string
+		allowed, asked bool
+	}{
+		{"in an added directory", "~/projects/notes.md", true, false},
+		{"outside the added directories", "~/elsewhere/notes.md", true, true},
+		{"a secret", "~/.ssh/id_rsa", false, false},
+		{"the agent directory", "~/endmin-agent/workflows/plan.toml", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := testkit.OutsideTempDir(t)
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			file := filepath.Join(home, filepath.FromSlash(strings.TrimPrefix(tc.path, "~/")))
+			must.OK(t, os.MkdirAll(filepath.Dir(file), 0o700))
+			must.OK(t, os.WriteFile(file, []byte("needle\n"), 0o600))
+			f, answers := approving(t, func(opts *Options) {
+				opts.AgentDir = filepath.Join(home, "endmin-agent")
+				opts.AddDirsNow = func() []string { return []string{filepath.Join(home, "projects")} }
+			})
+			err := f.host.workspaces.Allowed(t.Context(), tc.path, guard.ReadAccess)
+			if asked := answers.asked(); (err == nil) != tc.allowed || (len(asked) == 1) != tc.asked || len(asked) > 1 {
+				t.Fatalf("a read of %s: %v after the questions %q; want allowed %v, asked %v", tc.path, err, asked, tc.allowed, tc.asked)
+			}
+		})
 	}
 }

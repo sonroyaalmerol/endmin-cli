@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 )
 
@@ -26,17 +28,13 @@ func symlink(t *testing.T, target, link string) {
 func TestResolveLenientWalksUpOnNonNotExistErrors(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "file.txt")
-	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(file, []byte("x"), 0o644))
 	nested := filepath.Join(file, "child")
 	if _, err := fspath.ResolveExisting(nested); err == nil {
 		t.Fatal("ResolveExisting resolved a path through a regular file")
 	}
 	resolvedFile, err := filepath.EvalSymlinks(file)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if got, want := fspath.ResolveLenient(nested), filepath.Join(resolvedFile, "child"); got != want {
 		t.Fatalf("lenient = %q, want %q", got, want)
 	}
@@ -45,9 +43,7 @@ func TestResolveLenientWalksUpOnNonNotExistErrors(t *testing.T) {
 func TestALinkToAMissingPlaceLeadsThere(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "root")
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(root, 0o755))
 	gone := filepath.Join(dir, "gone")
 	symlink(t, gone, filepath.Join(root, "far"))
 	symlink(t, filepath.Join("..", "gone"), filepath.Join(root, "near"))
@@ -70,28 +66,18 @@ func TestWithinRejectsSymlinkEscape(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "root")
 	outside := filepath.Join(dir, "outside")
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(outside, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(root, 0o755))
+	must.OK(t, os.MkdirAll(outside, 0o755))
+	must.OK(t, os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("x"), 0o644))
 	link := filepath.Join(root, "escape")
 	symlink(t, outside, link)
 	resolved, err := fspath.ResolveExisting(filepath.Join(link, "secret.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if fspath.Within(root, resolved) {
 		t.Fatalf("resolved %q is within %q", resolved, root)
 	}
 	resolvedLink, err := fspath.ResolveExisting(link)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if fspath.Within(root, resolvedLink) {
 		t.Fatalf("resolved %q is within %q", resolvedLink, root)
 	}
@@ -156,9 +142,7 @@ func TestWithinAndNormalizeDirsAreCaseInsensitiveOnWindows(t *testing.T) {
 func mustAbs(t *testing.T, path string) string {
 	t.Helper()
 	abs, err := filepath.Abs(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return abs
 }
 
@@ -204,19 +188,11 @@ func TestReadableBelowSkipsSecretsAndPseudoFilesystems(t *testing.T) {
 
 func TestResolveUnderMatchesAFullResolve(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	outside := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "a", "b"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "a", "b", "f.go"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(root, "a", "out")); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Join(root, "a", "b"), 0o700))
+	must.OK(t, os.WriteFile(filepath.Join(root, "a", "b", "f.go"), nil, 0o600))
+	must.OK(t, os.Symlink(outside, filepath.Join(root, "a", "out")))
 	for _, rel := range []string{"a/b/f.go", "a/b", "a/out/x", "a/out", "a/missing/z", "a/b/../b/f.go", "."} {
 		path := filepath.Join(root, rel)
 		for _, lenient := range []bool{true, false} {

@@ -4,13 +4,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestASpecIsCheckedBeforeAnythingRuns(t *testing.T) {
 	good := Spec{What: "postgres for the tests", Start: "docker run -d --name pg postgres", Stop: "docker rm -f pg"}
-	if err := good.Check(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, good.Check())
 	for name, bad := range map[string]Spec{
 		"no what": {Start: "a", Stop: "b"},
 		"no stop": {What: "x", Start: "a"},

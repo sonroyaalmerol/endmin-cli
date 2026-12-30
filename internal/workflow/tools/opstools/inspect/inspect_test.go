@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
@@ -66,9 +68,7 @@ func okHost(facts string) *targets.Host {
 func call(t *testing.T, tool toolkit.Tool, params string) adapter.ToolResult {
 	t.Helper()
 	result, err := tool.Run(t.Context(), json.RawMessage(params), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return result
 }
 
@@ -363,9 +363,7 @@ func TestInspectRejectsUnsafeWindowsEventLogName(t *testing.T) {
 	tool := windowsTool(host)
 	for _, log := range []string{"-Bad", "System; whoami", "System' ; dir", "System\nwhoami"} {
 		params, err := json.Marshal(map[string]string{"target": "local", "kind": "logs", "log": log})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		result := call(t, tool, string(params))
 		if !result.IsError || !strings.Contains(result.Text, "Event Log") {
 			t.Fatalf("log %q result = %+v, want an Event Log name error", log, result)

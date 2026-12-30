@@ -5,15 +5,15 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 )
 
 func TestChangesNameWhatAScriptWouldAlter(t *testing.T) {
 	// The long name of a folder, which Windows may hand out short.
 	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for command, want := range map[string][]shell.Change{
 		"cat /etc/nginx/nginx.conf":                         nil,
 		"echo x > /etc/motd":                                {{Path: "/etc/motd"}},

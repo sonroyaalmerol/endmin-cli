@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/checks"
 
@@ -22,9 +24,7 @@ import (
 func readStream(t *testing.T) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", "go-test-fail.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return string(data)
 }
 
@@ -82,21 +82,15 @@ func TestMain(m *testing.M) {
 func putCargoOnPath(t *testing.T) {
 	t.Helper()
 	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	binary, err := os.ReadFile(exe)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	name := cargoHelper
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, name), binary, 0700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, name), binary, 0700))
 	t.Setenv("PATH", dir)
 	t.Setenv(helperEnv, cargoHelper)
 }
@@ -116,9 +110,7 @@ func TestCargoCheckRunsWithBoundedBuildJobs(t *testing.T) {
 
 func TestTraceCheckFrames(t *testing.T) {
 	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Setenv(helperEnv, traceHelper)
 	dir := t.TempDir()
 	list := []checks.Check{{Name: "trace", Kind: checks.CheckTrace, Argv: []string{exe}}}
@@ -219,12 +211,8 @@ func TestCompareEmptyReports(t *testing.T) {
 
 func write(t *testing.T, path, body string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	must.OK(t, os.WriteFile(path, []byte(body), 0o600))
 }
 
 func names(list []checks.Check) []string {
@@ -238,14 +226,10 @@ func names(list []checks.Check) []string {
 func TestDetectPackageScripts(t *testing.T) {
 	root := t.TempDir()
 	body, err := json.Marshal(map[string]any{"scripts": map[string]string{"build": "tsc", "test": "vitest", "lint": "eslint ."}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	write(t, filepath.Join(root, "package.json"), string(body))
 	list, err := checks.Detect(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !slices.Equal(names(list), []string{"npm-build", "npm-test", "npm-lint"}) {
 		t.Fatalf("checks = %v", names(list))
 	}
@@ -258,9 +242,7 @@ func TestDetectMakeTargets(t *testing.T) {
 	root := t.TempDir()
 	write(t, filepath.Join(root, "Makefile"), "all: build\n\nbuild:\n\tgo build ./...\n\ntest:\n\tgo test ./...\n\ndocs:\n\t@echo docs\n")
 	list, err := checks.Detect(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !slices.Equal(names(list), []string{"make-build", "make-test"}) {
 		t.Fatalf("checks = %v", names(list))
 	}
@@ -270,9 +252,7 @@ func TestDetectTaskfileNamespacedTargetsOnce(t *testing.T) {
 	root := t.TempDir()
 	write(t, filepath.Join(root, "Taskfile.yml"), "version: '3'\ntasks:\n  build:\n    cmds: [go build]\n  test:\n    cmds: [go test ./...]\n  test:go-git:\n    cmds: [go test ./git/...]\n")
 	list, err := checks.Detect(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !slices.Equal(names(list), []string{"task-build", "task-test"}) {
 		t.Fatalf("checks = %v", names(list))
 	}
@@ -316,9 +296,7 @@ func TestSelectTakesKindsAndShortNames(t *testing.T) {
 		{Name: "task-build", Kind: checks.CheckBuild},
 	}
 	got, err := checks.Select(list, []string{"build", "vet", "test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !slices.Equal(names(got), []string{"go-build", "go-vet", "go-test", "task-build"}) {
 		t.Fatalf("select = %v", names(got))
 	}
@@ -328,9 +306,7 @@ func TestDiffCoverage(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join("..", "codegraph", "testdata", "fixmod")
 	graph, err := codegraph.Build(context.Background(), root, codegraph.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	profile := `mode: atomic
 fixmod/a/a.go:19.45,21.2 1 1
 fixmod/a/a.go:23.38,23.47 1 1
@@ -362,9 +338,7 @@ func TestDiffCoverageIgnoresOtherFiles(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join("..", "codegraph", "testdata", "fixmod")
 	graph, err := codegraph.Build(context.Background(), root, codegraph.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	profile := "mode: atomic\nfmt/print.go:10.1,12.2 1 0\n"
 	result := checks.DiffCoverage(profile, "+++ b/a/a.go\n@@ -20,1 +20,1 @@\n", graph)
 	if len(result.UncoveredLines) != 0 || len(result.UncoveredDecls) != 0 {
@@ -376,13 +350,9 @@ func TestImpactedNarrowsGoTests(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join("..", "codegraph", "testdata", "fixmod")
 	graph, err := codegraph.Build(context.Background(), root, codegraph.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	run, err := graph.Definition("fixmod/a.Run")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	diff := fmt.Sprintf("+++ b/a/a.go\n@@ -%d,1 +%d,1 @@\n-old\n+new\n", run.Line, run.Line)
 	list := []checks.Check{{Name: "go-test", Kind: checks.CheckTest, Argv: []string{"go", "test", "-json", "-count=1", "./..."}}}
 	narrowed := checks.Impacted(graph, diff, list)
@@ -405,9 +375,7 @@ func impactedArgv(t *testing.T, testName string) []string {
 	write(t, filepath.Join(root, "a", "a.go"), usedSource)
 	write(t, filepath.Join(root, "a", "a_test.go"), "package a\n\nimport \"testing\"\n\nfunc "+testName+"(t *testing.T) { Used() }\n")
 	graph, err := codegraph.Build(t.Context(), root, codegraph.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	list := []checks.Check{{Name: "go-test", Kind: checks.CheckTest, Argv: []string{"go", "test", "./..."}}}
 	return checks.Impacted(graph, "+++ b/a/a.go\n@@ -3,1 +3,1 @@\n-old\n+new\n", list)[0].Argv
 }

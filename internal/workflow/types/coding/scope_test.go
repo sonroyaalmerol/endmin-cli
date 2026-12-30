@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
@@ -14,7 +16,7 @@ import (
 func writeSources(t *testing.T, e *env, count int) {
 	t.Helper()
 	for i := range count {
-		must(t, os.WriteFile(filepath.Join(e.project, fmt.Sprintf("part%d.go", i)), []byte("package retry\n"), 0o600))
+		must.OK(t, os.WriteFile(filepath.Join(e.project, fmt.Sprintf("part%d.go", i)), []byte("package retry\n"), 0o600))
 	}
 }
 
@@ -43,7 +45,7 @@ func TestRepeatedReviewFindingsStopAFastExecute(t *testing.T) {
 	_, err := e.store.UpdateState(id, func(st *workflow.State) {
 		st.Trails = map[string]progress.Trail{"findings": {"a", "b", "c"}}
 	})
-	must(t, err)
+	must.OK(t, err)
 	reason := "reviews with findings: 3, at the red limit of 3"
 	expectBlock(t, fastToolCall(e), fastStoppedReason(e, id, reason, workflow.StagePlan))
 }
@@ -52,7 +54,7 @@ func TestANewCheckFailureWarnsAFastExecute(t *testing.T) {
 	e := newEnv(t)
 	id := startFastExecute(t, e)
 	record := `{"id":"ev-1","kind":"check","delta":{"new":[{"name":"TestRetry"}]}}`
-	must(t, e.store.WriteFile(filepath.Join(e.store.RunDir(id), "evidence", "001-check.json"), []byte(record), 0o600))
+	must.OK(t, e.store.WriteFile(filepath.Join(e.store.RunDir(id), "evidence", "001-check.json"), []byte(record), 0o600))
 	expectBlock(t, fastToolCall(e), fmt.Sprintf(workflow.ErrFastYellowFmt, "new check failures: 1, at the yellow limit of 1"))
 }
 

@@ -7,6 +7,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestPumpLinesChunksLongLineWithoutLosingBytes(t *testing.T) {
@@ -56,9 +58,7 @@ func TestActivityReaderResetsIdleTimerWhileBytesArrive(t *testing.T) {
 			}
 			writeErr <- nil
 		}()
-		if err := <-writeErr; err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, <-writeErr)
 		_ = pw.Close()
 		<-tailDone
 		if expired.Load() {

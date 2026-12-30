@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
@@ -15,9 +17,7 @@ import (
 
 func TestEveryStageNamesOnlyToolsTheHostServes(t *testing.T) {
 	workspace, err := toolloop.WorkspaceTools(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	served := slices.Concat(toolNames(Describe(spec.ModelConfig{})), EveryStage)
 	for _, tool := range slices.Concat(workspace, toolloop.NewWebClient().Tools()) {
 		served = append(served, tool.Name)

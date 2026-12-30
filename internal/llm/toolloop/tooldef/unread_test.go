@@ -4,12 +4,12 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestUnreadNoteCountsWhatItDoesNotName(t *testing.T) {
-	if got := UnreadNote(nil); got != "" {
-		t.Fatalf("note of nothing = %q", got)
-	}
+	must.Equal(t, UnreadNote(nil), "")
 	if got := UnreadNote([]string{"b.out", "a.bat", "b.out"}); !strings.HasSuffix(got, `: "a.bat", "b.out"`) {
 		t.Fatalf("note = %q, want each name once, in order", got)
 	}

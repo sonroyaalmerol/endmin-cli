@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -16,13 +18,9 @@ func TestAnthropicImagesGoInTheirBlocks(t *testing.T) {
 		{Role: "assistant", ToolCalls: []ToolCall{{ID: "a", Name: "read_file", Arguments: "{}"}}},
 		{Role: "tool", ToolCallID: "a", Content: "the image:", Images: []Image{img}},
 	}}, providerCompat{}, false, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	raw, err := json.Marshal(req.Messages)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	wire := string(raw)
 	if strings.Count(wire, `"type":"image"`) != 2 || !strings.Contains(wire, `"media_type":"image/png"`) || !strings.Contains(wire, `"type":"tool_result"`) {
 		t.Fatalf("anthropic messages = %s", wire)
@@ -32,26 +30,16 @@ func TestAnthropicImagesGoInTheirBlocks(t *testing.T) {
 func TestAnthropicStreamAsksForTheModelCeiling(t *testing.T) {
 	msgs := []Message{{Role: "user", Content: "hi"}}
 	streamed, err := anthropicRequestFrom(ChatRequest{Provider: "claude-oauth", Model: "claude-opus-5-5", Messages: msgs}, providerCompat{}, true, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if streamed.MaxTokens != 128000 {
 		t.Fatalf("streamed max_tokens = %d, want the model's 128000", streamed.MaxTokens)
 	}
 	whole, err := anthropicRequestFrom(ChatRequest{Provider: "claude-oauth", Model: "claude-opus-5-5", Messages: msgs}, providerCompat{}, false, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if whole.MaxTokens != defaultAnthropicMaxTokens {
-		t.Fatalf("unstreamed max_tokens = %d, want %d", whole.MaxTokens, defaultAnthropicMaxTokens)
-	}
+	must.OK(t, err)
+	must.Equal(t, whole.MaxTokens, defaultAnthropicMaxTokens)
 	set, err := anthropicRequestFrom(ChatRequest{Provider: "claude-oauth", Model: "claude-opus-5-5", Messages: msgs, MaxTokens: 500}, providerCompat{}, true, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if set.MaxTokens != 500 {
-		t.Fatalf("explicit max_tokens = %d, want 500", set.MaxTokens)
-	}
+	must.OK(t, err)
+	must.Equal(t, set.MaxTokens, 500)
 }
 
 func TestAnthropicStructuredOutputUsesOutputConfigOnFirstParty(t *testing.T) {
@@ -65,13 +53,9 @@ func TestAnthropicStructuredOutputUsesOutputConfigOnFirstParty(t *testing.T) {
 	}
 	req.least = &leastSetting{effort: "low"}
 	out, err := anthropicRequestFrom(req, compat, false, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	raw, err := encodeRequest(out, req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var wire struct {
 		OutputConfig struct {
 			Effort string `json:"effort"`
@@ -81,12 +65,8 @@ func TestAnthropicStructuredOutputUsesOutputConfigOnFirstParty(t *testing.T) {
 			} `json:"format"`
 		} `json:"output_config"`
 	}
-	if err := json.Unmarshal(raw, &wire); err != nil {
-		t.Fatal(err)
-	}
-	if wire.OutputConfig.Effort != "low" {
-		t.Fatalf("output_config.effort = %q, want low", wire.OutputConfig.Effort)
-	}
+	must.OK(t, json.Unmarshal(raw, &wire))
+	must.Equal(t, wire.OutputConfig.Effort, "low")
 	if wire.OutputConfig.Format == nil || wire.OutputConfig.Format.Type != "json_schema" || !strings.Contains(string(wire.OutputConfig.Format.Schema), `"choice"`) {
 		t.Fatalf("output_config.format = %+v, want the json_schema", wire.OutputConfig.Format)
 	}
@@ -114,9 +94,7 @@ func TestAnthropicStructuredOutputUsesSystemBlockElsewhere(t *testing.T) {
 		ResponseFormat: &ResponseFormat{Type: "json_schema", Name: "answer", Schema: json.RawMessage(`{"type":"object","properties":{"choice":{"type":"integer"}}}`), Strict: true},
 	}
 	out, err := anthropicRequestFrom(req, compat, false, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if out.OutputConfig != nil && out.OutputConfig.Format != nil {
 		t.Fatalf("output_config.format was sent to a server that need not support it: %+v", out.OutputConfig)
 	}
@@ -132,9 +110,7 @@ func TestStreamBudgetIncludesToolArguments(t *testing.T) {
 		a.apply([]byte(`{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{}"}}`), nil),
 		o.apply([]byte(`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{}"}}]}}]}`), nil),
 	} {
-		if err != ErrResponseTooLarge {
-			t.Fatalf("tool argument limit returned %v", err)
-		}
+		must.Equal(t, err, ErrResponseTooLarge)
 	}
 }
 
@@ -156,26 +132,18 @@ func TestBudgetMatchesWireAfterEffortSelection(t *testing.T) {
 		t.Run(tc.provider+"/"+tc.model, func(t *testing.T) {
 			req := ChatRequest{Provider: tc.provider, Model: tc.model, ReasoningEffort: tc.effort}
 			c.BudgetReply(&req, 32000, true)
-			if req.MaxTokens != tc.want {
-				t.Fatalf("reserved %d, want %d", req.MaxTokens, tc.want)
-			}
+			must.Equal(t, req.MaxTokens, tc.want)
 			_, err := c.atEffort(t.Context(), req, func(_ context.Context, req ChatRequest) (ChatResponse, error) {
 				tokens := wireRequestFrom(req, providerCompat{}).MaxTokens
 				if req.Provider == "custom" {
 					wire, err := anthropicRequestFrom(req, providerCompat{}, true, "")
-					if err != nil {
-						t.Fatal(err)
-					}
+					must.OK(t, err)
 					tokens = wire.MaxTokens
 				}
-				if tokens != tc.want {
-					t.Fatalf("wire max_tokens = %d, want %d", tokens, tc.want)
-				}
+				must.Equal(t, tokens, tc.want)
 				return ChatResponse{}, nil
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 		})
 	}
 }

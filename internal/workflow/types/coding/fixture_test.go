@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
@@ -110,7 +111,7 @@ func newEnvWith(t *testing.T, models spec.ModelConfig, contracts bool) *env {
 	e.runner = &Runner{}
 	e.runner.Handler = e.route
 	mem, err := memory.Open(t.Context(), agentDir, memory.RepoIdentity{ID: "testrepo01", CanonicalRoot: project})
-	must(t, err)
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := mem.Close(); err != nil {
 			t.Error(err)
@@ -163,7 +164,7 @@ const agyModelsListing = "gemini-4-hydrogen-low\tGemini 4 Hydrogen Low\ngemini-4
 func copyContracts(t *testing.T, agentDir string) {
 	t.Helper()
 	target := filepath.Join(agentDir, "workflows", "workflow")
-	must(t, os.CopyFS(target, coding.Contracts()))
+	must.OK(t, os.CopyFS(target, coding.Contracts()))
 }
 
 func (e *env) route(call Call) (adapter.Result, error) {
@@ -320,13 +321,6 @@ func (e *env) activeTools() []string {
 	return e.fake.Active()
 }
 
-func expectInput(t *testing.T, got, want adapter.InputResult) {
-	t.Helper()
-	if got.Action != want.Action || got.Text != want.Text || (got.SendAfter == nil) != (want.SendAfter == nil) || (got.SendAfter != nil && *got.SendAfter != *want.SendAfter) {
-		t.Fatalf("OnInput = %+v, want %+v", got, want)
-	}
-}
-
 func (e *env) execute(tool, params string) (adapter.ToolResult, error) {
 	e.t.Helper()
 	return e.engine.Execute(e.ctx, tool, "call-1", json.RawMessage(params), nil)
@@ -335,7 +329,7 @@ func (e *env) execute(tool, params string) (adapter.ToolResult, error) {
 func (e *env) runID() string {
 	e.t.Helper()
 	runs, err := e.store.ReadDir(e.store.RunsDir())
-	must(e.t, err)
+	must.OK(e.t, err)
 	if len(runs) != 1 {
 		e.t.Fatalf("expected exactly one run, got %d", len(runs))
 	}
@@ -348,7 +342,7 @@ func (e *env) runIDs() []string {
 	if os.IsNotExist(err) {
 		return nil
 	}
-	must(e.t, err)
+	must.OK(e.t, err)
 	var out []string
 	for _, run := range runs {
 		out = append(out, run.Name())
@@ -359,7 +353,7 @@ func (e *env) runIDs() []string {
 func (e *env) readState(id string) workflow.State {
 	e.t.Helper()
 	st, err := e.store.ReadState(id)
-	must(e.t, err)
+	must.OK(e.t, err)
 	return st
 }
 
@@ -387,12 +381,12 @@ func (e *env) beginStage() {
 		e.t.Fatalf("expected the new session to receive /workflow-begin --inherit, got %+v", last)
 	}
 	e.engine.OnSessionStart(e.ctx)
-	must(e.t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
+	must.OK(e.t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
 }
 
 func (e *env) startResearch(task string) string {
 	e.t.Helper()
-	must(e.t, e.engine.Start(e.ctx, adapter.Brief{Task: task}))
+	must.OK(e.t, e.engine.Start(e.ctx, adapter.Brief{Task: task}))
 	id := e.runID()
 	e.beginStage()
 	return id
@@ -461,7 +455,7 @@ func (e *env) handoff(markdown, outcome string) adapter.ToolResult {
 	e.t.Helper()
 	doc := handoffMarkdown(e.t, e.marker().Stage, markdown)
 	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":%q}`, doc, outcome))
-	must(e.t, err)
+	must.OK(e.t, err)
 	return res
 }
 
@@ -470,7 +464,7 @@ func (e *env) handoffWithCommits(markdown, commits string) adapter.ToolResult {
 	e.t.Helper()
 	doc := handoffMarkdown(e.t, e.marker().Stage, markdown) + "\n\n## Commits\n" + commits
 	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, doc))
-	must(e.t, err)
+	must.OK(e.t, err)
 	return res
 }
 
@@ -509,7 +503,7 @@ func (e *env) nextAuto() {
 	e.t.Helper()
 	e.settle()
 	e.expectMessage("/workflow-next --auto", true)
-	must(e.t, e.engine.RunCommand(e.ctx, "workflow-next", "--auto"))
+	must.OK(e.t, e.engine.RunCommand(e.ctx, "workflow-next", "--auto"))
 }
 
 func (e *env) advanceTo(stage int) {
@@ -528,23 +522,19 @@ func (e *env) expectActive(want ...string) {
 	}
 }
 
-var must = testkit.Must
-
 func expectError(t *testing.T, err error, text string) {
 	t.Helper()
 	if err == nil {
 		t.Fatalf("expected error %q, got nil", text)
 	}
-	if err.Error() != text {
-		t.Fatalf("error = %q, want %q", err.Error(), text)
-	}
+	must.Equal(t, err.Error(), text)
 }
 
 func initRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
 	testkit.Git(t, repo, "init", "-q")
-	must(t, os.WriteFile(filepath.Join(repo, "retry.go"), []byte("package retry\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(repo, "retry.go"), []byte("package retry\n"), 0o600))
 	testkit.Git(t, repo, "add", "-A")
 	testkit.Git(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init")
 	return repo
@@ -553,7 +543,7 @@ func initRepo(t *testing.T) string {
 func (e *env) readFile(path string) string {
 	e.t.Helper()
 	data, err := e.store.ReadFile(path)
-	must(e.t, err)
+	must.OK(e.t, err)
 	return string(data)
 }
 
@@ -838,13 +828,13 @@ func (e *workerEnv) stagedRun(state bool) string {
 	t := e.t
 	store := openTestStore(t, e.agentDir)
 	run := store.RunDir(runID)
-	workerMust(t, store.WriteFile(filepath.Join(run, "cwd.txt"), []byte(e.repo), 0o600))
+	must.OK(t, store.WriteFile(filepath.Join(run, "cwd.txt"), []byte(e.repo), 0o600))
 	if state {
-		workerMust(t, store.WriteFile(filepath.Join(run, "state.json"), []byte("{}"), 0o600))
+		must.OK(t, store.WriteFile(filepath.Join(run, "state.json"), []byte("{}"), 0o600))
 	}
-	workerMust(t, store.WriteFile(filepath.Join(run, "04_execute", "output", "execution.md"), []byte("Test scope: retry.go"), 0o600))
-	workerMust(t, store.WriteFile(filepath.Join(store.Workspace(), "workers", "review.md"), []byte("REVIEW CONTRACT: review only."), 0o600))
-	workerMust(t, store.WriteFile(filepath.Join(store.Workspace(), "workers", "discover.md"), []byte("DISCOVER CONTRACT."), 0o600))
+	must.OK(t, store.WriteFile(filepath.Join(run, "04_execute", "output", "execution.md"), []byte("Test scope: retry.go"), 0o600))
+	must.OK(t, store.WriteFile(filepath.Join(store.Workspace(), "workers", "review.md"), []byte("REVIEW CONTRACT: review only."), 0o600))
+	must.OK(t, store.WriteFile(filepath.Join(store.Workspace(), "workers", "discover.md"), []byte("DISCOVER CONTRACT."), 0o600))
 	return run
 }
 
@@ -855,8 +845,6 @@ func reviewParams(paths ...string) coding.DiscoverParams {
 func standaloneParams() coding.DiscoverParams {
 	return coding.DiscoverParams{Prompt: "Audit the retry logic", Model: "gemini-4-hydrogen-low"}
 }
-
-var workerMust = testkit.Must
 
 func expectResultError(t *testing.T, res adapter.ToolResult, err error, contains string) {
 	t.Helper()
@@ -878,14 +866,14 @@ func workerInitRepo(t *testing.T) string {
 
 func write(t *testing.T, path, content string) {
 	t.Helper()
-	workerMust(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	workerMust(t, os.WriteFile(path, []byte(content), 0o600))
+	must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	must.OK(t, os.WriteFile(path, []byte(content), 0o600))
 }
 
 func writeRun(t *testing.T, store workflow.Store, path, content string) {
 	t.Helper()
 	if store.FS != nil && store.FS.Contains(path) {
-		workerMust(t, store.WriteFile(path, []byte(content), 0o600))
+		must.OK(t, store.WriteFile(path, []byte(content), 0o600))
 		return
 	}
 	write(t, path, content)
@@ -976,10 +964,10 @@ func reviewRepo(t *testing.T, dir string) {
 	t.Helper()
 	testkit.RequireGit(t)
 	testkit.Git(t, dir, "init", "-q")
-	must(t, os.WriteFile(filepath.Join(dir, "retry.go"), []byte("package retry\n\n// retry\nold\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(dir, "retry.go"), []byte("package retry\n\n// retry\nold\n"), 0o600))
 	testkit.Git(t, dir, "add", "retry.go")
 	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "first")
-	must(t, os.WriteFile(filepath.Join(dir, "retry.go"), []byte("package retry\n\n// retry\nnew\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(dir, "retry.go"), []byte("package retry\n\n// retry\nnew\n"), 0o600))
 }
 
 func inspectPatch(request map[string]any) string {

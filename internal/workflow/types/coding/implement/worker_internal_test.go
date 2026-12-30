@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
@@ -25,9 +27,7 @@ func TestImplementFeedSummary(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := implementFeedSummary(tc.result, tc.err); got != tc.want {
-				t.Fatalf("implementFeedSummary = %q, want %q", got, tc.want)
-			}
+			must.Equal(t, implementFeedSummary(tc.result, tc.err), tc.want)
 		})
 	}
 }

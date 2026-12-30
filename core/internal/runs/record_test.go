@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
@@ -15,9 +17,7 @@ func TestASessionRecordHoldsWhatTheSessionWasSentSaidAndGotBack(t *testing.T) {
 		return Event{Type: string(kind), SessionID: session, Data: agent.TextChunk{Content: acp.TextBlock(text)}}
 	}
 	result, err := cbor.Marshal(acp.ToolCallUpdate{ToolCallID: "c1", Title: "read_file", Status: acp.ToolStatusCompleted, Content: []acp.ToolCallContent{{Type: "content", Content: &acp.ContentBlock{Type: "text", Text: "package main"}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	events := []Event{
 		{Type: string(EventUserMessage), SessionID: "old", Data: map[string]string{"text": "typed by the user"}},
 		{Type: string(agent.EventPromptSent), SessionID: "old", Data: agent.PromptSent{Text: "Step one: read main.go", Images: 1}},

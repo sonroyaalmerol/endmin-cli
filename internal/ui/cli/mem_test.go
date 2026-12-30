@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
@@ -89,9 +91,7 @@ func TestMemWritesOnlyUnderTheAgentDirectory(t *testing.T) {
 		t.Fatalf("mem must not change the repository: before %v after %v", before, after)
 	}
 	entries, err := os.ReadDir(c.agentDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(entries) != 1 || entries[0].Name() != "storage" {
 		t.Fatalf("agent directory holds %v, want only the storage directory", entries)
 	}
@@ -118,24 +118,16 @@ func TestMemClearRemovesOnlyTheNamedScope(t *testing.T) {
 func TestMemConsolidateLeavesTheRunsForAModel(t *testing.T) {
 	c := newMemCLI(t)
 	identity, err := memory.ResolveRepoID(t.Context(), c.repo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	store, err := memory.Open(t.Context(), c.agentDir, identity)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if err := store.AppendObservation(memory.Observation{RunID: "run-1", Stage: "execute", Summary: "bounded the retry loop"}, true); err != nil {
 		t.Fatalf("append observation: %v", err)
 	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.Close())
 	wantText(t, c.must(t, "", c.args("consolidate")), "0 topics, 1 finished runs waiting")
 	reopened, err := memory.Open(t.Context(), c.agentDir, identity)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	defer func() {
 		if err := reopened.Close(); err != nil {
 			t.Error(err)
@@ -172,9 +164,7 @@ func TestMemReadWithAHeadingPrintsOnlyThatSection(t *testing.T) {
 func TestMemCommitTakesTheContentFromAFile(t *testing.T) {
 	c := newMemCLI(t)
 	file := filepath.Join(t.TempDir(), "plan.md")
-	if err := os.WriteFile(file, []byte("from a file\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(file, []byte("from a file\n"), 0o600))
 	c.must(t, "from stdin\n", c.args("commit", planURI, file))
 	wantText(t, c.must(t, "", c.args("read", planURI)), "from a file")
 }
@@ -247,9 +237,7 @@ func (c memCLI) configure(t *testing.T, values map[string]string) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 }
 
 func (c memCLI) configureEmbedder(t *testing.T) {
@@ -323,9 +311,7 @@ func TestMemVerifyReportsGlossaryStaleness(t *testing.T) {
 	c.must(t, "body\n", c.args("commit", planURI))
 	wantText(t, c.must(t, "", c.args("verify")), "database: ok", "records: ok", "artifacts: 1", planURI+" rev 1, glossary current")
 	term := "[[term]]\nid = \"a\"\ncanonical = \"gadget\"\n"
-	if err := os.WriteFile(filepath.Join(c.repo, glossary.File), []byte(term), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(c.repo, glossary.File), []byte(term), 0o600))
 	wantText(t, c.must(t, "", c.args("verify")), planURI+" rev 1, glossary stale")
 }
 
@@ -333,9 +319,7 @@ func TestMemVerifyFailsOnADamagedRecord(t *testing.T) {
 	c := newMemCLI(t)
 	c.must(t, "body\n", c.args("commit", planURI))
 	engine, err := storage.OpenEngine(t.Context(), c.agentDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if err := errors.Join(engine.DB.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `UPDATE stream_index SET payload = CAST(SUBSTR(payload, 1, LENGTH(payload) - 1) || x'00' AS BLOB)`)
 		return err
@@ -351,9 +335,7 @@ func TestMemVerifyFailsWhenTheDatabaseFailsItsIntegrityCheck(t *testing.T) {
 	c := newMemCLI(t)
 	c.must(t, "body\n", c.args("commit", planURI))
 	engine, err := storage.OpenEngine(t.Context(), c.agentDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	err = engine.DB.Update(t.Context(), func(tx *sql.Tx) error {
 		for _, statement := range []string{
 			`CREATE TABLE probe (a, b)`,
@@ -368,9 +350,7 @@ func TestMemVerifyFailsWhenTheDatabaseFailsItsIntegrityCheck(t *testing.T) {
 		}
 		return nil
 	})
-	if err := errors.Join(err, engine.Close()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, errors.Join(err, engine.Close()))
 	out, err := c.run(t, "", c.args("verify"))
 	if !errors.Is(err, errDatabaseDamaged) {
 		t.Fatalf("verify must reject a database whose index fails the integrity check: %v, printed %q", err, out)

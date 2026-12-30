@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 type world struct {
@@ -97,34 +99,22 @@ func TestAStepIsAConversation(t *testing.T) {
 	e := New(t.Context(), t.TempDir(), []Task{w.task("a", true)}, nil, nil)
 	defer func() { _ = e.Close() }()
 	until(t, "it to open for a new user", func() bool { s := e.Status(); return s.Open && !s.Ready })
-	if err := e.Start("a"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.Start("a"))
 	how := asked(t, e, "a", "How?", "")
-	if err := e.Answer("a", "another question", "key"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.Answer("a", "another question", "key"))
 	if q := stepOf(e, "a").Question; q == nil || q.ID != how.ID {
 		t.Fatal("an answer to another question was taken")
 	}
-	if err := e.Answer("a", how.ID, "nonsense"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.Answer("a", how.ID, "nonsense"))
 	how = asked(t, e, "a", "How?", "Pick one of these.")
-	if err := e.Answer("a", how.ID, "key"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.Answer("a", how.ID, "key"))
 	key := asked(t, e, "a", "Key", "")
-	if err := e.Answer("a", key.ID, "oops"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.Answer("a", key.ID, "oops"))
 	key = asked(t, e, "a", "Key", "bad key")
 	if key.Default != "oops" {
 		t.Errorf("what was typed is lost: %+v", key)
 	}
-	if err := e.Answer("a", key.ID, "good"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.Answer("a", key.ID, "good"))
 	until(t, "the step to be done", func() bool { return stepOf(e, "a").State == Done })
 	if s := stepOf(e, "a"); s.Detail != "good" || s.Question != nil {
 		t.Fatalf("step = %+v", s)
@@ -132,9 +122,7 @@ func TestAStepIsAConversation(t *testing.T) {
 	if s := e.Status(); !s.Ready || !s.Open {
 		t.Fatalf("status = %+v, want ready, and open until seen", s)
 	}
-	if err := e.Seen(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.Seen())
 	if e.Status().Open {
 		t.Fatal("it opens by itself though the user has been through it")
 	}
@@ -144,9 +132,7 @@ func TestWhatWaitsForAStepHasItAsked(t *testing.T) {
 	dir := t.TempDir()
 	w := &world{}
 	e := New(t.Context(), dir, []Task{w.task("a", false)}, nil, nil)
-	if err := e.Seen(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.Seen())
 	waits := make(chan error, 1)
 	need := func() { waits <- e.Need(t.Context(), "a", "git needs to sign in") }
 	go need()
@@ -155,9 +141,7 @@ func TestWhatWaitsForAStepHasItAsked(t *testing.T) {
 		t.Fatalf("status = %+v, want it to open and say why", s)
 	}
 	// The user says no.
-	if err := e.Leave("a", true); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.Leave("a", true))
 	if err := <-waits; !errors.Is(err, ErrSkipped) {
 		t.Fatalf("err = %v, want ErrSkipped", err)
 	}
@@ -167,32 +151,22 @@ func TestWhatWaitsForAStepHasItAsked(t *testing.T) {
 	// A failure is told as what it is.
 	go need()
 	q = asked(t, e, "a", "How?", "")
-	if err := e.Answer("a", q.ID, "fail"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.Answer("a", q.ID, "fail"))
 	if err := <-waits; err == nil || !strings.Contains(err.Error(), "it broke") {
 		t.Fatalf("err = %v", err)
 	}
 	// And a yes lets it go on, also through a wrong code.
 	go need()
 	q = asked(t, e, "a", "How?", "")
-	if err := e.Answer("a", q.ID, "page"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.Answer("a", q.ID, "page"))
 	q = asked(t, e, "a", "Go there", "")
-	if err := e.Answer("a", q.ID, "wrong"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.Answer("a", q.ID, "wrong"))
 	q = asked(t, e, "a", "Go there", "wrong code")
-	if err := e.Answer("a", q.ID, "right"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.Answer("a", q.ID, "right"))
 	if err := <-waits; err != nil {
 		t.Fatalf("err = %v", err)
 	}
-	if err := e.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.Close())
 	again := New(t.Context(), dir, []Task{(&world{}).task("a", false)}, nil, nil)
 	defer func() { _ = again.Close() }()
 	if again.Status().Open {
@@ -209,7 +183,5 @@ func TestWhatIsDoneElsewhereIsNoticed(t *testing.T) {
 	asked(t, e, "a", "How?", "")
 	w.done.Store(true)
 	e.Check(t.Context())
-	if err := <-waits; err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, <-waits)
 }

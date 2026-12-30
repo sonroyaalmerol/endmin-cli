@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 // hangAfter is the least time a wait gets: a deadline only tells a hang from a
@@ -82,18 +83,11 @@ func OutsideTempDir(t testing.TB) string {
 		return dir
 	}
 	dir, err := os.MkdirTemp("/tmp", "endmin-outside-*")
-	Must(t, err)
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := os.RemoveAll(dir); err != nil {
 			t.Errorf("remove outside temp directory %s: %v", dir, err)
 		}
 	})
 	return dir
-}
-
-func Must(t testing.TB, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
 }

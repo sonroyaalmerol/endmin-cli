@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -263,9 +265,7 @@ func TestScriptedRun(t *testing.T) {
 	h.send(map[string]any{"id": "1", "type": "start_run", "message": "Ship the parser rewrite", "workflowType": "coding", "cwd": testkit.GitRepo(t)})
 
 	start := h.wait(10*time.Second, "the start_run response", response("start_run"))
-	if start["id"] != "1" {
-		t.Fatalf("response id = %v, want 1", start["id"])
-	}
+	must.Equal(t, start["id"], "1")
 	if success, _ := start["success"].(bool); !success {
 		t.Fatalf("start_run response = %v", start)
 	}
@@ -277,9 +277,7 @@ func TestScriptedRun(t *testing.T) {
 	h.wait(10*time.Second, "a stage event", frameType("stage_update"))
 	stateFrame := h.request(map[string]any{"id": "2", "type": "get_state", "runId": runID}, "get_state")
 	state := dataOf(t, stateFrame)
-	if state["runId"] != runID {
-		t.Fatalf("get_state runId = %v, want %s", state["runId"], runID)
-	}
+	must.Equal(t, state["runId"], any(runID))
 	runsFrame := h.request(map[string]any{"id": "3", "type": "get_runs"}, "get_runs")
 	runs, ok := dataOf(t, runsFrame)["runs"].([]any)
 	if !ok || len(runs) != 1 {
@@ -292,9 +290,7 @@ func TestScriptedRun(t *testing.T) {
 	if requestID == "" {
 		t.Fatalf("permission data = %v", permissionData)
 	}
-	if err := errs.First(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, errs.First())
 	h.send(map[string]any{"id": "4", "type": "permission_response", "runId": runID, "requestId": requestID, "optionId": "allow-once"})
 	permissionResponse := h.wait(5*time.Second, "the permission response", response("permission_response"))
 	if success, _ := permissionResponse["success"].(bool); !success {
@@ -313,9 +309,7 @@ func TestScriptedRun(t *testing.T) {
 		reason, _ := data["stopReason"].(string)
 		return reason == string(acp.StopCancelled)
 	})
-	if turnEnd["runId"] != runID {
-		t.Fatalf("turn_end runId = %v, want %s", turnEnd["runId"], runID)
-	}
+	must.Equal(t, turnEnd["runId"], runID)
 
 	h.send(map[string]any{"id": "6", "type": "shutdown"})
 	shutdown := h.wait(5*time.Second, "the shutdown response", response("shutdown"))
@@ -336,9 +330,7 @@ func newHarnessWithStarter(t *testing.T, starter *testkit.ACPHost, opts ...rpc.O
 		core.WithLogger(slog.New(slog.DiscardHandler)),
 		core.WithCancelGrace(500*time.Millisecond),
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -424,9 +416,7 @@ func TestStartRunWorkflowType(t *testing.T) {
 	if !ok {
 		t.Fatalf("get_state workflow = %v", state["workflow"])
 	}
-	if workflowState["workflowType"] != "coding" {
-		t.Fatalf("workflowType = %v, want coding", workflowState["workflowType"])
-	}
+	must.Equal(t, workflowState["workflowType"], "coding")
 	h.send(map[string]any{"id": "w4", "type": "shutdown"})
 	h.wait(5*time.Second, "the shutdown response", response("shutdown"))
 }
@@ -446,18 +436,14 @@ func TestParseUnknownAndPrompt(t *testing.T) {
 	if success, _ := unknown["success"].(bool); success {
 		t.Fatalf("unknown command response = %v", unknown)
 	}
-	if unknown["id"] != "u1" {
-		t.Fatalf("unknown response id = %v", unknown["id"])
-	}
+	must.Equal(t, unknown["id"], "u1")
 
 	prompt := h.request(map[string]any{"id": "p1", "type": "prompt", "message": "hello"}, "prompt")
 	if success, _ := prompt["success"].(bool); success {
 		t.Fatalf("prompt response = %v", prompt)
 	}
 	text, _ := prompt["error"].(string)
-	if !strings.Contains(text, "raw prompts are not supported") {
-		t.Fatalf("prompt error = %q", text)
-	}
+	must.Contain(t, text, "raw prompts are not supported")
 
 	runs := h.request(map[string]any{"id": "g1", "type": "get_runs"}, "get_runs")
 	data := dataOf(t, runs)
@@ -606,9 +592,7 @@ func TestStartRunCarriesImages(t *testing.T) {
 	starter := testkit.NewACPHost()
 	h := newHarnessWithStarter(t, starter)
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 3, 3))); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 3, 3))))
 	data := base64.StdEncoding.EncodeToString(buf.Bytes())
 	bad := h.request(map[string]any{"id": "0", "type": "start_run", "message": "look", "cwd": testkit.GitRepo(t), "workflowType": "ops",
 		"images": []map[string]string{{"mediaType": "image/png", "data": "bm90IGFuIGltYWdl"}}}, "start_run")
@@ -648,9 +632,7 @@ func TestStartRunPinsTheModelItNames(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			backend := taskBackend{forwardBackend{run: &forwardRun{id: "run-1", sub: newForwardStream()}}, make(chan core.Task, 1)}
 			in := strings.NewReader(fmt.Sprintf(`{"type":"start_run","message":"go","model":%q}`, tc.named) + "\n")
-			if err := rpc.ServeOn(t.Context(), in, io.Discard, backend, rpc.Options{Model: tc.flag}); err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, rpc.ServeOn(t.Context(), in, io.Discard, backend, rpc.Options{Model: tc.flag}))
 			if task := <-backend.tasks; task.Model != tc.want || task.Pin != tc.want {
 				t.Fatalf("model %q, pin %q; want both %q", task.Model, task.Pin, tc.want)
 			}
@@ -816,9 +798,7 @@ func TestStartRunAfterServerStopUnsubscribesTheStream(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("timed out waiting for the start_run handler")
 	}
-	if err := inW.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, inW.Close())
 	select {
 	case err := <-done:
 		if err != nil {

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -49,18 +51,14 @@ stages:
 func write(t *testing.T, dir, name, text string) string {
 	t.Helper()
 	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, []byte(text), 0o600))
 	return path
 }
 
 func typeOf(t *testing.T, text string) adapter.Type {
 	t.Helper()
 	m, err := declared.Load(write(t, t.TempDir(), "flow.workflow.yaml", text))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return declared.Type(m)
 }
 
@@ -115,9 +113,7 @@ func TestASessionHasOnlyTheToolsItsWorkflowLists(t *testing.T) {
 func TestAWorkflowWithoutStagesKeepsItsLimitsAndFinishes(t *testing.T) {
 	var finished []adapter.Finished
 	d, err := typeOf(t, plain).New(adapter.Deps{Finish: func(f adapter.Finished) { finished = append(finished, f) }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if block, _ := d.OnToolCall(t.Context(), adapter.ToolCallEvent{ToolName: toolloop.ReadFileToolName}); block == nil || block.Reason != "Read nothing here." {
 		t.Fatalf("block = %+v, want the manifest's reason", block)
 	}
@@ -127,9 +123,7 @@ func TestAWorkflowWithoutStagesKeepsItsLimitsAndFinishes(t *testing.T) {
 	if len(finished) != 1 || finished[0].Workflow != "triage" || finished[0].Report != "Sorted." {
 		t.Fatalf("finished = %+v, want triage with its report", finished)
 	}
-	if err := d.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, d.Close())
 }
 
 func TestEachStageOffersItsOwnTools(t *testing.T) {
@@ -154,21 +148,15 @@ func TestARunOpensItsFirstStageWithTheTaskAndContract(t *testing.T) {
 	host := testkit.NewFakePorts(t.TempDir(), t.TempDir())
 	host.SetCurrentModel(&spec.Current{Provider: "test", ID: "model"})
 	d, err := typeOf(t, staged).New(adapter.Deps{Host: host, Models: func() spec.ModelConfig { return spec.ModelConfig{} }, Finish: func(adapter.Finished) {}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := d.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	if err := d.Start(t.Context(), adapter.Brief{Task: "Notes for the parser release"}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, d.Start(t.Context(), adapter.Brief{Task: "Notes for the parser release"}))
 	d.OnSessionStart(t.Context())
-	if err := d.RunCommand(t.Context(), engine.CmdBegin, engine.BeginInherit); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, d.RunCommand(t.Context(), engine.CmdBegin, engine.BeginInherit))
 	first := host.Messages[len(host.Messages)-1].Text
 	for _, want := range []string{"Notes for the parser release", "Collect the changes."} {
 		if !strings.Contains(first, want) {

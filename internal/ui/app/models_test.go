@@ -1,8 +1,9 @@
 package app
 
 import (
-	"slices"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -31,12 +32,8 @@ func TestMergeModelsOrderAndDedupe(t *testing.T) {
 	}
 	rows := mergeModels(backend, catalog, "zai/missing")
 	want := []string{"zai/next", "openai/gpt", "zai/glm", "zai/missing"}
-	if ids := modelIDsOf(rows); !slices.Equal(ids, want) {
-		t.Fatalf("ids = %v, want %v", ids, want)
-	}
-	if rows[0].Name != "Next" {
-		t.Fatalf("name = %q", rows[0].Name)
-	}
+	must.EqualSlices(t, modelIDsOf(rows), want)
+	must.Equal(t, rows[0].Name, "Next")
 	if !rows[len(rows)-1].Unavailable {
 		t.Fatalf("pin row = %#v", rows[len(rows)-1])
 	}

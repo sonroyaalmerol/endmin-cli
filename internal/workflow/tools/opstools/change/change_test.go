@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
@@ -65,9 +67,7 @@ func failing(texts ...string) func(string) adapter.Result {
 func run(t *testing.T, deps change.Deps, c change.Change) adapter.ToolResult {
 	t.Helper()
 	result, err := change.New(deps).Apply(t.Context(), c, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return result
 }
 
@@ -198,9 +198,7 @@ func TestTheAuditLogKeepsPlaceholdersNotSecrets(t *testing.T) {
 	run(t, change.Deps{Exec: targets.Executor(host, vault), Approver: &approver{choices: []string{apply}}, AuditDir: dir, Now: func() time.Time { return now }},
 		change.Change{Why: "set token", Command: "set-token {{secret:api}}", Check: "check-token"})
 	log, err := os.ReadFile(filepath.Join(dir, "2026-12-15.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if strings.Contains(string(log), "hunter2") || !strings.Contains(string(log), "{{secret:api}}") || strings.Count(string(log), "\n") != 5 {
 		t.Fatalf("audit log:\n%s", log)
 	}
@@ -216,18 +214,14 @@ func TestAuditHistoryRecoversAnInterruptedPlanNewestFirst(t *testing.T) {
 	interrupted := `{"time":"2026-12-23T09:00:00Z","plan":"upgrade kernel","phase":"approved"}` + "\n" +
 		`{"time":"2026-12-23T09:00:01Z","plan":"upgrade kernel","step":1,"phase":"run","target":"local","command":"apt-get install -y linux-image","code":0}` + "\n" +
 		`{"time":"2026-12-23T09:05:00Z","plan":"rejected idea","phase":"rejected"}` + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "2026-12-23.jsonl"), []byte(interrupted), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "2026-12-23.jsonl"), []byte(interrupted), 0o600))
 	history := change.AuditHistory(dir, 10)
 	newest := strings.Index(history, `"upgrade kernel"`)
 	older := strings.Index(history, `"restart api"`)
 	if newest < 0 || older < 0 || newest > older {
 		t.Fatalf("history = %q", history)
 	}
-	if !strings.Contains(history, "1. local: run ok, check not recorded") {
-		t.Fatalf("interrupted step missing from history:\n%s", history)
-	}
+	must.Contain(t, history, "1. local: run ok, check not recorded")
 	if !strings.Contains(history, "check exit 1") || !strings.Contains(history, "failed: kubectl rollout status") {
 		t.Fatalf("failed check missing from history:\n%s", history)
 	}
@@ -241,9 +235,7 @@ func TestAuditHistoryKeepsOnlyTheMostRecentPlans(t *testing.T) {
 	for i, title := range []string{"first", "second", "third"} {
 		line := fmt.Sprintf(`{"time":"2026-12-2%dT1%d:00:00Z","plan":%q,"phase":"approved"}`+"\n", i+1, i, title)
 		path := filepath.Join(dir, fmt.Sprintf("2026-12-2%d.jsonl", i+1))
-		if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(path, []byte(line), 0o600))
 	}
 	history := change.AuditHistory(dir, 2)
 	if strings.Contains(history, `"first"`) || !strings.Contains(history, `"second"`) || !strings.Contains(history, `"third"`) {
@@ -263,45 +255,31 @@ func TestAuditHistoryAttachesInterleavedRecordsToTheirPlan(t *testing.T) {
 	log := `{"time":"2026-12-22T10:00:00Z","plan":"plan a","phase":"approved"}` + "\n" +
 		`{"time":"2026-12-22T10:00:01Z","plan":"plan b","phase":"approved"}` + "\n" +
 		`{"time":"2026-12-22T10:00:02Z","plan":"plan a","step":1,"phase":"run","target":"local","command":"systemctl restart a","code":0}` + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "2026-12-22.jsonl"), []byte(log), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "2026-12-22.jsonl"), []byte(log), 0o600))
 	history := change.AuditHistory(dir, 10)
 	sections := strings.Split(history, "\n\n")
 	if len(sections) != 2 || !strings.Contains(sections[0], `"plan b"`) || !strings.Contains(sections[1], `"plan a"`) {
 		t.Fatalf("history is not newest first per plan:\n%s", history)
 	}
-	if !strings.Contains(sections[1], "1. local: run ok, check not recorded") {
-		t.Fatalf("plan a lost its run record:\n%s", sections[1])
-	}
-	if !strings.Contains(sections[0], "No steps were recorded.") {
-		t.Fatalf("plan b took plan a's step:\n%s", sections[0])
-	}
+	must.Contain(t, sections[1], "1. local: run ok, check not recorded")
+	must.Contain(t, sections[0], "No steps were recorded.")
 }
 
 func TestAuditHistoryKeepsAPlanThatCrossesMidnightTogether(t *testing.T) {
 	dir := t.TempDir()
 	older := `{"time":"2026-12-21T23:59:00Z","plan":"overnight upgrade","phase":"approved"}` + "\n"
 	newer := `{"time":"2026-12-22T00:01:00Z","plan":"overnight upgrade","step":1,"phase":"run","target":"local","command":"apt-get install -y linux-image","code":0}` + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "2026-12-21.jsonl"), []byte(older), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "2026-12-22.jsonl"), []byte(newer), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "2026-12-21.jsonl"), []byte(older), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(dir, "2026-12-22.jsonl"), []byte(newer), 0o600))
 	history := change.AuditHistory(dir, 10)
-	if !strings.Contains(history, "1. local: run ok, check not recorded") {
-		t.Fatalf("the run after midnight was lost:\n%s", history)
-	}
+	must.Contain(t, history, "1. local: run ok, check not recorded")
 }
 
 func TestAuditHistoryReportsAStepWithOnlyABeforeRecordAsRunNotRecorded(t *testing.T) {
 	dir := t.TempDir()
 	log := `{"time":"2026-12-22T10:00:00Z","plan":"change dns","phase":"approved"}` + "\n" +
 		`{"time":"2026-12-22T10:00:01Z","plan":"change dns","step":1,"phase":"before","target":"local","command":"set dns"}` + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "2026-12-22.jsonl"), []byte(log), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "2026-12-22.jsonl"), []byte(log), 0o600))
 	history := change.AuditHistory(dir, 10)
 	if !strings.Contains(history, "1. local: run not recorded") || strings.Contains(history, "1. local: not run") {
 		t.Fatalf("a before-only step was reported as not run:\n%s", history)
@@ -312,9 +290,7 @@ func TestAuditHistoryReportsAStartedOnlyStepAsInterrupted(t *testing.T) {
 	dir := t.TempDir()
 	log := `{"time":"2026-12-22T10:00:00Z","plan":"restart api","phase":"approved"}` + "\n" +
 		`{"time":"2026-12-22T10:00:01Z","plan":"restart api","step":1,"phase":"started","target":"local"}` + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "2026-12-22.jsonl"), []byte(log), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "2026-12-22.jsonl"), []byte(log), 0o600))
 	history := change.AuditHistory(dir, 10)
 	if !strings.Contains(history, "1. local: interrupted before it finished; check the live state before going on") || strings.Contains(history, "run not recorded") {
 		t.Fatalf("a started-only step was not reported as interrupted:\n%s", history)
@@ -342,9 +318,7 @@ func TestASaferWayRunsNothingAndKeepsTheModelLooking(t *testing.T) {
 func TestAFailedChangeGetsItsFilesBackFromTheBackup(t *testing.T) {
 	dir := t.TempDir()
 	conf := filepath.Join(dir, "app.conf")
-	if err := os.WriteFile(conf, []byte("port=80\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(conf, []byte("port=80\n"), 0o600))
 	host := &targets.Host{Respond: func(script string) adapter.Result {
 		switch {
 		case strings.Contains(script, "sed -i"):
@@ -366,9 +340,7 @@ func TestAFailedChangeGetsItsFilesBackFromTheBackup(t *testing.T) {
 	if !result.IsError || !strings.Contains(result.Text, "files put back from the backup") || !strings.Contains(result.Text, "keeps "+filepath.ToSlash(conf)) {
 		t.Fatalf("result = %s", result.Text)
 	}
-	if !strings.Contains(ui.questions[1], "put back the files as they were") {
-		t.Fatalf("the rollback question = %s", ui.questions[1])
-	}
+	must.Contain(t, ui.questions[1], "put back the files as they were")
 	if got, err := os.ReadFile(conf); err != nil || string(got) != "port=80\n" {
 		t.Fatalf("app.conf = %q, %v; want it as it was before the change", got, err)
 	}
@@ -382,13 +354,9 @@ func TestManualExceptionIsLocalAndSpecificToEachExecutable(t *testing.T) {
 	file := filepath.Join(root, "retryctl")
 	outside := filepath.Join(t.TempDir(), "retryctl")
 	for _, p := range []string{file, outside} {
-		if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0700))
 	}
-	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Symlink(outside, filepath.Join(root, "escape")))
 	for _, tc := range []struct {
 		target, cmd string
 		allowed     bool
@@ -418,9 +386,7 @@ func TestApprovedWorkspaceExecutableRunsWithoutInstallation(t *testing.T) {
 		t.Skip("uses a sh executable")
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "retryctl"), []byte("#!/bin/sh\nprintf ok > result\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "retryctl"), []byte("#!/bin/sh\nprintf ok > result\n"), 0700))
 	ui := &approver{choices: []string{apply}}
 	executor := &remote.Executor{Runner: execrun.Runner{}, LocalDir: dir, Vault: targets.NewVault(nil)}
 	deps := change.Deps{Exec: executor, Approver: ui, Consulted: func(remote.Target, remote.Dialect, string) bool { return false }}
@@ -463,9 +429,7 @@ func TestCancellationDuringARunReportsItInterrupted(t *testing.T) {
 		return adapter.Result{Stdout: "ok"}
 	}}
 	result, err := change.New(over(host, &approver{choices: []string{apply}})).Apply(ctx, reload(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !result.IsError || !strings.Contains(result.Text, "interrupted before it finished; check the live state before going on") || strings.Contains(result.Text, "exited 1") {
 		t.Fatalf("result = %s", result.Text)
 	}

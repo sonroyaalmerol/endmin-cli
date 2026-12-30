@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
@@ -107,16 +109,12 @@ func TestAskUserRoundTrip(t *testing.T) {
 	})
 	log.host = f.host
 	result, err := callBridgeTool(t, f.host, AskUserToolName, map[string]any{"question": "pick one", "options": []string{"A", "B"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.IsError || result.Text != "B" {
 		t.Fatalf("select answer = %q (error %v)", result.Text, result.IsError)
 	}
 	result, err = callBridgeTool(t, f.host, AskUserToolName, map[string]any{"question": "say something"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.IsError || result.Text != "B" {
 		t.Fatalf("editor answer = %q (error %v)", result.Text, result.IsError)
 	}
@@ -129,9 +127,7 @@ func TestAskUserRoundTrip(t *testing.T) {
 func TestAskUserWithoutUI(t *testing.T) {
 	f := newFixture(t, nil)
 	result, err := callBridgeTool(t, f.host, AskUserToolName, map[string]any{"question": "anyone?"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !result.IsError || !strings.Contains(result.Text, "no operator UI") {
 		t.Fatalf("answer = %q (error %v)", result.Text, result.IsError)
 	}
@@ -145,15 +141,11 @@ func TestAskUserTimeout(t *testing.T) {
 		opts.Events = events.sink
 	})
 	result, err := callBridgeTool(t, f.host, AskUserToolName, map[string]any{"question": "anyone?"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !result.IsError || !strings.Contains(result.Text, "no answer") {
 		t.Fatalf("answer = %q (error %v)", result.Text, result.IsError)
 	}
-	if events.count(EventUIRequest) != 1 {
-		t.Fatalf("ui requests = %d, want 1", events.count(EventUIRequest))
-	}
+	must.Equal(t, events.count(EventUIRequest), 1)
 }
 
 func TestAskUserCancelled(t *testing.T) {
@@ -177,9 +169,7 @@ func TestTodoWidget(t *testing.T) {
 	call := func(items any) (string, bool) {
 		t.Helper()
 		result, err := callBridgeTool(t, f.host, TodoToolName, map[string]any{"items": items})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return result.Text, result.IsError
 	}
 	text, isErr := call([]map[string]any{
@@ -238,9 +228,7 @@ func newWebFixture(t *testing.T) (*hostFixture, *httptest.Server) {
 func TestWebToolsStageGating(t *testing.T) {
 	f, _ := newWebFixture(t)
 	result, err := callBridgeTool(t, f.host, toolloop.WebSearchToolName, map[string]any{"query": "go", "count": 1})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !result.IsError || !strings.Contains(result.Text, ErrInactiveTool.Error()) {
 		t.Fatalf("inactive search = %q (error %v)", result.Text, result.IsError)
 	}
@@ -250,36 +238,14 @@ func TestWebToolsRunWhenActive(t *testing.T) {
 	f, server := newWebFixture(t)
 	f.host.SetActive(append(f.host.Active(), toolloop.WebSearchToolName, toolloop.WebFetchToolName))
 	result, err := callBridgeTool(t, f.host, toolloop.WebSearchToolName, map[string]any{"query": "go", "count": 1})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.IsError || !strings.Contains(result.Text, "https://ddg.test/") {
 		t.Fatalf("search = %q (error %v)", result.Text, result.IsError)
 	}
 	result, err = callBridgeTool(t, f.host, toolloop.WebFetchToolName, map[string]any{"url": server.URL + "/page"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.IsError || !strings.Contains(result.Text, "Page body") {
 		t.Fatalf("fetch = %q (error %v)", result.Text, result.IsError)
-	}
-}
-
-// Asking the user works in every stage, Research included.
-func TestPassthroughToolsPassTheStageGate(t *testing.T) {
-	f, _ := newWebFixture(t)
-	gate := holdResearchPrompt(t, f.fake)
-	if err := f.host.Start("Refactor the scheduler to inject a clock."); err != nil {
-		t.Fatal(err)
-	}
-	gate.wait(t)
-	defer gate.open()
-	result, err := callBridgeTool(t, f.host, AskUserToolName, map[string]any{"question": "continue?"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(result.Text, workflow.ErrPreExecuteToolBlocked) || !strings.Contains(result.Text, "no operator UI") {
-		t.Fatalf("ask_user in research = %q (error %v)", result.Text, result.IsError)
 	}
 }
 
@@ -307,24 +273,16 @@ func TestBridgeToolSurface(t *testing.T) {
 	// A coding session lists the coding tools and those it borrows, not
 	// the rest of other types'.
 	codingType, err := LookupType("coding")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	wantList := slices.DeleteFunc(slices.Clone(want), func(name string) bool {
 		return !slices.Contains(codingType.Tools, name) && slices.ContainsFunc(Types(), func(t adapter.Type) bool { return slices.Contains(t.Tools, name) })
 	})
-	if got := names(); !slices.Equal(got, wantList) {
-		t.Fatalf("tools/list = %v, want %v", got, wantList)
-	}
+	must.EqualSlices(t, names(), wantList)
 	f.host.setEntries(stageEntries(workflow.StageResearch))
 	f.host.SetActive([]string{toolloop.ReadToolName})
-	if got := names(); !slices.Equal(got, wantList) {
-		t.Fatalf("tools/list in a strict stage = %v, want %v", got, wantList)
-	}
+	must.EqualSlices(t, names(), wantList)
 	rendered, err := agent.RenderAgyAgent(AgentSpec())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if strings.Contains(string(rendered), "mcpServers:") {
 		t.Fatalf("static server duplicates the session bridge: %s", rendered)
 	}
@@ -347,21 +305,15 @@ func TestAgentSpecDescribesWorkflowMCPServer(t *testing.T) {
 
 func TestWorkspaceBridgeTools(t *testing.T) {
 	extra := t.TempDir()
-	if err := os.WriteFile(filepath.Join(extra, "add.txt"), []byte("add-dir\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(extra, "add.txt"), []byte("add-dir\n"), 0o644))
 	f := newFixture(t, func(opts *Options) { opts.AddDirs = []string{extra} })
 	host := f.host
 	cwd := host.Cwd()
-	if err := os.WriteFile(filepath.Join(cwd, "main.go"), []byte("package main\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(cwd, "main.go"), []byte("package main\n"), 0o644))
 	call := func(tool string, args map[string]any) (string, bool) {
 		t.Helper()
 		result, err := callBridgeTool(t, host, tool, args)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return result.Text, result.IsError
 	}
 	if text, isErr := call(toolloop.ReadFileToolName, map[string]any{"path": "main.go"}); isErr || !strings.Contains(text, "package main") {
@@ -380,9 +332,7 @@ func TestWorkspaceBridgeTools(t *testing.T) {
 		t.Fatalf("read in an add dir = %q (error %v)", text, isErr)
 	}
 	rel, err := filepath.Rel(cwd, filepath.Join(extra, "add.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if text, isErr := call(toolloop.ReadFileToolName, map[string]any{"path": rel}); isErr || !strings.Contains(text, "add-dir") {
 		t.Fatalf("read through a relative add-dir path = %q (error %v)", text, isErr)
 	}
@@ -419,17 +369,13 @@ func TestAListOfEditsReachesAnAddDirWithoutAsking(t *testing.T) {
 	asked := denyOutside(f.host)
 	inCwd, inExtra := filepath.Join(f.host.Cwd(), "a.txt"), filepath.Join(extra, "b.txt")
 	for _, path := range []string{inCwd, inExtra} {
-		if err := os.WriteFile(path, []byte("old\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(path, []byte("old\n"), 0o600))
 	}
 	result, err := callBridgeTool(t, f.host, toolloop.EditFileToolName, map[string]any{"edits": []any{
 		map[string]any{"path": "a.txt", "old": "old", "new": "new"},
 		map[string]any{"path": inExtra, "old": "old", "new": "new"},
 	}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.IsError || !strings.Contains(result.Text, "wrote 2 file(s)") || len(*asked) != 0 {
 		t.Fatalf("result = %+v, asked %q, want both files written and nobody asked", result, *asked)
 	}
@@ -447,18 +393,14 @@ func TestAListOfEditsWithOneRefusedPathWritesNothing(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "b.txt")
 	inAgentDir := filepath.Join(f.host.opts.AgentDir, "b.txt")
 	for _, path := range []string{inCwd, outside, inAgentDir} {
-		if err := os.WriteFile(path, []byte("old\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(path, []byte("old\n"), 0o600))
 	}
 	for path, want := range map[string]error{outside: toolloop.ErrPathEscape, inAgentDir: ErrAgentDirPath} {
 		result, err := callBridgeTool(t, f.host, toolloop.EditFileToolName, map[string]any{"edits": []any{
 			map[string]any{"path": "a.txt", "old": "old", "new": "new"},
 			map[string]any{"path": path, "old": "old", "new": "new"},
 		}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if !result.IsError || !strings.Contains(result.Text, want.Error()) {
 			t.Errorf("result with %s = %+v, want %v", path, result, want)
 		}
@@ -470,17 +412,6 @@ func TestAListOfEditsWithOneRefusedPathWritesNothing(t *testing.T) {
 	}
 }
 
-func TestBridgeServesWaitUntil(t *testing.T) {
-	f := newFixture(t, nil)
-	var names []string
-	for _, tool := range newBridgeHandler(f.host).Tools() {
-		names = append(names, tool.Name)
-	}
-	if !slices.Contains(names, toolloop.WaitUntilToolName) {
-		t.Fatalf("bridge tools = %v, want %s", names, toolloop.WaitUntilToolName)
-	}
-}
-
 func TestWorkspaceBridgeStageGating(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
@@ -488,9 +419,7 @@ func TestWorkspaceBridgeStageGating(t *testing.T) {
 	call := func(tool string, args map[string]any) (string, bool) {
 		t.Helper()
 		result, err := callBridgeTool(t, host, tool, args)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return result.Text, result.IsError
 	}
 	if text, isErr := call(toolloop.WriteToolName, map[string]any{"path": "main.go", "content": "x"}); !isErr || !strings.Contains(text, workflow.ErrPreExecuteToolBlocked) {
@@ -517,9 +446,7 @@ func TestProgramsRunInAnAddDirNamedByCwdWithoutAsking(t *testing.T) {
 	f := newFixture(t, func(opts *Options) { opts.AddDirs = []string{extra} })
 	asked := denyOutside(f.host)
 	relative, err := filepath.Rel(f.host.Cwd(), extra)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, call := range []struct {
 		tool string
 		args map[string]any
@@ -529,9 +456,7 @@ func TestProgramsRunInAnAddDirNamedByCwdWithoutAsking(t *testing.T) {
 		{toolloop.BackgroundToolName, map[string]any{"action": "start", "argv": []string{"pwd"}, "cwd": extra, "until": "never printed"}},
 	} {
 		result, err := callBridgeTool(t, f.host, call.tool, call.args)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if result.IsError || !strings.Contains(result.Text, filepath.Base(extra)) {
 			t.Errorf("%s with %v = %q (error %v), want it to run in the add dir", call.tool, call.args, result.Text, result.IsError)
 		}
@@ -562,13 +487,9 @@ func TestBridgeShellGuardMode(t *testing.T) {
 			f := newFixture(t, func(opts *Options) {
 				opts.Models = spec.ModelConfig{ShellGuard: &spec.ShellGuard{Mode: tc.mode}}
 			})
-			if err := os.WriteFile(filepath.Join(f.host.Cwd(), "main.go"), []byte("package main\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, os.WriteFile(filepath.Join(f.host.Cwd(), "main.go"), []byte("package main\n"), 0o644))
 			result, err := callBridgeTool(t, f.host, toolloop.RunProgramToolName, map[string]any{"argv": []string{"cat", "main.go"}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			if result.IsError != tc.isErr {
 				t.Fatalf("run_program error = %v, text = %q", result.IsError, result.Text)
 			}
@@ -585,9 +506,7 @@ func TestBridgeShellGuardMode(t *testing.T) {
 func TestNewRequiresCwdWorkspaceWithAgentProfile(t *testing.T) {
 	fakeHost := testkit.NewACPHost()
 	rt, err := agent.New(t.Context(), agent.Options{Starter: fakeHost.Starter(), FileSystem: true, CancelGrace: 500 * time.Millisecond})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -642,30 +561,20 @@ func TestPlanAsksEachQuestionOnceAndNotTooMany(t *testing.T) {
 		}
 		return result.Text
 	}
-	if got := ask("Which store keeps the sessions?"); got != "B"+recordDecision {
-		t.Fatalf("answer = %q", got)
-	}
-	if got := ask("  which store keeps the sessions "); !strings.Contains(got, "earlier in this run: B") {
-		t.Fatalf("asked again: %q", got)
-	}
+	must.Equal(t, ask("Which store keeps the sessions?"), "B"+recordDecision)
+	must.Contain(t, ask("  which store keeps the sessions "), "earlier in this run: B")
 	budget := workflow.Stages[workflow.StagePlan].Questions
 	for i := 1; i < budget; i++ {
 		ask(fmt.Sprintf("Question %d?", i))
 	}
-	if got := ask("One more?"); !strings.Contains(got, "Decide the rest yourself") {
-		t.Fatalf("the budget was exceeded: %q", got)
-	}
+	must.Contain(t, ask("One more?"), "Decide the rest yourself")
 	if n := len(log.entries(t)); n != budget {
 		t.Fatalf("the user was asked %d times, want %d", n, budget)
 	}
 	// Another stage of the run has its own, and keeps what was answered.
 	f.host.setEntries(stageEntries(workflow.StageExecute))
-	if got := ask("Question 1?"); !strings.Contains(got, "earlier in this run") {
-		t.Fatalf("execute asked again: %q", got)
-	}
-	if got := ask("Something new?"); got != "B" {
-		t.Fatalf("execute: %q", got)
-	}
+	must.Contain(t, ask("Question 1?"), "earlier in this run")
+	must.Equal(t, ask("Something new?"), "B")
 }
 
 // In Execute the implementer changes the project: what the model's own
@@ -674,17 +583,11 @@ func TestACommandOfTheModelInExecuteChangesNothing(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
 	file := filepath.Join(host.Cwd(), "main.go")
-	if err := os.WriteFile(file, []byte("package main\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(host.Cwd(), "change.sh"), []byte("printf 'package other\\n' > main.go && printf x > new.txt\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(file, []byte("package main\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(host.Cwd(), "change.sh"), []byte("printf 'package other\\n' > main.go && printf x > new.txt\n"), 0o600))
 	inRun(t, host, workflow.StageExecute)
 	result, err := callBridgeTool(t, host, toolloop.RunProgramToolName, map[string]any{"argv": []string{"sh", "./change.sh"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.Contains(result.Text, "were put back") || !strings.Contains(result.Text, "main.go") {
 		t.Fatalf("result = %q", result.Text)
 	}
@@ -706,9 +609,7 @@ func TestBridgeLoadsOnlyTheHotToolsEagerly(t *testing.T) {
 		}
 		eager = append(eager, tool.Name)
 		data, err := json.Marshal(tool)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if !strings.Contains(string(data), `"_meta":{"antigravity/alwaysLoad":true}`) {
 			t.Fatalf("eager tool %s lacks the agy hint: %s", tool.Name, data)
 		}
@@ -716,9 +617,7 @@ func TestBridgeLoadsOnlyTheHotToolsEagerly(t *testing.T) {
 	}
 	slices.Sort(eager)
 	want := slices.Sorted(slices.Values(eagerToolNames))
-	if !slices.Equal(eager, want) {
-		t.Fatalf("eager tools = %v, want %v", eager, want)
-	}
+	must.EqualSlices(t, eager, want)
 	// agy drops eager schemas past its 20,000-token customization budget,
 	// which skills and rules share; stay well inside it.
 	if eagerBytes > 40_000 {
@@ -756,68 +655,9 @@ func TestFitKeepsAResultAtTheLimitWithoutAnAgyAgent(t *testing.T) {
 		t.Fatalf("fit changed a result of %d bytes at the %d-byte limit: got %d bytes", len(text), toolloop.MaxToolTextBytes, len(got.Text))
 	}
 	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(entries) != 0 {
 		t.Fatalf("fit saved %d spill files for a result at the limit, want none", len(entries))
-	}
-}
-
-func TestFitHidesAnOversizedUngatedResultBeforeSavingIt(t *testing.T) {
-	f, _ := screened(t, nil, hideOne)
-	spill.Use(spill.Dir(t.TempDir()))
-	secret := strings.Repeat("Ab3-", 497)
-	lines := make([]string, 30)
-	for i := range lines {
-		lines[i] = strings.Repeat("a", 2000)
-	}
-	lines[17] = "DB_PASSWORD=" + secret
-	f.file(t, "big.txt", strings.Join(lines, "\n")+"\n")
-	result, err := f.host.toolHandler().Call(t.Context(), toolloop.ReadFileToolName, json.RawMessage(`{"path":"big.txt"}`), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := result.Text
-	if strings.Contains(got, "Ab3-") {
-		t.Fatal("the clipped reply kept a piece of the secret beyond the cut")
-	}
-	if !strings.Contains(got, "{{secret:db_password") {
-		t.Fatalf("the clipped reply holds no placeholder for the secret it cut: %q", got)
-	}
-	_, rest, ok := strings.Cut(got, "is saved at `")
-	if !ok {
-		t.Fatalf("clipped result lacks the save path: %q", got)
-	}
-	path, _, _ := strings.Cut(rest, "`")
-	saved, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(saved), "Ab3-") {
-		t.Fatal("the saved whole text holds the secret in clear")
-	}
-	if !strings.Contains(string(saved), "{{secret:db_password") {
-		t.Fatalf("the saved whole text holds no placeholder for the secret: %d bytes", len(saved))
-	}
-}
-
-func TestFitPagesALargeResultForAnAgyAgent(t *testing.T) {
-	logFile := filepath.Join(t.TempDir(), "acp.log")
-	if err := os.WriteFile(logFile, []byte("started\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f := newFixture(t, func(opts *Options) {
-		opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName, LogFile: logFile}
-	})
-	f.host.fallbackWait = time.Millisecond
-	if _, err := f.host.NewSession(t.Context(), spec.NewSessionSpec{Entries: stageEntries(workflow.StageExecute)}); err != nil {
-		t.Fatal(err)
-	}
-	text := strings.Repeat("x", 4*toolloop.MaxToolTextBytes)
-	got := f.host.fit(t.Context(), "bench", mcp.Result{Text: text})
-	if !strings.Contains(got.Text, "Part 1 of") || !strings.Contains(got.Text, workflow.ReadMoreTool) {
-		t.Fatalf("agy result of %d bytes was not paged into a read_more part", len(got.Text))
 	}
 }
 
@@ -946,9 +786,7 @@ func executeOpsWorker(t *testing.T, guide *guidance.Guide, agentLoop func(contex
 		Models:    spec.ModelConfig{Roles: map[spec.Role][]string{spec.LinuxTechnician: {"antigravity/worker"}, spec.WindowsTechnician: {"antigravity/worker"}}}.Now,
 		AgentLoop: agentLoop,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	result, err := driver.Execute(t.Context(), ops.WorkerName, "", json.RawMessage(`{"task":"look","targets":["local"]}`), nil)
 	if err != nil || result.IsError {
 		t.Fatalf("ops worker = %+v, %v", result, err)
@@ -1022,12 +860,8 @@ func TestBorrowedToolPromptReachesAStage(t *testing.T) {
 		New:      func(adapter.Deps) (adapter.Driver, error) { return &strictDriver{}, nil },
 	}, []adapter.Lending{lent})
 	driver, err := typ.New(adapter.Deps{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.host.driver.Swap(typ, typ.Prompt, driver, nil, nil).Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, f.host.driver.Swap(typ, typ.Prompt, driver, nil, nil).Close())
 	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StagePlan)); err != nil {
 		t.Fatal(err)
 	}

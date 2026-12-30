@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 )
 
@@ -17,37 +19,27 @@ func publishBenchEvents(h *History, bus *pubsub.Bus[Event]) {
 
 func BenchmarkKeptRunFlush(b *testing.B) {
 	log, err := OpenLog(b.TempDir(), "bench", nil)
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	var h History
 	bus := pubsub.New[Event](0)
 	h.StartLog(log)
 	b.ReportAllocs()
 	for b.Loop() {
 		publishBenchEvents(&h, bus)
-		if err := log.Flush(&h, true); err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, log.Flush(&h, true))
 	}
-	if err := log.Close(&h, false); err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, log.Close(&h, false))
 }
 
 func BenchmarkKeptRunReplay(b *testing.B) {
 	log, err := OpenLog(b.TempDir(), "bench", nil)
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	var h History
 	bus := pubsub.New[Event](0)
 	h.StartLog(log)
 	for range 10 {
 		publishBenchEvents(&h, bus)
-		if err := log.Flush(&h, true); err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, log.Flush(&h, true))
 	}
 	b.ReportAllocs()
 	for b.Loop() {
@@ -55,7 +47,5 @@ func BenchmarkKeptRunReplay(b *testing.B) {
 			b.Fatalf("replayed %d events", got)
 		}
 	}
-	if err := log.Close(&h, false); err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, log.Close(&h, false))
 }

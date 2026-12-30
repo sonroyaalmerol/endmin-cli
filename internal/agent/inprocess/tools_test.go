@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -66,9 +68,7 @@ func TestAServersToolDescriptionReachesTheModelUnrendered(t *testing.T) {
 		return fromServer, toServer, func() error { return errors.Join(toServer.Close(), <-served, fromServer.Close()) }, nil
 	}})
 	params, err := json.Marshal(acp.NewSessionParams{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "fixture", Command: "fixture"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	opened, rpcErr := a.newSession(t.Context(), params)
 	if rpcErr != nil {
 		t.Fatalf("new session: %v", rpcErr)
@@ -112,9 +112,7 @@ func TestRecordToolCallEmitsExecuteToolSpan(t *testing.T) {
 	if len(spans) != 1 {
 		t.Fatalf("spans = %d, want 1 execute_tool span from recordToolCall", len(spans))
 	}
-	if spans[0].Name != "execute_tool read_file" {
-		t.Fatalf("span name = %q, want %q", spans[0].Name, "execute_tool read_file")
-	}
+	must.Equal(t, spans[0].Name, "execute_tool read_file")
 	got := make(map[attribute.Key]attribute.Value, len(spans[0].Attributes))
 	for _, attr := range spans[0].Attributes {
 		got[attr.Key] = attr.Value

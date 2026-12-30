@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 )
 
@@ -20,28 +22,20 @@ func emptyHome(t *testing.T) string {
 
 func writeConfig(t *testing.T, path, content string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	must.OK(t, os.WriteFile(path, []byte(content), 0o600))
 }
 
 func readConfig(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return string(data)
 }
 
 func setName(t *testing.T, name string) {
 	t.Helper()
-	if err := git.SetGlobalConfig("user", "name", name); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, git.SetGlobalConfig("user", "name", name))
 }
 
 func TestGitConfigGlobalReplacesTheHomeFiles(t *testing.T) {

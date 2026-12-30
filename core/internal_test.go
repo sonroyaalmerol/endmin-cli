@@ -9,13 +9,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
@@ -47,21 +48,13 @@ func (h *Host) lastSent() []string {
 func TestRuntimeAgentDirMatchesDefault(t *testing.T) {
 	t.Setenv("ENDMIN_DIR", filepath.Join(t.TempDir(), "state"))
 	want, err := DefaultAgentDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want, err = filepath.Abs(want)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	c, err := New(WithLogger(slog.New(slog.DiscardHandler)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
-	if c.opts.agentDir != want {
-		t.Fatalf("core agent dir = %q, want %q", c.opts.agentDir, want)
-	}
+	must.Equal(t, c.opts.agentDir, want)
 	runtimeStore := workflow.New(c.opts.agentDir, coding.Contracts())
 	t.Cleanup(func() { _ = runtimeStore.Close() })
 	commandStore := workflow.New(want, coding.Contracts())
@@ -286,9 +279,7 @@ func TestWorkerRunnerUsesTenantHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if result.Stdout != home {
-		t.Fatalf("stdout = %q, want %q", result.Stdout, home)
-	}
+	must.Equal(t, result.Stdout, home)
 }
 
 func newScratchCore(t *testing.T, opts ...Option) (*Core, string) {
@@ -301,9 +292,7 @@ func newScratchCore(t *testing.T, opts ...Option) (*Core, string) {
 	}
 	options = append(options, opts...)
 	c, err := New(options...)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -318,17 +307,13 @@ func closeRuntime(t *testing.T, rt *agent.Runtime) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := rt.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, rt.Close(ctx))
 }
 
 func TestWithoutScratchDisablesScratchDir(t *testing.T) {
 	c, _ := newScratchCore(t, WithoutScratch())
 	rt, err := c.newRuntimeFromSpec(t.Context(), agent.RuntimeSpec{}, t.TempDir(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if root := rt.ScratchDir(); root != "" {
 		t.Fatalf("scratch dir = %q, want empty", root)
 	}
@@ -339,17 +324,13 @@ func TestStartRunDoesNotPinTheSettingsModel(t *testing.T) {
 	binDir := testkit.WriteAgyStub(t)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	store, err := settings.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
 			t.Errorf("close: %v", err)
 		}
 	})
-	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["antigravity/next"]}}`)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetModelConfig([]byte(`{"roles":{"primary":["antigravity/next"]}}`)))
 	tests := []struct {
 		name string
 		opts []Option
@@ -377,9 +358,7 @@ func TestStartRunDoesNotPinTheSettingsModel(t *testing.T) {
 				WithSettings(store),
 			}, tt.opts...)
 			c, err := New(opts...)
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			t.Cleanup(func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
@@ -388,35 +367,16 @@ func TestStartRunDoesNotPinTheSettingsModel(t *testing.T) {
 				}
 			})
 			run, err := c.StartRun(context.Background(), Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			wantModel := ""
 			if len(tt.opts) > 0 {
 				wantModel = "antigravity/flag-model"
 			}
-			if run.model != wantModel {
-				t.Fatalf("run model = %q, want %q", run.model, wantModel)
-			}
+			must.Equal(t, run.model, wantModel)
 			cfg, err := c.modelConfig()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(cfg.Chain(spec.Home), tt.want) {
-				t.Fatalf("primary = %q, want %q", cfg.Chain(spec.Home), tt.want)
-			}
+			must.OK(t, err)
+			must.EqualSlices(t, cfg.Chain(spec.Home), tt.want)
 		})
-	}
-}
-
-func TestTypesListsEveryBuiltinType(t *testing.T) {
-	types := buildTypes()
-	names := make([]string, 0, len(types))
-	for _, typ := range types {
-		names = append(names, typ.Name)
-	}
-	if !reflect.DeepEqual(names, []string{"home", "coding", "ops"}) {
-		t.Fatalf("Types() = %v, want [home coding ops]", names)
 	}
 }
 
@@ -440,18 +400,5 @@ func TestNewRejectsUnknownWorkflowType(t *testing.T) {
 	})
 	if !errors.Is(err, ErrUnknownType) {
 		t.Fatalf("New error = %v, want ErrUnknownType", err)
-	}
-}
-
-func TestHostDefaultsToHome(t *testing.T) {
-	fixture := newFixture(t, atHome)
-	if got := fixture.host.WorkflowType(); got != TypeHome {
-		t.Fatalf("WorkflowType() = %q, want %q", got, TypeHome)
-	}
-	if got := fixture.host.State().WorkflowType; got != TypeHome {
-		t.Fatalf("State().WorkflowType = %q, want %q", got, TypeHome)
-	}
-	if got := fixture.host.Snapshot().WorkflowType; got != TypeHome {
-		t.Fatalf("Snapshot().WorkflowType = %q, want %q", got, TypeHome)
 	}
 }

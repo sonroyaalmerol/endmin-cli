@@ -10,15 +10,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/rfc"
 )
 
 func parse(t testing.TB, n int) *rfc.Document {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "rfc"+strconv.Itoa(n)+".txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return rfc.Parse(n, raw)
 }
 
@@ -47,9 +47,7 @@ func TestPageBreaksComeOutAndSplitParagraphsJoin(t *testing.T) {
 	for i := range d.Sections {
 		all += d.Text(&d.Sections[i], false)
 	}
-	if mark := pageMarks.FindString(all); mark != "" {
-		t.Fatalf("a page break is left: %q", mark)
-	}
+	must.Equal(t, pageMarks.FindString(all), "")
 	text := d.Text(section(t, d, "4"), false)
 	if !strings.Contains(text, "fail to parse the\nobject, and some implementations") {
 		t.Fatalf("the paragraph a page break split was not joined:\n%s", text)
@@ -62,9 +60,7 @@ func TestTheOldestLayoutLosesItsPageTops(t *testing.T) {
 		"  interconnected systems of packet-switched computer networks.\n")
 	d := rfc.Parse(791, raw)
 	got := d.Text(section(t, d, "1"), false)
-	if got != "The Internet Protocol is designed for use in\ninterconnected systems of packet-switched computer networks." {
-		t.Fatalf("text = %q", got)
-	}
+	must.Equal(t, got, "The Internet Protocol is designed for use in\ninterconnected systems of packet-switched computer networks.")
 }
 
 func TestSectionsComeFromTheContents(t *testing.T) {
@@ -170,18 +166,14 @@ func TestSearchFindsParagraphsWithEveryWord(t *testing.T) {
 func index(t testing.TB) *rfc.Index {
 	t.Helper()
 	f, err := os.Open(filepath.Join("testdata", "rfc-index.xml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	defer func() {
 		if err := f.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
 	x, err := rfc.ParseIndex(f)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return x
 }
 
@@ -208,13 +200,9 @@ func TestTheIndexKnowsWhatReplacedWhat(t *testing.T) {
 
 func TestErrataMatchTheirSection(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "errata.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	errata, err := rfc.ParseErrata(bytes.NewReader(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	d := parse(t, 8259)
 	values := section(t, d, "3")
 	in := 0

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -29,14 +31,10 @@ func runProjectTests(t *testing.T, filter string) (string, *projectcheck.Result,
 	t.Helper()
 	root := t.TempDir()
 	for name, text := range map[string]string{"go.mod": "module example.com/m\n\ngo 1.24\n", "m_test.go": checkedTests} {
-		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(root, name), []byte(text), 0o600))
 	}
 	ws, err := newWorkspace(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var result *projectcheck.Result
 	var report string
 	loop := &Loop{Client: &llm.Client{}, Gate: AllowAll, OnEvent: func(event LoopEvent) {
@@ -81,14 +79,10 @@ func runScopedTests(t *testing.T, selection projectcheck.Selection) (string, pro
 	t.Helper()
 	root := t.TempDir()
 	for name, text := range map[string]string{"go.mod": "module example.com/m\n\ngo 1.24\n", "m_test.go": checkedTests} {
-		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(root, name), []byte(text), 0o600))
 	}
 	ws, err := newWorkspace(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	ws.checkSelector = func(context.Context, projectcheck.Request) (projectcheck.Selection, error) { return selection, nil }
 	var result projectcheck.Result
 	var report string
@@ -127,25 +121,17 @@ func checkWithNested(t *testing.T, kind string, files map[string]string) (string
 	root := t.TempDir()
 	for name, text := range files {
 		path := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		must.OK(t, os.WriteFile(path, []byte(text), 0o600))
 	}
 	ws, err := newWorkspace(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	ws.touchedProjects = func(context.Context) []projectcheck.Command {
 		return projectcheck.Touched(root, []string{"svc/svc.go"})
 	}
 	var slot checkSlot
 	report, err := projectCheckTool(ws).Run(context.WithValue(t.Context(), checkSlotKey{}, &slot), json.RawMessage(`{"kind":"`+kind+`"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return report, *slot.Result
 }
 

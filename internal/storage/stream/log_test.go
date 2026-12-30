@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/stream"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
@@ -22,9 +24,7 @@ var subject = stream.ID{Family: "test", Key: "a"}
 func open(t *testing.T, dir string) *stream.Log {
 	t.Helper()
 	log, err := stream.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := log.Close(); err != nil {
 			t.Error(err)
@@ -57,22 +57,16 @@ func appendBytes(t *testing.T, log *stream.Log, id stream.ID, payload []byte) in
 func read(t *testing.T, log *stream.Log, size int64) []byte {
 	t.Helper()
 	content, err := log.Reader(subject, size)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	data, err := io.ReadAll(content)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return data
 }
 
 func exec(t *testing.T, dir, query string) (count int) {
 	t.Helper()
 	db, err := tier1.OpenSQLite(t.Context(), storage.StatePath(dir), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if err := errors.Join(db.Update(t.Context(), func(tx *sql.Tx) error {
 		return tx.QueryRowContext(t.Context(), query).Scan(&count)
 	}), db.Close()); err != nil {
@@ -145,9 +139,7 @@ func TestDeletingAStreamDropsItsChunksAlone(t *testing.T) {
 	appendBytes(t, log, subject, noise(5<<20))
 	appendBytes(t, log, other, noise(5<<20))
 	before := chunkCount(t, dir)
-	if err := log.Delete(subject); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, log.Delete(subject))
 	if after := chunkCount(t, dir); after != before/2 {
 		t.Fatalf("%d chunks, want half of %d", after, before)
 	}

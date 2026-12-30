@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
@@ -78,22 +80,16 @@ func startSSHServer(t *testing.T) *sshServer {
 		}
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	s := &sshServer{t: t, dir: t.TempDir()}
 	s.knownHosts, s.config = filepath.Join(s.dir, "known_hosts"), filepath.Join(s.dir, "ssh_config")
 	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if s.clientKey, err = ssh.NewPublicKey(public); err != nil {
 		t.Fatal(err)
 	}
 	block, err := ssh.MarshalPrivateKey(private, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	s.write("client", string(pem.EncodeToMemory(block)))
 	s.write("ssh_config", fmt.Sprintf("Host router\n HostName 127.0.0.1\n Port %d\n User endmin\n IdentityFile %s\n IdentitiesOnly yes\n IdentityAgent none\n UserKnownHostsFile %s\n GlobalKnownHostsFile %s\n",
 		listener.Addr().(*net.TCPAddr).Port, filepath.Join(s.dir, "client"), s.knownHosts, os.DevNull))

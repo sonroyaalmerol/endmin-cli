@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
@@ -41,9 +43,7 @@ func (s *shown) Stop(string) int         { return 0 }
 func run(t *testing.T, deps adapter.Deps, params string) adapter.ToolResult {
 	t.Helper()
 	result, err := Tool(deps).Run(t.Context(), json.RawMessage(params), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return result
 }
 

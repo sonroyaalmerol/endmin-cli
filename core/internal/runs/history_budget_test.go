@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
@@ -62,9 +64,7 @@ func TestHistoryChargesUserImagesToTheByteBudget(t *testing.T) {
 	if len(h.events) != 1 {
 		t.Fatalf("history length = %d, want 1 because the user images exceed the byte budget", len(h.events))
 	}
-	if h.events[0].Seq != 2 {
-		t.Fatalf("history first seq = %d, want 2", h.events[0].Seq)
-	}
+	must.Equal(t, h.events[0].Seq, 2)
 }
 
 func TestHistoryStretchAccountingStaysExact(t *testing.T) {
@@ -78,9 +78,7 @@ func TestHistoryStretchAccountingStaysExact(t *testing.T) {
 	}
 	h.record(chunk(1, "Hel"))
 	started := eventBytes(h.events[0])
-	if h.bytes != started {
-		t.Fatalf("historyBytes after first chunk = %d, want %d", h.bytes, started)
-	}
+	must.Equal(t, h.bytes, started)
 	h.record(chunk(2, "lo"))
 	if len(h.events) != 1 {
 		t.Fatalf("history len = %d, want 1 joined stretch", len(h.events))
@@ -90,9 +88,7 @@ func TestHistoryStretchAccountingStaysExact(t *testing.T) {
 	}
 	h.record(Event{Type: "note", Seq: 3})
 	completed := eventBytes(h.events[0]) + eventBytes(h.events[1])
-	if h.bytes != completed {
-		t.Fatalf("historyBytes after closing stretch = %d, want %d", h.bytes, completed)
-	}
+	must.Equal(t, h.bytes, completed)
 }
 
 func TestHistoryReleasesTrimmedEventsFromBackingArray(t *testing.T) {
@@ -104,9 +100,7 @@ func TestHistoryReleasesTrimmedEventsFromBackingArray(t *testing.T) {
 	}
 	backing := h.events[:cap(h.events)]
 	h.record(Event{Type: "new", Seq: historyMaxEvents + 1})
-	if len(h.events) != historyMaxEvents {
-		t.Fatalf("history len = %d, want %d", len(h.events), historyMaxEvents)
-	}
+	must.Equal(t, len(h.events), historyMaxEvents)
 	if h.events[0].Seq != 2 || h.events[len(h.events)-1].Seq != historyMaxEvents+1 {
 		t.Fatalf("kept seqs = %d..%d, want 2..%d", h.events[0].Seq, h.events[len(h.events)-1].Seq, historyMaxEvents+1)
 	}
@@ -148,9 +142,7 @@ func TestLiveActivitySurvivesHistoryTrimming(t *testing.T) {
 	for i := 3; i <= historyMaxEvents+50; i++ {
 		live.record(Event{Type: "note", Seq: uint64(i)})
 	}
-	if len(live.events) != historyMaxEvents {
-		t.Fatalf("live history len = %d, want %d", len(live.events), historyMaxEvents)
-	}
+	must.Equal(t, len(live.events), historyMaxEvents)
 	if got := live.LastActive(worked.Add(-time.Hour)); !got.Equal(worked) {
 		t.Fatalf("live LastActive = %v, want %v after trimming", got, worked)
 	}
@@ -168,28 +160,20 @@ func TestRestoredActivityAndSeqComeFromTheWholeLog(t *testing.T) {
 			event.Time = worked
 		}
 		data, err := cbor.Marshal(event)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		file.Write(data)
 	}
 	streams, err := stream.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if err := streams.Update(func(w stream.Writer) error {
 		_, err := w.Append(streamID("r"), file.Bytes(), time.Time{})
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := streams.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, streams.Close())
 	read, err := ReadEvents(dir, "r")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if read.Seq != uint64(total) {
 		t.Fatalf("restored seq = %d, want %d", read.Seq, total)
 	}

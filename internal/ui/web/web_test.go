@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -43,25 +45,19 @@ func serveWith(t *testing.T, d app.Daemon) (*httptest.Server, http.Handler) {
 	t.Helper()
 	dir := t.TempDir()
 	store, err := settings.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	agent := testkit.NewACPHost()
 	agent.SetScript(testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"The **parser** <script>", "alert(1)</script> is ", "[fine](javascript:alert(1))."}})
 	c, err := core.New(core.WithAgentDir(dir), core.WithStarter(agent.Starter()), core.WithSettings(store), core.WithRunStore(),
 		core.WithLogger(slog.New(slog.DiscardHandler)), core.WithCancelGrace(500*time.Millisecond))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
 	ctx, cancel := context.WithCancel(context.Background())
 	screens := app.NewScreens(ctx, app.Options{Backend: app.CoreBackend(c), Config: settings.NewConfigService(store, dir, t.TempDir(), nil), AgentDir: dir, Home: testkit.GitRepo(t), Daemon: d}, nil)
 	t.Cleanup(func() { cancel(); screens.Close() })
 	handler, err := New(Options{Screens: screens})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return server, handler
@@ -74,16 +70,12 @@ func follow(t *testing.T, server *httptest.Server, id, since string, words ...st
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/screen/"+id, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if since != "" {
 		r.Header.Set("Last-Event-ID", since)
 	}
 	resp, err := http.DefaultClient.Do(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	var all strings.Builder
 	last := ""
@@ -113,9 +105,7 @@ func follow(t *testing.T, server *httptest.Server, id, since string, words ...st
 func do(t *testing.T, server *httptest.Server, id string, fields url.Values) {
 	t.Helper()
 	resp, err := http.PostForm(server.URL+"/screen/"+id, fields)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if err := resp.Body.Close(); err != nil || resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("answer = %s, %v", resp.Status, err)
 	}
@@ -151,20 +141,14 @@ func TestFilesAreUploaded(t *testing.T) {
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	for name, value := range map[string]string{"do": "send", "value": "Read [File #1: a.bin]", "label": "[File #1: a.bin]"} {
-		if err := form.WriteField(name, value); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, form.WriteField(name, value))
 	}
 	file, err := form.CreateFormFile("file", "a.bin")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if _, err := file.Write([]byte{0xff, 0xfe}); err != nil {
 		t.Fatal(err)
 	}
-	if err := form.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, form.Close())
 	resp, err := http.Post(server.URL+"/screen/f", form.FormDataContentType(), &body)
 	if err != nil || resp.Body.Close() != nil || resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("answer = %+v, %v", resp, err)
@@ -217,9 +201,7 @@ func TestDaemonStopFromLocalhostAsksForConfirmation(t *testing.T) {
 	r.RemoteAddr, r.Host = "127.0.0.1:5", "localhost:7878"
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("local POST answered %d, want %d", w.Code, http.StatusNoContent)
-	}
+	must.Equal(t, w.Code, http.StatusNoContent)
 	follow(t, server, "one", "", "Stop the daemon?")
 }
 
@@ -230,9 +212,7 @@ func TestDaemonStopFromTailnetIsRefused(t *testing.T) {
 	r.RemoteAddr, r.Host = "100.64.0.7:5", "box.tail.ts.net"
 	w := httptest.NewRecorder()
 	Trusted(handler).ServeHTTP(w, r)
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("trusted POST answered %d, want %d", w.Code, http.StatusNoContent)
-	}
+	must.Equal(t, w.Code, http.StatusNoContent)
 	_, page := follow(t, server, "two", "", "daemon stop is only allowed from a local connection")
 	if strings.Contains(page, "Stop the daemon?") {
 		t.Fatal("a tailnet frontend opened the stop confirmation dialog")

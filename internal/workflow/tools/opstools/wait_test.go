@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/targets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -128,9 +130,7 @@ func TestWaitForTCPRefusesAnAddressWithoutAPort(t *testing.T) {
 
 func TestWaitForTCPWaitsUntilThePortAcceptsConnections(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
 	_, tools := kitOver(&targets.Host{})
 	out := call(t, tools[opstools.WaitName], `{"tcp":"`+listener.Addr().String()+`","every_seconds":1,"timeout_seconds":5}`)
@@ -141,13 +141,9 @@ func TestWaitForTCPWaitsUntilThePortAcceptsConnections(t *testing.T) {
 
 func TestWaitForTCPReportsAClosedPortAtTimeout(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	addr := listener.Addr().String()
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, listener.Close())
 	_, tools := kitOver(&targets.Host{})
 	out := call(t, tools[opstools.WaitName], `{"tcp":"`+addr+`","every_seconds":1,"timeout_seconds":1}`)
 	if !out.IsError || !strings.Contains(out.Text, "is not ready") {

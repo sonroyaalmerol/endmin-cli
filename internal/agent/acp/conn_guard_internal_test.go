@@ -6,6 +6,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 const mutationPanicSuffix = "mutated borrowed buffer"
@@ -26,9 +28,7 @@ func TestGuardBorrowedNotificationReadOnly(t *testing.T) {
 	called := false
 	agent := &Agent{handler: ClientHandlers{Update: func(_ context.Context, envelope SessionUpdateEnvelope) {
 		called = true
-		if envelope.Update.Kind != UpdateAgentMessageChunk {
-			t.Fatalf("kind = %q", envelope.Update.Kind)
-		}
+		must.Equal(t, envelope.Update.Kind, UpdateAgentMessageChunk)
 	}}}
 	c := &Conn{ctx: context.Background(), pending: map[int64]chan callResult{}, notifies: agent.handleNotification}
 	c.handleLine(line)

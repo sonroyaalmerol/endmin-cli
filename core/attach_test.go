@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
@@ -30,9 +32,7 @@ func TestAttachmentsGoByReferenceAndAreCleanedUp(t *testing.T) {
 	var log eventLog
 	f := newFixture(t, func(opts *Options) { opts.WorkflowType, opts.TypeChosen, opts.Events = "ops", true, log.sink })
 	own := filepath.Join(t.TempDir(), "report.txt")
-	if err := os.WriteFile(own, []byte("the user's report"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(own, []byte("the user's report"), 0o600))
 	pasted := strings.Repeat("a pasted line\n", 500)
 	typed := "why does this fail? [Pasted text #1: 500 lines] see [File #2: report.txt]"
 	if err := f.host.StartWith(typed, Attached{Files: []Attachment{
@@ -63,9 +63,7 @@ func TestAttachmentsGoByReferenceAndAreCleanedUp(t *testing.T) {
 		t.Fatal("attaching a file opened its folder")
 	}
 	// Later messages show what was typed, in the queue as in the transcript.
-	if err := f.host.InputWith(t.Context(), "and [File #3: report.txt]", Attached{Files: []Attachment{{Label: "[File #3: report.txt]", Path: own}}}, DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.InputWith(t.Context(), "and [File #3: report.txt]", Attached{Files: []Attachment{{Label: "[File #3: report.txt]", Path: own}}}, DeliverAsFollowUp))
 	for _, event := range log.all() {
 		switch data := event.Data.(type) {
 		case UserMessageData:
@@ -78,9 +76,7 @@ func TestAttachmentsGoByReferenceAndAreCleanedUp(t *testing.T) {
 			}
 		}
 	}
-	if err := f.host.Close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Close(t.Context()))
 	left, err := filepath.Glob(filepath.Join(conversation.PastedRoot(), "*"))
 	if err != nil || len(left) != 0 {
 		t.Fatalf("after closing, %v is left, %v", left, err)
@@ -93,9 +89,7 @@ func TestAttachmentsGoByReferenceAndAreCleanedUp(t *testing.T) {
 func TestAttachedFileIsReadableButNotWritable(t *testing.T) {
 	f := newFixture(t, nil)
 	own := filepath.Join(t.TempDir(), "report.txt")
-	if err := os.WriteFile(own, []byte("the user's report"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(own, []byte("the user's report"), 0o600))
 	var asked []guard.Access
 	f.host.workspaces = f.host.newWorkspaces(func(ctx context.Context, path string, mode guard.Access) error {
 		asked = append(asked, mode)
@@ -122,9 +116,7 @@ func TestSpilledTextIsReadableButNotWritable(t *testing.T) {
 	spill.Use(spill.Dir(t.TempDir()))
 	f := newFixture(t, nil)
 	path, err := spill.Keep("the whole output\n")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var asked []guard.Access
 	f.host.workspaces = f.host.newWorkspaces(func(ctx context.Context, path string, mode guard.Access) error {
 		asked = append(asked, mode)
@@ -146,13 +138,9 @@ func TestLeftoverPastesAreSweptAtTheNextStart(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	// No such process: its number is above what any system hands out.
 	dead := filepath.Join(conversation.PastedRoot(), "2147483646-abc")
-	if err := os.MkdirAll(dead, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(dead, 0o700))
 	for _, name := range []string{".owner.lock", "1-pasted.txt"} {
-		if err := os.WriteFile(filepath.Join(dead, name), []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(dead, name), []byte("x"), 0o600))
 	}
 	newFixture(t, nil)
 	if _, err := os.Stat(dead); !os.IsNotExist(err) {
@@ -164,9 +152,7 @@ func TestLeftoverPastesAreSweptAtTheNextStart(t *testing.T) {
 func TestTheFirstCodingMessageKeepsItsImage(t *testing.T) {
 	f := newFixture(t, func(opts *Options) { opts.WorkflowType, opts.TypeChosen = coding.Name, true })
 	img := llm.Image{MediaType: "image/png", Data: []byte("\x89PNG\r\n\x1a\nfake")}
-	if err := f.host.StartWith("fix the layout bug in this screenshot", Attached{Images: []llm.Image{img}}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.StartWith("fix the layout bug in this screenshot", Attached{Images: []llm.Image{img}}))
 	testkit.WaitFor(t, 5*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the first turn")
 	if blocks := f.fake.Prompts()[0].Prompt; len(blocks) != 2 || blocks[1].Type != "image" {
 		t.Fatalf("prompt blocks = %+v", blocks)

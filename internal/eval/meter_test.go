@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -172,7 +174,5 @@ func TestEnvironment(t *testing.T){
  if os.Getenv("EVAL_CREDENTIAL_SENTINEL")!="" {t.Fatal("inherited parent credentials")}
 }
 `}}
-	if err := score(t, repository(t, scored.files), scored); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, score(t, repository(t, scored.files), scored))
 }

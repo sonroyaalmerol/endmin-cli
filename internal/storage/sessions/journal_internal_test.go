@@ -6,17 +6,15 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestJournalStopsAfterWriteError(t *testing.T) {
 	store := &Store{Dir: filepath.Join(t.TempDir(), "sessions")}
 	journal, err := store.Create(t.TempDir(), nil, "title")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.AppendBlock(json.RawMessage(`{"kind":"user","text":"first"}`)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, journal.AppendBlock(json.RawMessage(`{"kind":"user","text":"first"}`)))
 	broken := errors.New("disk is full")
 	write, failed := journal.write, false
 	journal.write = func(line, meta []byte, at time.Time) error {
@@ -36,9 +34,7 @@ func TestJournalStopsAfterWriteError(t *testing.T) {
 		t.Fatalf("close = %v, want the write failure", err)
 	}
 	log, err := Read(journal.Path())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(log.Blocks) != 1 || log.Interrupted || log.Clean {
 		t.Fatalf("log = %+v, want only what came before the failure", log)
 	}

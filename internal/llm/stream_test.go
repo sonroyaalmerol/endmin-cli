@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
@@ -17,9 +19,7 @@ func TestStreamSeparatesCallsThatShareAnIndex(t *testing.T) {
 	)
 	client, _ := testClient(t, hts.URL, nil)
 	response, err := client.Stream(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(response.ToolCalls) != 2 || response.ToolCalls[0].Arguments != `{"path":"a"}` || response.ToolCalls[1].Arguments != `{"path":"b"}` {
 		t.Fatalf("tool calls = %+v", response.ToolCalls)
 	}

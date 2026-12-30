@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 )
@@ -35,9 +37,7 @@ func TestAMissingProgramOfAShellCommandReachesTheInstaller(t *testing.T) {
 	run := func(script string) string {
 		t.Helper()
 		result, err := process.RunCommand(ctx, "", []string{bash, "-c", script}, nil, 0, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return missingPrograms(ctx, result)
 	}
 	if note := run("had-lint run 2>&1; had-lint"); !strings.Contains(note, "had-lint was missing and is installed now") || len(asked) != 1 {

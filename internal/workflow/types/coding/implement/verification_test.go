@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -34,9 +36,7 @@ func TestMain(m *testing.M) {
 
 func writeModule(t *testing.T, root string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(root, moduleFile), []byte(moduleText), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, moduleFile), []byte(moduleText), 0o600))
 }
 
 func TestAWorkersCommandCannotReadCredentialsWhileConfined(t *testing.T) {
@@ -46,13 +46,9 @@ func TestAWorkersCommandCannotReadCredentialsWhileConfined(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
 	key := filepath.Join(home, ".ssh", "id_ed25519")
-	if err := os.MkdirAll(filepath.Dir(key), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(key), 0o700))
 	for path, text := range map[string]string{key: "private words", filepath.Join(root, "show.sh"): "cat " + key + "\n"} {
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(path, []byte(text), 0o600))
 	}
 	for _, confined := range []bool{true, false} {
 		_, results, _ := runConfigured(t, implement.Config{Confined: func() bool { return confined }}, root, nil, func(index int) string {
@@ -121,9 +117,7 @@ func mixedWorkers(t *testing.T, root string, reply func() string) func(key strin
 	return func(key string) implement.ImplementResult {
 		feed := worker.NewMonitor(nil, "").Start(spec.Implementer, key, nil)
 		result, err := implement.RunImplementer(t.Context(), nil, cfg, client, implement.ImplementInput{Key: key, Prompt: "Change the files.", Cwd: root, Feed: feed, Checked: checked})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return result
 	}
 }
@@ -147,9 +141,7 @@ func TestANativeWorkerMustCheckWhatAnACPWorkerLeft(t *testing.T) {
 	if result := run("acp/default"); !result.OK {
 		t.Fatalf("ACP result = %+v, want a completed pass", result)
 	}
-	if err := os.WriteFile(filepath.Join(root, "left.go"), []byte("package site\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "left.go"), []byte("package site\n"), 0o600))
 	if result := run("test/model"); result.OK || !result.Unverified {
 		t.Fatalf("native result = %+v, want the file of the ACP worker to need a check", result)
 	}
@@ -177,9 +169,7 @@ func TestARenameByAProgramThatAReadOnlyScriptRunsNeedsACheck(t *testing.T) {
 	root := t.TempDir()
 	testkit.GitInitEmpty(t, root)
 	writeModule(t, root)
-	if err := os.WriteFile(filepath.Join(root, "page.html"), []byte("embedded"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "page.html"), []byte("embedded"), 0o600))
 	testkit.GitCommitAll(t, root, "init")
 	result, results, _ := runAddDirsImplementer(t, root, nil, func(index int) string {
 		if index == 0 {

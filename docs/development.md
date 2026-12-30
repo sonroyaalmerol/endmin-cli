@@ -158,6 +158,15 @@ One limit: a random string with nothing around it to say what it is, such as a b
 
 With Task v3 installed, run `task ci` for the same build, vet and test commands as the Linux and Windows jobs. The CI host build uses the same build tags and paths as vet so Go can reuse compiled dependencies. CI runs the full suite once with ACP checks and `ENDMIN_GIT=go`. Focused runs cover the disabled borrow guard, default snapshot packing and the Git CLI. The full suite checks sandbox boundaries on Linux and Windows. A separate workflow checks them on macOS when the sandbox package changes, or when started by hand. Run `task --list` for individual checks.
 
+Use `task test` while you work. Go keeps the results of packages that did not change, so only the affected tests run. CI always runs everything, and its jobs start from the packages the last run on `main` compiled.
+
+To keep the suite fast and small:
+
+- Do not wait for real time. Wait for the event, or make the delay a value the test sets to a few milliseconds. Tests that do have to wait run with `t.Parallel()`.
+- Test files that import `testkit` skip fsync, which no test can observe.
+- Use one table for cases that differ only in their input. Test a rule in the package that owns it, once.
+- Use `must.OK`, `must.Equal` and `must.Contain` where the message would only repeat the values.
+
 Use `task compact` with GoReleaser v2 for a smaller local binary. It clears `dist/`, uses the release settings and writes a snapshot version. Release builds strip debug information and disable inlining in third-party packages to save space. The standard library and endmin keep inlining. Use `task build` for a stripped local binary with normal inlining and `task debug` for debugging.
 
 On Linux, `task snapshot` uses GoReleaser v2, `sha256sum`, `jq`, `tar` and `unzip` to rebuild `dist/` and verify archives for Linux, macOS and Windows on amd64 and arm64. It clears previous output in that directory and never publishes. Pushing a version tag such as `v1.2.3` runs `task release` in GitHub Actions with write access to releases.

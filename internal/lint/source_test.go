@@ -54,6 +54,7 @@ func goSources(t *testing.T) map[string][]byte {
 }
 
 func TestGoSourcesAreFormatted(t *testing.T) {
+	t.Parallel()
 	for path, src := range goSources(t) {
 		formatted, err := format.Source(src)
 		if err != nil {
@@ -67,6 +68,7 @@ func TestGoSourcesAreFormatted(t *testing.T) {
 }
 
 func TestFieldCommentsUseTheFieldName(t *testing.T) {
+	t.Parallel()
 	fset := token.NewFileSet()
 	for path, src := range goSources(t) {
 		file, err := parser.ParseFile(fset, path, src, parser.ParseComments)

@@ -18,7 +18,10 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 const modulePath = "github.com/sonroyaalmerol/endmin-cli"
@@ -803,13 +806,55 @@ func receiverName(expr ast.Expr) string {
 }
 
 type listedPackage struct {
-	ImportPath string
-	Dir        string
-	GoFiles    []string
-	Export     string
-	Module     *struct {
+	ImportPath, Name, Doc string
+	Dir                   string
+	GoFiles, Imports      []string
+	Export                string
+	Module                *struct {
 		Path string
 	}
+}
+
+type listedModule struct {
+	exports map[string]string
+	ours    []listedPackage
+}
+
+var listOnce = sync.OnceValues(func() (listedModule, error) {
+	module := listedModule{exports: map[string]string{}}
+	cmd := exec.Command("go", "list", "-export", "-deps", "-json=ImportPath,Name,Doc,Dir,GoFiles,Imports,Export,Module", "./...")
+	cmd.Dir = "../.."
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return module, fmt.Errorf("go list: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	for dec := json.NewDecoder(bytes.NewReader(out)); ; {
+		var pkg listedPackage
+		if err := dec.Decode(&pkg); err == io.EOF {
+			break
+		} else if err != nil {
+			return module, fmt.Errorf("decode go list output: %w", err)
+		}
+		if pkg.Export != "" {
+			module.exports[pkg.ImportPath] = pkg.Export
+		}
+		if pkg.Module != nil && pkg.Module.Path == modulePath {
+			module.ours = append(module.ours, pkg)
+		}
+	}
+	if len(module.ours) == 0 {
+		return module, fmt.Errorf("go list found no packages of %s", modulePath)
+	}
+	return module, nil
+})
+
+func listModule(t *testing.T) listedModule {
+	t.Helper()
+	module, err := listOnce()
+	must.OK(t, err)
+	return module
 }
 
 type scan struct {
@@ -843,46 +888,17 @@ func excluded(rel string) bool {
 
 func loadModule(t *testing.T, root string) []*scan {
 	t.Helper()
-	cmd := exec.Command("go", "list", "-export", "-deps", "-json", "./...")
-	cmd.Dir = root
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("go list: %v: %s", err, strings.TrimSpace(stderr.String()))
-	}
-	exports := map[string]string{}
-	var ours []listedPackage
-	dec := json.NewDecoder(bytes.NewReader(out))
-	for {
-		var pkg listedPackage
-		err := dec.Decode(&pkg)
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			t.Fatalf("decode go list output: %v", err)
-		}
-		if pkg.Export != "" {
-			exports[pkg.ImportPath] = pkg.Export
-		}
-		if pkg.Module != nil && pkg.Module.Path == modulePath {
-			ours = append(ours, pkg)
-		}
-	}
-	if len(ours) == 0 {
-		t.Fatalf("go list found no packages of %s under %s", modulePath, root)
-	}
+	module := listModule(t)
 	fset := token.NewFileSet()
 	imp := importer.ForCompiler(fset, "gc", func(name string) (io.ReadCloser, error) {
-		file, ok := exports[name]
+		file, ok := module.exports[name]
 		if !ok {
 			return nil, fmt.Errorf("no export data for %s", name)
 		}
 		return os.Open(file)
 	})
 	var scans []*scan
-	for _, pkg := range ours {
+	for _, pkg := range module.ours {
 		rel, err := filepath.Rel(root, pkg.Dir)
 		if err != nil {
 			t.Fatalf("rel %s: %v", pkg.Dir, err)
@@ -927,6 +943,7 @@ func loadModule(t *testing.T, root string) []*scan {
 }
 
 func TestRulesAreEnforced(t *testing.T) {
+	t.Parallel()
 	root := moduleRoot(t)
 	scans := loadModule(t, root)
 	used := map[string]bool{}
@@ -960,6 +977,7 @@ func TestRulesAreEnforced(t *testing.T) {
 }
 
 func TestCheckerCatchesFixture(t *testing.T) {
+	t.Parallel()
 	fset, file, info := parseFixture(t, "testdata/bad/bad.go")
 	got := map[string]int{}
 	for _, v := range newAnalyzer(fset, info).scanFile(file, "testdata/bad/bad.go") {

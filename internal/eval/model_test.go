@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -137,7 +139,7 @@ func checkCall(filter string) string {
 func editCall(t *testing.T, path, old, updated string) string {
 	t.Helper()
 	arguments, err := json.Marshal(map[string]string{"path": path, "old": old, "new": updated})
-	testkit.Must(t, err)
+	must.OK(t, err)
 	return call("edit_file", string(arguments))
 }
 

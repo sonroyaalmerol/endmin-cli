@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph/leftovers"
 )
@@ -17,21 +19,13 @@ func find(t testing.TB, files map[string]string) leftovers.Report {
 	root := t.TempDir()
 	for name, text := range files {
 		path := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		must.OK(t, os.WriteFile(path, []byte(text), 0o600))
 	}
 	graph, err := codegraph.Build(t.Context(), root, codegraph.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	report, err := leftovers.Find(t.Context(), graph)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return report
 }
 
@@ -217,9 +211,7 @@ func BenchmarkFind(b *testing.B) {
 		b.Skip("set LEFTOVERS_ROOT to a project")
 	}
 	graph, err := codegraph.Build(b.Context(), root, codegraph.Options{})
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	b.ReportAllocs()
 	var report leftovers.Report
 	for b.Loop() {

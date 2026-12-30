@@ -18,6 +18,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/goregular"
 )
@@ -136,9 +138,7 @@ func TestCutsAreHolesWhereTheyCanBe(t *testing.T) {
 		"two apart":       {[]Shape{{Kind: "circle", X: 24, Y: 32, R: 3, Op: "cut"}, {Kind: "circle", X: 40, Y: 32, R: 3, Op: "cut"}}, 2, 0},
 	} {
 		items, err := c.compile(append([]Shape{disc}, test.cuts...), "shapes", palette)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if len(items) != 1 || len(items[0].holes) != test.holes || len(items[0].masks) != test.masks {
 			t.Errorf("%s: %d holes and %d masks, want %d and %d", name, len(items[0].holes), len(items[0].masks), test.holes, test.masks)
 		}
@@ -207,17 +207,13 @@ func TestProblemsNameWhatADesignerWouldSendBack(t *testing.T) {
 		"need a mask":          func(s *Spec) { s.Shapes = append(s.Shapes, Shape{Kind: "circle", X: 60, Y: 32, R: 6, Op: "cut"}) },
 	} {
 		d, err := f.draw(design(change))
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if found := strings.Join(d.problems(), "\n"); !strings.Contains(found, want) {
 			t.Errorf("problems = %q, want %q", found, want)
 		}
 	}
 	d, err := f.draw(design(nil))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if found := d.problems(); len(found) != 0 {
 		t.Errorf("a sound design has problems: %q", found)
 	}
@@ -234,9 +230,7 @@ func TestSanitizeTakesOutWhatRunsOrLoads(t *testing.T) {
 <rect width="5" height="5" style="background:url(https://x)" fill="url(#g)"/>
 <text x="1">a &amp; b <tspan>c</tspan></text></svg>`
 	clean, found, err := sanitize([]byte(hostile))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	text := string(clean)
 	for _, bad := range []string{"script", "alert", "foreignObject", "iframe", "http://x", "https://x", "import", "onload", "onclick", "animate", "inkscape", "ENTITY", "<image", "<!--"} {
 		if strings.Contains(text, bad) {
@@ -304,9 +298,7 @@ func studio(t *testing.T, p *painter) *Studio {
 	t.Helper()
 	root := t.TempDir()
 	for name, data := range map[string][]byte{"Go-Bold.ttf": gobold.TTF, "Go-Regular.ttf": goregular.TTF} {
-		if err := os.WriteFile(filepath.Join(root, name), data, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(root, name), data, 0o600))
 	}
 	return New(Deps{Root: root, Renderer: p})
 }
@@ -321,9 +313,7 @@ func call(t *testing.T, s *Studio, action string, more map[string]any, designs .
 		args["designs"] = designs
 	}
 	raw, err := json.Marshal(args)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	text, images, err := s.Tool().RunImages(t.Context(), raw)
 	return text, len(images), err
 }
@@ -342,9 +332,7 @@ func TestOnlyWhatWasSeenAndComparedIsExported(t *testing.T) {
 		t.Fatalf("a single idea: %v", err)
 	}
 	text, _, err := call(t, s, "export", to, named)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, name := range []string{"acme.svg", "acme-dark.svg", "acme-mono.svg", "acme-lockup.svg", "acme-lockup-dark.svg", "acme-lockup-mono.svg", "acme.logo.json", "acme-192.png", "acme-512.png", "apple-touch-icon.png", "favicon.ico"} {
 		data, err := os.ReadFile(filepath.Join(s.deps.Root, "brand", name))
 		if err != nil || len(data) == 0 || !strings.Contains(text, "brand/"+name) {
@@ -355,9 +343,7 @@ func TestOnlyWhatWasSeenAndComparedIsExported(t *testing.T) {
 		}
 	}
 	icon, err := os.ReadFile(filepath.Join(s.deps.Root, "brand", "favicon.ico"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if count := binary.LittleEndian.Uint16(icon[4:]); count != 3 {
 		t.Fatalf("the icon holds %d pictures", count)
 	}
@@ -420,18 +406,14 @@ func TestItWorksBlindButSaysSo(t *testing.T) {
 func TestFilesStayInTheProject(t *testing.T) {
 	s := studio(t, &painter{})
 	outside := filepath.Join(t.TempDir(), "x.svg")
-	if err := os.WriteFile(outside, []byte(`<svg viewBox="0 0 1 1"/>`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(outside, []byte(`<svg viewBox="0 0 1 1"/>`), 0o600))
 	for _, name := range []string{outside, "../x.svg", ""} {
 		if _, _, err := call(t, s, "clean", map[string]any{"file": name}); err == nil {
 			t.Errorf("%q was read", name)
 		}
 	}
 	path := filepath.Join(s.deps.Root, "a.svg")
-	if err := os.WriteFile(path, []byte(`<svg width="10px" height="20"><script>x</script><path d="M0 0L5 5"/></svg>`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, []byte(`<svg width="10px" height="20"><script>x</script><path d="M0 0L5 5"/></svg>`), 0o600))
 	text, images, err := call(t, s, "check", map[string]any{"file": "a.svg"})
 	if err != nil || images != 1 || !strings.Contains(text, "<script>") {
 		t.Fatalf("check = %q, %v", text, err)
@@ -459,9 +441,7 @@ func TestLettersAreOutlinesOfTheSizeAsked(t *testing.T) {
 		s.Shapes = []Shape{{Kind: "letters", Text: "H", Font: "go bold", X: 32, Y: 32, H: 30, Fill: "ink"}}
 		s.Wordmark = &Wordmark{Text: "Hp", Font: "Go Regular", Fill: "ink", Height: 1}
 	}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if b := d.ink(); !near(b.h(), 30, 0.2) || !near(b.center().x, 32, 0.1) || !near(b.center().y, 32, 0.1) {
 		t.Fatalf("the letter covers %v", b)
 	}

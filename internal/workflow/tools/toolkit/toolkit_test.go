@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/limits"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/manifest"
@@ -23,9 +25,7 @@ func TestCompactKeepsTheStartAndTheEnd(t *testing.T) {
 		t.Fatalf("Compact = %q", got)
 	}
 	repeated := toolkit.Compact("start\nsame\nsame\nsame\nsame\nend", 0)
-	if repeated != "start\nsame\n… previous line repeated 3 more times\nend" {
-		t.Fatalf("repeats = %q", repeated)
-	}
+	must.Equal(t, repeated, "start\nsame\n… previous line repeated 3 more times\nend")
 }
 
 func TestTheDriverBlocksToolKindsAndRedactsResults(t *testing.T) {
@@ -46,9 +46,7 @@ func TestTheDriverBlocksToolKindsAndRedactsResults(t *testing.T) {
 		Limits: limits.New(manifest.Limits{Refuse: map[string]string{"run_program": "use the ops tools"}}, nil),
 		Redact: func(text string) string { return strings.ReplaceAll(text, "s3cret", "{{secret:x}}") },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, name := range []string{"run_program", "bash", "run_shell_command", "shell"} {
 		if block, _ := driver.OnToolCall(t.Context(), adapter.ToolCallEvent{ToolName: name}); block == nil || !block.Block {
 			t.Errorf("%s was not blocked", name)
@@ -78,28 +76,20 @@ func TestTheDriverPausesWithItsHandoverAndCarriesOnFromTheReturn(t *testing.T) {
 		Handover: func() string { return "Systems worked on: web1." },
 		Open:     func(_ context.Context, first string) error { opened = append(opened, first); return nil },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	checkpoint, err := driver.Suspend(t.Context(), adapter.Call{Workflow: "coding"})
 	if err != nil || checkpoint != "Systems worked on: web1." {
 		t.Fatalf("checkpoint %q, %v", checkpoint, err)
 	}
-	if err := driver.Start(t.Context(), adapter.Brief{Task: "restart nginx"}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, driver.Start(t.Context(), adapter.Brief{Task: "restart nginx"}))
 	ret := adapter.Return{Workflow: "ops", RunID: "ops-1", Brief: adapter.Brief{Task: "restart nginx"}, Checkpoint: checkpoint,
 		Result: &adapter.Finished{Workflow: "coding", Outcome: adapter.OutcomeDone, Report: "config fixed"}}
-	if err := driver.Resume(t.Context(), ret); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, driver.Resume(t.Context(), ret))
 	if len(opened) != 2 || opened[0] != "restart nginx" || !strings.Contains(opened[1], "config fixed") || !strings.Contains(opened[1], "web1") {
 		t.Fatalf("opened %q", opened)
 	}
 	bare, err := toolkit.NewDriver(nil, toolkit.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if bare.Resume(t.Context(), ret) == nil {
 		t.Fatal("a driver that cannot open a session carried work on")
 	}

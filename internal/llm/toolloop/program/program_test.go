@@ -7,6 +7,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/program"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 )
@@ -14,9 +16,7 @@ import (
 func parsedWords(t *testing.T, env map[string]string, argv []string) []string {
 	t.Helper()
 	line, err := program.CommandLine(env, argv)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	script, err := shell.Parse(shell.Sh, line)
 	if err != nil {
 		t.Fatalf("the guard cannot read %q: %v", line, err)

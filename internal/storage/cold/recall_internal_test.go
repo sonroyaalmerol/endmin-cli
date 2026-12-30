@@ -5,24 +5,22 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 )
 
 func openState(t *testing.T) *tier1.DB {
 	t.Helper()
 	db, err := tier1.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "state.db"), 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return db
 }
 
 func closedState(t *testing.T) *tier1.DB {
 	t.Helper()
 	db := openState(t)
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, db.Close())
 	return db
 }
 
@@ -40,16 +38,10 @@ func TestTitlesFromTheWordRankingAreNotReadAgain(t *testing.T) {
 		_, err := tx.ExecContext(t.Context(), `INSERT INTO artifacts_fts (uri, title, body) VALUES ('artifact://a', 'Plan', 'zebra')`)
 		return err
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	byWords, err := NewRecall(db, t.TempDir(), nil).rankByWords(t.Context(), "zebra", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, db.Close())
 	hits := fuse(byWords, []Hit{{URI: "artifact://a"}})
 
 	err = NewRecall(db, t.TempDir(), nil).fillTitles(t.Context(), hits)

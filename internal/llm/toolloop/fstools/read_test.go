@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 // readContent drives readFileContent directly so the footer and truncation
@@ -160,7 +162,5 @@ func TestReadFileCountsSkippedLinesAcrossBuffers(t *testing.T) {
 	data := strings.Repeat("abc\r\n", 30000) + "end"
 	out := readContent(t, data, -1, readFileArgs{Offset: 1, Limit: 1})
 	want := "[lines 1-1 of 30001 | bytes shown 3 of 150003 | truncated: lines | read on with offset 2]"
-	if footerOf(out) != want {
-		t.Fatalf("footer = %q, want %q", footerOf(out), want)
-	}
+	must.Equal(t, footerOf(out), want)
 }

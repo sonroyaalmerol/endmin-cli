@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/undo"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -153,9 +155,7 @@ func (f *undoFixture) read(name string) string {
 
 func TestUndoPutsBackWhatTheModelChangedAndTellsIt(t *testing.T) {
 	f := newUndoFixture(t)
-	if err := os.WriteFile(filepath.Join(f.host.Cwd(), "a.txt"), []byte("mine\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(f.host.Cwd(), "a.txt"), []byte("mine\n"), 0o600))
 	f.turn("change the greeting", func(call func(tool, args string)) {
 		call(toolloop.WriteToolName, `{"path":"a.txt","content":"model\n"}`)
 		if runtime.GOOS == "windows" {
@@ -217,13 +217,9 @@ func TestUndoWaitsForTheTurnAndSaysWhenThereIsNothing(t *testing.T) {
 		f.desk.last(t, &f.desk.notices, "waits until the files are at rest")
 		call(toolloop.WriteToolName, `{"path":"a.txt","content":"model\n"}`)
 	})
-	if err := os.WriteFile(filepath.Join(f.host.Cwd(), "a.txt"), []byte("the user's\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(f.host.Cwd(), "a.txt"), []byte("the user's\n"), 0o600))
 	f.command(CmdUndo)
-	if question := f.desk.last(t, &f.desk.shown, "None of it can be put back"); !strings.Contains(question, "Left alone, as they changed since:\n  a.txt") {
-		t.Fatalf("question = %s", question)
-	}
+	must.Contain(t, f.desk.last(t, &f.desk.shown, "None of it can be put back"), "Left alone, as they changed since:\n  a.txt")
 	f.desk.last(t, &f.desk.notices, "Skipped. /undo goes one message further")
 	if f.read("a.txt") != "the user's\n" {
 		t.Fatal("the user's change is gone")

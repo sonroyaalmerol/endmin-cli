@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -17,9 +19,7 @@ func TestRuleBookKeepsFindingsFromTheFirstPassOfARun(t *testing.T) {
 	book := New(execrun.Runner{})
 	book.Begin(t.Context(), "run-1", repo)
 	source := "package a\n\n// TODO: retry\nvar x = 1\n"
-	if err := os.WriteFile(filepath.Join(repo, "undone.go"), []byte(source), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(repo, "undone.go"), []byte(source), 0o600))
 	book.Begin(t.Context(), "run-1", repo)
 	found := book.Findings(t.Context(), "run-1")
 	if len(found) == 0 || !strings.Contains(codecheck.List(found), "undone.go:3") {
@@ -36,9 +36,7 @@ func reviewPass(t *testing.T, files ...string) (*codecheck.Tracker, func(string)
 	repo := testkit.GitRepo(t)
 	pass := New(execrun.Runner{}).Begin(t.Context(), "run-1", repo)
 	for _, name := range files {
-		if err := os.WriteFile(filepath.Join(repo, name), []byte("package a\n\n// TODO: retry\nvar x = 1\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(repo, name), []byte("package a\n\n// TODO: retry\nvar x = 1\n"), 0o600))
 	}
 	return pass, Review(t.Context(), pass)
 }

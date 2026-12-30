@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/codegraph"
 )
@@ -30,9 +32,7 @@ func TestRepeatedSearchesForOneNamePointAtTheCodeGraph(t *testing.T) {
 	if !strings.Contains(advice, "RunLoop") || !strings.Contains(advice, codegraph.CodeDefinitionTool) {
 		t.Fatalf("advice = %q, want the definition tool for RunLoop", advice)
 	}
-	if again := tracker.After(toolloop.GrepSearchToolName, json.RawMessage(searches[0]), everything); again != "" {
-		t.Fatalf("advised again: %q", again)
-	}
+	must.Equal(t, tracker.After(toolloop.GrepSearchToolName, json.RawMessage(searches[0]), everything), "")
 }
 
 func TestSearchesForTextAreLeftAlone(t *testing.T) {

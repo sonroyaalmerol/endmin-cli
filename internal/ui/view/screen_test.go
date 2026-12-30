@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
@@ -321,9 +323,7 @@ func BenchmarkSame(b *testing.B) {
 	for b.Loop() {
 		sameSink = view.Same(a, c)
 	}
-	if allocs := testing.AllocsPerRun(100, func() { sameSink = view.Same(a, c) }); allocs != 0 {
-		b.Fatalf("Same allocations per comparison = %v, want 0", allocs)
-	}
+	must.Equal(b, testing.AllocsPerRun(100, func() { sameSink = view.Same(a, c) }), 0)
 }
 
 func TestGrowthAfterReplacement(t *testing.T) {
@@ -333,14 +333,10 @@ func TestGrowthAfterReplacement(t *testing.T) {
 	s.Apply(view.Patch{Op: view.Grow, ID: "a", Text: "old"})
 	s.Apply(view.Patch{Op: view.Head, ID: "a", Nodes: []view.Node{{ID: "a", Text: "new"}}})
 	s.Apply(view.Patch{Op: view.Grow, ID: "a", Text: "!"})
-	if got := s.Find("a").Text; got != "new!" {
-		t.Fatalf("header text = %q", got)
-	}
+	must.Equal(t, s.Find("a").Text, "new!")
 	s.Apply(view.Patch{Op: view.Grow, ID: "a/b", Text: "!"})
 	s.Apply(view.Patch{Op: view.Drop, ID: "a"})
 	s.Apply(view.Patch{Op: view.Add, Slot: view.Log, Nodes: []view.Node{{ID: "a", Children: []view.Node{{ID: "a/b", Text: "next"}}}}})
 	s.Apply(view.Patch{Op: view.Grow, ID: "a/b", Text: "!"})
-	if got := s.Find("a/b").Text; got != "next!" {
-		t.Fatalf("child text = %q", got)
-	}
+	must.Equal(t, s.Find("a/b").Text, "next!")
 }

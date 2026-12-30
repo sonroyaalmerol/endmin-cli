@@ -374,7 +374,6 @@ type Host struct {
 	goMu        sync.Mutex
 	goDone      bool
 
-	fallbackWait   time.Duration
 	unverifiedOnce sync.Once
 	fallbackOnce   sync.Once
 }

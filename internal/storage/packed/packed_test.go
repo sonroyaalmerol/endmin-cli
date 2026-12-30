@@ -5,15 +5,15 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/packed"
 )
 
 func TestUnpackAppendsWhatWasPacked(t *testing.T) {
 	for _, payload := range []string{"", "text", string(bytes.Repeat([]byte("line\n"), 100_000))} {
 		held, err := packed.Pack([]byte(payload))
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		got, err := packed.Unpack([]byte("before "), held)
 		if err != nil || string(got) != "before "+payload {
 			t.Fatalf("unpacked %d bytes, %v; want the %d packed", len(got), err, len(payload))
@@ -23,9 +23,7 @@ func TestUnpackAppendsWhatWasPacked(t *testing.T) {
 
 func TestADamagedPayloadIsReported(t *testing.T) {
 	held, err := packed.Pack([]byte("some text"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	held[len(held)-1] ^= 1
 	for name, bad := range map[string][]byte{"changed": held, "missing": nil} {
 		if _, err := packed.Unpack(nil, bad); !errors.Is(err, packed.ErrCorrupt) {
@@ -42,9 +40,7 @@ func TestAPayloadPastTheLimitIsRefused(t *testing.T) {
 
 func BenchmarkUnpack(b *testing.B) {
 	held, err := packed.Pack(bytes.Repeat([]byte(`{"type":"message","text":"hello"}`), 1<<15))
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	var into []byte
 	b.ReportAllocs()
 	b.SetBytes(1 << 20)

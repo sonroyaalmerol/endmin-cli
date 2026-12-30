@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestOpenRouterSignInKeepsTheKeyItMakes(t *testing.T) {
@@ -19,15 +21,11 @@ func TestOpenRouterSignInKeepsTheKeyItMakes(t *testing.T) {
 	}))
 	t.Cleanup(keys.Close)
 	store, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	login := &openRouterLogin{s: NewConfigService(store, t.TempDir(), t.TempDir(), nil), keys: keys.URL}
 	link, err := login.Start(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	page, _ := url.Parse(link)
 	if page.Query().Get("code_challenge_method") != "S256" {
 		t.Fatalf("link = %s", link)
@@ -40,9 +38,7 @@ func TestOpenRouterSignInKeepsTheKeyItMakes(t *testing.T) {
 		}
 	}()
 	came, err := login.Wait(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if _, err := login.Complete(t.Context(), came); err != nil {
 		t.Fatal(err)
 	}
@@ -62,15 +58,11 @@ func TestOpenRouterSignInBoundToWorkStoresOnlyThatAccount(t *testing.T) {
 	}))
 	t.Cleanup(keys.Close)
 	store, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	login := (&openRouterLogin{s: NewConfigService(store, t.TempDir(), t.TempDir(), nil), keys: keys.URL}).For("work").(*openRouterLogin)
 	link, err := login.Start(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	page, _ := url.Parse(link)
 	go func() {
 		resp, err := http.Get(page.Query().Get("callback_url") + "?code=the-code")
@@ -79,9 +71,7 @@ func TestOpenRouterSignInBoundToWorkStoresOnlyThatAccount(t *testing.T) {
 		}
 	}()
 	came, err := login.Wait(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if _, err := login.Complete(t.Context(), came); err != nil {
 		t.Fatal(err)
 	}

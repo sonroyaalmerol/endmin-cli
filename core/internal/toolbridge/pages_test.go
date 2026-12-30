@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 // A long result comes in parts, each small enough for agy to show, and
@@ -31,9 +33,7 @@ func TestALongResultComesInParts(t *testing.T) {
 			break
 		}
 		next, err := tool.Run(t.Context(), json.RawMessage(fmt.Sprintf(`{"id":"r1","part":%d}`, part)))
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		at = next
 	}
 	if got != text.String() {
@@ -57,9 +57,7 @@ func TestAStandingBlockStaysOnTheFirstPartOfALongResult(t *testing.T) {
 		t.Fatalf("first part is %d bytes and holds the block: %v, want the block within %d", len(head), found, pageBytes)
 	}
 	next, err := pages.ReadMoreTool().Run(t.Context(), json.RawMessage(`{"id":"r1","part":2}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	rest, _, _ := strings.Cut(next, "\n\n[Part ")
 	if body+rest != text {
 		t.Fatalf("the parts hold %d bytes of the result, want all %d", len(body+rest), len(text))

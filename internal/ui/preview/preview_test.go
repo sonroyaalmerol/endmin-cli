@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 // plainNode is a tailnet that is only this machine's loopback.
@@ -82,9 +84,7 @@ func devServer(t *testing.T) (port string) {
 	}))
 	t.Cleanup(srv.Close)
 	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	own = "localhost:" + port
 	return port
 }
@@ -92,9 +92,7 @@ func devServer(t *testing.T) (port string) {
 func fetch(t *testing.T, client *http.Client, link string, header ...string) (int, string, http.Header) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, link, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for i := 0; i+1 < len(header); i += 2 {
 		if header[i] == "Host" {
 			req.Host = header[i+1]
@@ -105,14 +103,10 @@ func fetch(t *testing.T, client *http.Client, link string, header ...string) (in
 		client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return resp.StatusCode, string(body), resp.Header
 }
 
@@ -143,9 +137,7 @@ func TestTheLinkFitsWhereTheUserIs(t *testing.T) {
 	} {
 		leave := viewers.Join(tc.name, tc.viewer)
 		p, err := s.Open(t.Context(), tc.name, "http://localhost:"+port+"/admin?x=1", nil, false)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		link := yours(t, p)
 		if !strings.HasPrefix(link, tc.want) || !strings.HasSuffix(link, "/admin?x=1") {
 			t.Errorf("%s: link = %s, want %s…", tc.name, link, tc.want)
@@ -177,13 +169,9 @@ func TestADevServerBelievesItIsOnLocalhost(t *testing.T) {
 		t.Fatalf("Location = %q, want it on the preview", header.Get("Location"))
 	}
 	conn, err := net.Dial("tcp", at)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	defer func() { _ = conn.Close() }()
-	if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, conn.SetDeadline(time.Now().Add(30*time.Second)))
 	if _, err := fmt.Fprintf(conn, "GET /hmr HTTP/1.1\r\nHost: %s\r\nOrigin: http://%s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", name, name); err != nil {
 		t.Fatal(err)
 	}
@@ -205,9 +193,7 @@ func TestADirectLinkIsOnlyForTheUsersMachine(t *testing.T) {
 	s, viewers := newService(t, nil)
 	defer viewers.Join("r", Viewer{Kind: Direct, Client: netip.MustParseAddr("192.0.2.7"), Server: netip.MustParseAddr("127.0.0.1")})()
 	p, err := s.Open(t.Context(), "r", port, nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if status, _, _ := fetch(t, nil, yours(t, p)); status != http.StatusForbidden {
 		t.Fatalf("a stranger got %d", status)
 	}
@@ -221,16 +207,12 @@ func TestAPublicLinkNeedsItsKey(t *testing.T) {
 	node := &plainNode{up: true, at: map[string]string{}}
 	s, _ := newService(t, node)
 	p, err := s.Open(t.Context(), "r", "http://localhost:"+port+"/admin?x=1", nil, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var link *url.URL
 	for _, l := range p.Links {
 		if strings.HasPrefix(l.URL, "https://") {
 			link, err = url.Parse(l.URL)
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 		}
 	}
 	if link == nil || link.Host != "box.tail.ts.net:8443" {
@@ -268,21 +250,15 @@ func TestAFolderIsShownWithoutItsSecrets(t *testing.T) {
 	dir := t.TempDir()
 	for name, text := range map[string]string{"dist/index.html": "home", "dist/app.js": "js", "dist/.env": "SECRET", "dist/.git/config": "SECRET", "outside.txt": "SECRET"} {
 		file := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(file), 0o755))
+		must.OK(t, os.WriteFile(file, []byte(text), 0o600))
 	}
 	if err := os.Symlink(filepath.Join(dir, "outside.txt"), filepath.Join(dir, "dist", "link.txt")); err != nil {
 		t.Skip(err)
 	}
 	s, _ := newService(t, nil)
 	p, err := s.Open(t.Context(), "r", "dist", []string{dir}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	base := strings.TrimSuffix(p.Links[0].URL, "/")
 	for path, want := range map[string]string{"/": "home", "/app.js": "js", "/users/7": "home"} {
 		if status, body, _ := fetch(t, nil, base+path); status != http.StatusOK || body != want {
@@ -307,9 +283,7 @@ func TestAFolderIsShownWithoutItsSecrets(t *testing.T) {
 func TestWhatCannotBeShownSaysWhy(t *testing.T) {
 	s, _ := newService(t, nil)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	_, closed, _ := net.SplitHostPort(ln.Addr().String())
 	_ = ln.Close()
 	for ask, want := range map[string]string{

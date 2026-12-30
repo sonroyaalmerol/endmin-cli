@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -53,6 +55,7 @@ func otelExternalAttribute(t *testing.T, span tracetest.SpanStub, key string) at
 }
 
 func TestOtelExternalDriverLeavesToolRecordingToCaller(t *testing.T) {
+	t.Parallel()
 	tp, exporter := newOtelExternalProvider(t)
 	recorder := &testkit.MetricsRecorder{}
 	drv := newHelperDriver(t, map[string]string{helperRPCErrorEnv: methodStart}, "5s", adapter.Deps{Metrics: recorder, TracerProvider: tp})
@@ -67,18 +70,10 @@ func TestOtelExternalDriverLeavesToolRecordingToCaller(t *testing.T) {
 		t.Fatalf("Execute() error = %v, want nil", err)
 	}
 	start := findOtelExternalSpan(t, exporter, "endmin.stage "+methodStart)
-	if got := otelExternalAttribute(t, start, "endmin.workflow").AsString(); got != helperDriverName {
-		t.Fatalf("start span endmin.workflow = %q, want %q", got, helperDriverName)
-	}
-	if got := otelExternalAttribute(t, start, "endmin.stage").AsString(); got != methodStart {
-		t.Fatalf("start span endmin.stage = %q, want %q", got, methodStart)
-	}
-	if got := otelExternalAttribute(t, start, "endmin.role").AsString(); got != "external" {
-		t.Fatalf("start span endmin.role = %q, want %q", got, "external")
-	}
-	if start.Status.Code != codes.Error {
-		t.Fatalf("failed start span status = %v, want codes.Error", start.Status.Code)
-	}
+	must.Equal(t, otelExternalAttribute(t, start, "endmin.workflow").AsString(), helperDriverName)
+	must.Equal(t, otelExternalAttribute(t, start, "endmin.stage").AsString(), methodStart)
+	must.Equal(t, otelExternalAttribute(t, start, "endmin.role").AsString(), "external")
+	must.Equal(t, start.Status.Code, codes.Error)
 	resume := findOtelExternalSpan(t, exporter, "endmin.stage "+methodResume)
 	if resume.Status.Code == codes.Error {
 		t.Fatalf("resume span status = %v, want no error", resume.Status)

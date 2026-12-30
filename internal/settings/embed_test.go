@@ -8,24 +8,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 func newEmbedStore(t *testing.T, values map[string]string) *settings.Store {
 	t.Helper()
 	store, err := settings.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
 			t.Error(err)
 		}
 	})
 	for key, value := range values {
-		if err := store.Set(key, value); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, store.Set(key, value))
 	}
 	return store
 }
@@ -52,9 +50,7 @@ func embedRequestOf(t *testing.T, store *settings.Store) embedRequest {
 		}
 	}))
 	t.Cleanup(server.Close)
-	if err := store.Set("memory.embed.base_url", " "+server.URL+"/v1 "); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.Set("memory.embed.base_url", " "+server.URL+"/v1 "))
 	embedder, err := store.Embedder(server.Client())
 	if err != nil || embedder == nil {
 		t.Fatalf("Embedder = %v, %v, want one for a configured endpoint", embedder, err)
@@ -155,9 +151,7 @@ func TestEmbedderCallsTheEndpointWithoutAKey(t *testing.T) {
 
 func TestEmbedderSendsTheStoredKey(t *testing.T) {
 	store := newEmbedStore(t, map[string]string{"memory.embed.model": "small"})
-	if err := store.SetSecret(settings.SecretMemoryEmbed, "sk-embed\n"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetSecret(settings.SecretMemoryEmbed, "sk-embed\n"))
 	if authorization := embedRequestOf(t, store).authorization; authorization != "Bearer sk-embed" {
 		t.Fatalf("authorization = %q, want the trimmed stored key", authorization)
 	}

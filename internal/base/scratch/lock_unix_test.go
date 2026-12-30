@@ -12,18 +12,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 )
 
 func holdLock(t *testing.T, dir string) *os.File {
 	t.Helper()
 	lock, err := os.OpenFile(filepath.Join(dir, ".owner.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
 	t.Cleanup(func() {
 		_ = lock.Close()
 	})
@@ -33,13 +31,9 @@ func holdLock(t *testing.T, dir string) *os.File {
 func TestSweepKeepsLockedDirWithDeadPID(t *testing.T) {
 	parent := t.TempDir()
 	path := filepath.Join(parent, fmt.Sprintf("%d-live", deadPID(t)))
-	if err := os.Mkdir(path, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(path, 0o700))
 	holdLock(t, path)
-	if err := scratch.Sweep(parent); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, scratch.Sweep(parent))
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("a locked dir was removed: %v", err)
 	}
@@ -48,17 +42,11 @@ func TestSweepKeepsLockedDirWithDeadPID(t *testing.T) {
 func TestSweepKeepsLockedPendingDir(t *testing.T) {
 	parent := t.TempDir()
 	path := filepath.Join(parent, fmt.Sprintf(".pending-%d-stale", deadPID(t)))
-	if err := os.Mkdir(path, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(path, 0o700))
 	holdLock(t, path)
 	old := time.Now().Add(-2 * time.Minute)
-	if err := os.Chtimes(path, old, old); err != nil {
-		t.Fatal(err)
-	}
-	if err := scratch.Sweep(parent); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Chtimes(path, old, old))
+	must.OK(t, scratch.Sweep(parent))
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("a locked pending dir was removed: %v", err)
 	}
@@ -67,25 +55,15 @@ func TestSweepKeepsLockedPendingDir(t *testing.T) {
 func TestSweepKeepsFreshUnlockedPendingDir(t *testing.T) {
 	parent := t.TempDir()
 	path := filepath.Join(parent, fmt.Sprintf(".pending-%d-fresh", deadPID(t)))
-	if err := os.Mkdir(path, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(path, ".owner.lock"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := scratch.Sweep(parent); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(path, 0o700))
+	must.OK(t, os.WriteFile(filepath.Join(path, ".owner.lock"), nil, 0o600))
+	must.OK(t, scratch.Sweep(parent))
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("a fresh unlocked pending dir was removed: %v", err)
 	}
 	old := time.Now().Add(-2 * time.Minute)
-	if err := os.Chtimes(path, old, old); err != nil {
-		t.Fatal(err)
-	}
-	if err := scratch.Sweep(parent); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Chtimes(path, old, old))
+	must.OK(t, scratch.Sweep(parent))
 	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("a stale unlocked pending dir still exists: %v", err)
 	}
@@ -94,23 +72,17 @@ func TestSweepKeepsFreshUnlockedPendingDir(t *testing.T) {
 func TestCloseReleasesOwnerLock(t *testing.T) {
 	parent := t.TempDir()
 	dir, err := scratch.New(parent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	path := dir.Path()
 	lock, err := os.OpenFile(filepath.Join(path, ".owner.lock"), os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	defer func() {
 		_ = lock.Close()
 	}()
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
 		t.Fatalf("a live dir lock was acquirable: %v", err)
 	}
-	if err := dir.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, dir.Close())
 	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("scratch dir still exists: %v", err)
 	}

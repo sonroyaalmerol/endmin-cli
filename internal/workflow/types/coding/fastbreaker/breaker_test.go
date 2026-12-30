@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestFastUntrackedEntries(t *testing.T) {
@@ -32,9 +34,7 @@ func TestFastRenderEntryQuotesControlCharacters(t *testing.T) {
 		"R100\t" + strconv.Quote("old\tname.txt") + " -> " + strconv.Quote("new\nname.txt"),
 		"M\tcafé.txt",
 	}
-	if !slices.Equal(lines, want) {
-		t.Fatalf("fastRenderEntries = %#v, want %#v", lines, want)
-	}
+	must.EqualSlices(t, lines, want)
 }
 
 func TestFastWindowDiffAndApply(t *testing.T) {
@@ -50,9 +50,7 @@ func TestFastWindowDiffAndApply(t *testing.T) {
 	if got := window.Changed["new.go"]; !slices.Equal(got, []string{fastWindowShell}) {
 		t.Fatalf("new.go windows = %v", got)
 	}
-	if window.Open != fastWindowImplement {
-		t.Fatalf("open = %q, want %q", window.Open, fastWindowImplement)
-	}
+	must.Equal(t, window.Open, fastWindowImplement)
 	fastWindowApply(&window, next, fastWindowIdle)
 	if got := window.Changed["edit.go"]; !slices.Equal(got, []string{fastWindowShell}) {
 		t.Fatalf("edit.go windows after an unchanged snapshot = %v", got)

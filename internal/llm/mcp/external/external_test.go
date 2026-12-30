@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
@@ -75,9 +77,7 @@ func TestLoadDefaultReadsUserJSONConfig(t *testing.T) {
   }
 }`)
 	cfg, err := external.LoadDefault(filepath.Join(home, ".endmin-cli"), t.TempDir(), false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := external.ServerConfig{
 		Command:        "mock-server",
 		Args:           []string{"--port", "7"},
@@ -98,9 +98,7 @@ func TestLoadDefaultUsesOSHomeWhenAgentDirEmpty(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	writeConfigFile(t, filepath.Join(home, ".endmin-cli", "mcp.yaml"), "mcpServers:\n  user:\n    command: user-cmd\n")
 	cfg, err := external.LoadDefault("", "", false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := map[string]external.ServerConfig{"user": {Command: "user-cmd"}}
 	if !reflect.DeepEqual(cfg.MCPServers, want) {
 		t.Fatalf("servers = %+v, want %+v", cfg.MCPServers, want)
@@ -113,9 +111,7 @@ func TestLoadDefaultIgnoresProjectConfigUnlessAllowed(t *testing.T) {
 	writeConfigFile(t, filepath.Join(home, ".endmin-cli", "mcp.yaml"), "mcpServers:\n  user:\n    command: user-cmd\n")
 	writeConfigFile(t, filepath.Join(project, ".endmin", "mcp.yaml"), "mcpServers:\n  project:\n    command: project-cmd\n")
 	cfg, err := external.LoadDefault(filepath.Join(home, ".endmin-cli"), project, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := map[string]external.ServerConfig{"user": {Command: "user-cmd"}}
 	if !reflect.DeepEqual(cfg.MCPServers, want) {
 		t.Fatalf("servers = %+v, want %+v", cfg.MCPServers, want)
@@ -136,9 +132,7 @@ func TestLoadDefaultReadsProjectConfigWhenAllowed(t *testing.T) {
     timeout: 2s
 `)
 	cfg, err := external.LoadDefault(filepath.Join(home, ".endmin-cli"), project, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	wantRemote := external.ServerConfig{
 		URL:        "https://mcp.example.test/rpc",
 		Headers:    map[string]string{"X-API-Key": "secret"},
@@ -223,16 +217,12 @@ func TestManagerCallsStdioServerTools(t *testing.T) {
 		}
 	})
 	tools, err := mgr.ListTools(t.Context(), "mock")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(tools) != 6 {
 		t.Fatalf("tools = %d, want 6 mock tools", len(tools))
 	}
 	result, err := mgr.CallTool(t.Context(), "mock", "echo", json.RawMessage(`{"text":"hi"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.Text != `echo:{"text":"hi"}` {
 		t.Fatalf("echo result = %q, want echoed arguments", result.Text)
 	}
@@ -248,12 +238,8 @@ func TestManagerPassesEnvironmentToStdioServer(t *testing.T) {
 		}
 	})
 	result, err := mgr.CallTool(t.Context(), "mock", "env", json.RawMessage(`{}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Text != "from-env" {
-		t.Fatalf("env result = %q, want from-env", result.Text)
-	}
+	must.OK(t, err)
+	must.Equal(t, result.Text, "from-env")
 }
 
 func TestManagerClearsReadOnlyHintByDefault(t *testing.T) {
@@ -267,9 +253,7 @@ func TestManagerClearsReadOnlyHintByDefault(t *testing.T) {
 		}
 	})
 	tools, err := mgr.ListTools(t.Context(), "remote")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(tools) != 1 || tools[0].Annotations.ReadOnly {
 		t.Fatalf("tools = %+v, want read-only hint cleared", tools)
 	}
@@ -286,9 +270,7 @@ func TestManagerKeepsReadOnlyHintWhenServerTrusted(t *testing.T) {
 		}
 	})
 	tools, err := mgr.ListTools(t.Context(), "remote")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(tools) != 1 || !tools[0].Annotations.ReadOnly {
 		t.Fatalf("tools = %+v, want read-only hint kept on trusted server", tools)
 	}
@@ -305,12 +287,8 @@ func TestManagerCallsStreamableHTTPServer(t *testing.T) {
 		}
 	})
 	result, err := mgr.CallTool(t.Context(), "remote", "echo", json.RawMessage(`{}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Text != "called:echo" {
-		t.Fatalf("result = %q, want called:echo", result.Text)
-	}
+	must.OK(t, err)
+	must.Equal(t, result.Text, "called:echo")
 }
 
 func TestManagerClosesHTTPSessionOnClose(t *testing.T) {
@@ -321,15 +299,11 @@ func TestManagerClosesHTTPSessionOnClose(t *testing.T) {
 	if _, err := mgr.ListTools(t.Context(), "remote"); err != nil {
 		t.Fatal(err)
 	}
-	if err := mgr.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, mgr.Close())
 	mock.mu.Lock()
 	deleted := mock.deleteSession
 	mock.mu.Unlock()
-	if deleted != "sess-1" {
-		t.Fatalf("Delete session = %q, want sess-1", deleted)
-	}
+	must.Equal(t, deleted, "sess-1")
 }
 
 func TestManagerRejectsToolOutsideServerAllowList(t *testing.T) {
@@ -365,12 +339,8 @@ func TestManagerAllowsToolInServerAllowList(t *testing.T) {
 		}
 	})
 	result, err := mgr.CallTool(t.Context(), "remote", "echo", json.RawMessage(`{}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Text != "called:echo" {
-		t.Fatalf("result = %q, want called:echo", result.Text)
-	}
+	must.OK(t, err)
+	must.Equal(t, result.Text, "called:echo")
 }
 
 func TestManagerRejectsUnknownServer(t *testing.T) {
@@ -551,9 +521,7 @@ func TestManagerQueuedCallerHonorsContext(t *testing.T) {
 
 func TestManagerCancellingOneCallKeepsConcurrentCallWorking(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	defer func() {
 		if closeErr := listener.Close(); closeErr != nil {
 			t.Error(closeErr)
@@ -597,9 +565,7 @@ func TestManagerCancellingOneCallKeepsConcurrentCallWorking(t *testing.T) {
 		}{result: result, err: err}
 	}()
 	if tcpListener, ok := listener.(*net.TCPListener); ok {
-		if err := tcpListener.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, tcpListener.SetDeadline(time.Now().Add(30*time.Second)))
 	}
 	conn, err := listener.Accept()
 	if err != nil {
@@ -622,9 +588,7 @@ func TestManagerCancellingOneCallKeepsConcurrentCallWorking(t *testing.T) {
 		if got.err != nil {
 			t.Fatalf("concurrent CallTool error = %v, want the connection to stay open", got.err)
 		}
-		if got.result.Text != "released" {
-			t.Fatalf("concurrent CallTool result = %q, want released", got.result.Text)
-		}
+		must.Equal(t, got.result.Text, "released")
 	case <-time.After(30 * time.Second):
 		t.Fatal("concurrent CallTool did not return")
 	}
@@ -649,9 +613,7 @@ func TestManagerCloseKillsStdioServerProcessTree(t *testing.T) {
 	if !process.Alive(pid) {
 		t.Fatalf("grandchild %d exited before Close", pid)
 	}
-	if err := mgr.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, mgr.Close())
 	waitFor(t, "grandchild exit", func() bool {
 		return !process.Alive(pid)
 	})
@@ -843,9 +805,7 @@ func (helperHandler) Call(ctx context.Context, name string, args json.RawMessage
 func stdioConfig(t *testing.T, extra map[string]string) external.ServerConfig {
 	t.Helper()
 	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	env := map[string]string{"GO_WANT_EXTERNAL_MCP_HELPER": "1"}
 	for key, value := range extra {
 		env[key] = value
@@ -1061,12 +1021,8 @@ func writeMockError(t *testing.T, w http.ResponseWriter, id json.RawMessage, cod
 
 func writeConfigFile(t *testing.T, path, content string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	must.OK(t, os.WriteFile(path, []byte(content), 0o600))
 }
 
 func waitFor(t *testing.T, what string, ok func() bool) {

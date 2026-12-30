@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestNativeResultsPreserveNamesAndOutcomes(t *testing.T) {
@@ -104,16 +106,10 @@ func TestProjectsSkipWhatCannotBeRead(t *testing.T) {
 	}
 	root := t.TempDir()
 	for _, dir := range []string{"api", "locked"} {
-		if err := os.Mkdir(filepath.Join(root, dir), 0700); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.Mkdir(filepath.Join(root, dir), 0700))
 	}
-	if err := os.WriteFile(filepath.Join(root, "api", "pytest.ini"), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(filepath.Join(root, "locked"), 0); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "api", "pytest.ini"), nil, 0600))
+	must.OK(t, os.Chmod(filepath.Join(root, "locked"), 0))
 	got, err := Projects(root)
 	if err != nil || len(got) != 1 || got[0].Dir != "api" {
 		t.Fatalf("projects = %+v, %v", got, err)

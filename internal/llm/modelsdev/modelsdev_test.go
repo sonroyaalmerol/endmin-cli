@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 const sample = `{
@@ -21,9 +23,7 @@ const sample = `{
 
 func TestTheCatalogIsKeptByEndminsNames(t *testing.T) {
 	cat, err := Parse([]byte(sample))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if _, ok := cat.Providers["somewhere-else"]; ok {
 		t.Error("kept a provider endmin does not know")
 	}
@@ -62,9 +62,7 @@ func TestClaudeOAuthTakesAnthropicsModelsAndPrices(t *testing.T) {
 			"limit": {"context": 200000, "output": 64000}, "cost": {"input": 3, "output": 15, "cache_read": 0.3, "cache_write": 3.75}}
 	}}}`
 	cat, err := Parse([]byte(anthropic))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if got := cat.Chat("claude-oauth"); !slices.Equal(got, []string{"claude-sonnet-4-5"}) {
 		t.Fatalf("chat models of claude-oauth = %v, want the anthropic catalog", got)
 	}
@@ -78,9 +76,7 @@ func TestAFresherCopyWins(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "models-dev.json")
 	fresh := Catalog{Fetched: time.Now().Add(time.Hour), Providers: map[string]map[string]Model{"groq": {"fast": {Name: "Fast", Chat: true}}}}
 	raw, _ := json.Marshal(fresh)
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, raw, 0o600))
 	t.Cleanup(func() { Use("") })
 	Use(path)
 	if m, ok := Default().Model("groq", "fast"); !ok || m.Name != "Fast" {
@@ -88,9 +84,7 @@ func TestAFresherCopyWins(t *testing.T) {
 	}
 	stale := Catalog{Fetched: time.Unix(0, 0), Providers: fresh.Providers}
 	raw, _ = json.Marshal(stale)
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, raw, 0o600))
 	Use(path)
 	if _, ok := Default().Model("groq", "fast"); ok {
 		t.Error("a copy older than the snapshot is used")

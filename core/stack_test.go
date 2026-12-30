@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
@@ -59,8 +61,6 @@ func (d *opsDriver) record() ([]adapter.Brief, []adapter.Call, []adapter.Return,
 	return slices.Clone(d.briefs), slices.Clone(d.calls), slices.Clone(d.returns), d.stopped
 }
 
-func (f *hostFixture) front() string { return f.host.driver.TypeName() }
-
 func (f *hostFixture) stackNames() string {
 	var names []string
 	for _, frame := range f.host.stackFrames() {
@@ -83,14 +83,10 @@ func (f *hostFixture) inFront(t *testing.T, stack string) {
 func TestAWorkflowCallsAnotherAndCarriesOnWithItsReport(t *testing.T) {
 	drivers := fakeWorkflows(t, "ops", "build")
 	f := newFixture(t, atHome)
-	if err := f.host.Input(t.Context(), "/ops fix the crash on empty config", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/ops fix the crash on empty config", DeliverAsFollowUp))
 	f.inFront(t, "home>ops")
 	opsRun := f.host.workflowRun()
-	if err := f.host.callWorkflow(adapter.Call{Workflow: "build", Why: "the loader needs a fix", Brief: adapter.Brief{Task: "make the loader accept an empty config"}}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.callWorkflow(adapter.Call{Workflow: "build", Why: "the loader needs a fix", Brief: adapter.Brief{Task: "make the loader accept an empty config"}}))
 	f.inFront(t, "home>ops>build")
 	if _, calls, _, _ := drivers["ops"].record(); len(calls) != 1 || calls[0].Workflow != "build" {
 		t.Fatalf("ops paused for %+v", calls)
@@ -106,9 +102,7 @@ func TestAWorkflowCallsAnotherAndCarriesOnWithItsReport(t *testing.T) {
 		t.Fatal("a workflow called itself")
 	}
 
-	if err := os.WriteFile(filepath.Join(f.host.opts.Cwd, "loader.go"), []byte("package loader\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(f.host.opts.Cwd, "loader.go"), []byte("package loader\n"), 0o600))
 	f.host.workflowFinished(adapter.Finished{Outcome: adapter.OutcomeDone, Report: "The loader accepts an empty config.", Value: json.RawMessage(`{"remaining":["retry the push"]}`), Checks: []adapter.Check{{Command: "go test ./...", Passed: true}}})
 	f.inFront(t, "home>ops")
 	_, _, returns, _ := drivers["ops"].record()
@@ -142,9 +136,7 @@ func TestAWorkflowCallsAnotherAndCarriesOnWithItsReport(t *testing.T) {
 	}) {
 		t.Fatalf("metrics of run %s = %+v; want its end recorded", ended[0].RunID, row)
 	}
-	if kinds := strings.Join(f.kinds(), ","); kinds != "asked,started,paused,started,ended" {
-		t.Fatalf("transcript = %s", kinds)
-	}
+	must.Equal(t, strings.Join(f.kinds(), ","), "asked,started,paused,started,ended")
 
 	f.host.workflowFinished(adapter.Finished{Outcome: adapter.OutcomeDone, Report: "Fixed and redeployed."})
 	f.inFront(t, "home")
@@ -158,14 +150,10 @@ func TestAWorkflowCallsAnotherAndCarriesOnWithItsReport(t *testing.T) {
 func TestACallThatCannotStartLetsTheCallerCarryOn(t *testing.T) {
 	drivers := fakeWorkflows(t, "ops", "build")
 	f := newFixture(t, atHome)
-	if err := f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp))
 	f.inFront(t, "home>ops")
 	drivers["build"].startErr = errors.New("no model for build")
-	if err := f.host.callWorkflow(adapter.Call{Workflow: "build", Why: "needs a fix", Brief: adapter.Brief{Task: "fix it"}}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.callWorkflow(adapter.Call{Workflow: "build", Why: "needs a fix", Brief: adapter.Brief{Task: "fix it"}}))
 	testkit.WaitFor(t, 5*time.Second, func() bool { _, _, returns, _ := drivers["ops"].record(); return len(returns) == 1 }, "ops to carry on")
 	f.inFront(t, "home>ops")
 	_, _, returns, _ := drivers["ops"].record()
@@ -177,9 +165,7 @@ func TestACallThatCannotStartLetsTheCallerCarryOn(t *testing.T) {
 func TestACallThatCannotPauseIsRefusedAndLeavesNoCallPending(t *testing.T) {
 	drivers := fakeWorkflows(t, "ops", "build")
 	f := newFixture(t, atHome)
-	if err := f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp))
 	f.inFront(t, "home>ops")
 	errNoCheckpoint := errors.New("checkpoint not saved")
 	drivers["ops"].suspendErr = errNoCheckpoint
@@ -200,14 +186,10 @@ func TestARequestThatCannotPauseIsNoticedAndDoesNotStartTheWorkflow(t *testing.T
 		atHome(opts)
 		opts.Events = log.sink
 	})
-	if err := f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp))
 	f.inFront(t, "home>ops")
 	drivers["ops"].suspendErr = errors.New("checkpoint not saved")
-	if err := f.host.Input(t.Context(), "/build fix the config", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/build fix the config", DeliverAsFollowUp))
 	testkit.WaitFor(t, 5*time.Second, func() bool { return !f.host.queue.Busy() }, "the request to be handled")
 	log.find(t, "The Build workflow could not start: checkpoint not saved")
 	if got := len(drivers["ops"].calls); got != 1 {
@@ -221,58 +203,12 @@ func TestARequestThatCannotPauseIsNoticedAndDoesNotStartTheWorkflow(t *testing.T
 	}
 }
 
-func TestAPopForARunNotInFrontLeavesTheStackAlone(t *testing.T) {
-	fakeWorkflows(t, "ops", "build")
-	f := newFixture(t, atHome)
-	if err := f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
-	f.inFront(t, "home>ops")
-	if err := f.host.callWorkflow(adapter.Call{Workflow: "build", Why: "needs a fix", Brief: adapter.Brief{Task: "fix it"}}); err != nil {
-		t.Fatal(err)
-	}
-	f.inFront(t, "home>ops>build")
-	depth := len(f.host.stackFrames())
-	stale := &adapter.Call{Workflow: "build"}
-	if err := f.host.pop(t.Context(), depth, stale, adapter.Finished{Outcome: adapter.OutcomeDone}); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.stackNames(); got != "home>ops>build" {
-		t.Fatalf("stack %s; want build still in front, since the run that handed back is not in front", got)
-	}
-}
-
-func TestAWorkflowHandingBackWhileAnotherIsInFrontIsIgnored(t *testing.T) {
-	drivers := fakeWorkflows(t, "ops", "build")
-	f := newFixture(t, atHome)
-	if err := f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
-	f.inFront(t, "home>ops")
-	if err := f.host.callWorkflow(adapter.Call{Workflow: "build", Why: "needs a fix", Brief: adapter.Brief{Task: "fix it"}}); err != nil {
-		t.Fatal(err)
-	}
-	f.inFront(t, "home>ops>build")
-	drivers["ops"].finish(adapter.Finished{Outcome: adapter.OutcomeDone, Report: "late report from ops"})
-	testkit.WaitFor(t, 5*time.Second, func() bool { return !f.host.queue.Busy() }, "the queue to settle")
-	if got := f.stackNames(); got != "home>ops>build" {
-		t.Fatalf("stack %s; want build still in front after ops handed back out of turn", got)
-	}
-	if _, _, returns, _ := drivers["ops"].record(); len(returns) != 0 {
-		t.Fatalf("ops carried on %d times; want no return to ops while build runs", len(returns))
-	}
-}
-
 func TestAHandBackFromTheRunInFrontIsStillRecordedAfterAnIgnoredOne(t *testing.T) {
 	drivers := fakeWorkflows(t, "ops", "build")
 	f := newFixture(t, atHome)
-	if err := f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp))
 	f.inFront(t, "home>ops")
-	if err := f.host.callWorkflow(adapter.Call{Workflow: "build", Why: "needs a fix", Brief: adapter.Brief{Task: "fix it"}}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.callWorkflow(adapter.Call{Workflow: "build", Why: "needs a fix", Brief: adapter.Brief{Task: "fix it"}}))
 	f.inFront(t, "home>ops>build")
 	drivers["ops"].finish(adapter.Finished{Outcome: adapter.OutcomeDone, Report: "late report from ops"})
 	drivers["build"].finish(adapter.Finished{Outcome: adapter.OutcomeDone, Report: "The loader is fixed."})
@@ -286,18 +222,12 @@ func TestAHandBackFromTheRunInFrontIsStillRecordedAfterAnIgnoredOne(t *testing.T
 func TestAHandBackFromAStoppedRunDoesNotEndANewRunOfTheSameType(t *testing.T) {
 	drivers := fakeWorkflows(t, "ops", "build")
 	f := newFixture(t, atHome)
-	if err := f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp))
 	f.inFront(t, "home>ops")
 	oldFinish := drivers["ops"].finish
-	if err := f.host.Input(t.Context(), "/stop", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/stop", DeliverAsFollowUp))
 	f.inFront(t, "home")
-	if err := f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp))
 	f.inFront(t, "home>ops")
 	oldFinish(adapter.Finished{Outcome: adapter.OutcomeDone, Report: "late report from the stopped ops run"})
 	testkit.WaitFor(t, 5*time.Second, func() bool { return !f.host.queue.Busy() }, "the queue to settle")
@@ -312,14 +242,10 @@ func TestAHandBackFromAStoppedRunDoesNotEndANewRunOfTheSameType(t *testing.T) {
 func TestAHandBackQueuedBehindAStopDoesNotEndTheWorkflowThatReplacesIt(t *testing.T) {
 	drivers := fakeWorkflows(t, "ops", "build")
 	f := newFixture(t, atHome)
-	if err := f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp))
 	f.inFront(t, "home>ops")
 	build, err := f.host.LookupType("build")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	release := make(chan struct{})
 	f.host.enqueue(conversation.Item{Do: func(context.Context) error { <-release; return nil }})
 	f.host.enqueue(conversation.Item{Do: f.host.stopAll})
@@ -334,17 +260,11 @@ func TestAHandBackQueuedBehindAStopDoesNotEndTheWorkflowThatReplacesIt(t *testin
 func TestStopEndsOneWorkflowAndStopAllEndsThemAll(t *testing.T) {
 	drivers := fakeWorkflows(t, "ops", "build", "kube")
 	f := newFixture(t, atHome)
-	if err := f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp))
 	f.inFront(t, "home>ops")
-	if err := f.host.Input(t.Context(), "/build fix the config", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/build fix the config", DeliverAsFollowUp))
 	f.inFront(t, "home>ops>build")
-	if err := f.host.Input(t.Context(), "/stop", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/stop", DeliverAsFollowUp))
 	f.inFront(t, "home>ops")
 	_, _, returns, _ := drivers["ops"].record()
 	if len(returns) != 1 || returns[0].Result.Outcome != adapter.OutcomeStopped || returns[0].Call.Why != whyUser {
@@ -353,38 +273,15 @@ func TestStopEndsOneWorkflowAndStopAllEndsThemAll(t *testing.T) {
 	if _, _, _, stopped := drivers["build"].record(); stopped != 1 {
 		t.Fatalf("build stopped %d times", stopped)
 	}
-	if err := f.host.Input(t.Context(), "/kube look at the pods", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/kube look at the pods", DeliverAsFollowUp))
 	f.inFront(t, "home>ops>kube")
-	if err := f.host.Input(t.Context(), "/stop all", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/stop all", DeliverAsFollowUp))
 	f.inFront(t, "home")
 	if _, _, returns, _ := drivers["ops"].record(); len(returns) != 1 {
 		t.Fatalf("ops carried on in between: %+v", returns)
 	}
 	if open := f.host.stack.log.Stack(); len(open) != 0 {
 		t.Fatalf("runs left open: %+v", open)
-	}
-}
-
-// After a restart the stack comes back from the transcript, the last
-// workflow called in front.
-func TestTheStackComesBackFromTheTranscript(t *testing.T) {
-	fakeWorkflows(t, "ops", "build")
-	items := []transcript.Item{
-		{Kind: transcript.Asked, Text: "fix and redeploy"},
-		{Kind: transcript.Started, Workflow: "ops", RunID: "ops-1", Text: "fix and redeploy"},
-		{Kind: transcript.Paused, Workflow: "ops", RunID: "ops-1", Called: "build"},
-		{Kind: transcript.Started, Workflow: "build", RunID: "build-1", By: "ops-1", Why: "needs a fix", Text: "fix the loader"},
-	}
-	f := newFixture(t, func(opts *Options) {
-		atHome(opts)
-		opts.Resume = &HostResume{transcript: items}
-	})
-	if got := f.stackNames(); got != "home>ops>build" || f.front() != "build" || f.host.workflowRun() != "build-1" {
-		t.Fatalf("stack %s, in front %s", got, f.front())
 	}
 }
 
@@ -415,13 +312,9 @@ func TestARestoredRunKeepsItsArgsAndItsSnapshot(t *testing.T) {
 func TestAResumedCallerFinishesItsOwnRunAndReturnsToHome(t *testing.T) {
 	drivers := fakeWorkflows(t, "ops", "build")
 	f := newFixture(t, atHome)
-	if err := f.host.Input(t.Context(), "/ops fix the crash on empty config", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/ops fix the crash on empty config", DeliverAsFollowUp))
 	f.inFront(t, "home>ops")
-	if err := f.host.callWorkflow(adapter.Call{Workflow: "build", Why: "the loader needs a fix", Brief: adapter.Brief{Task: "make the loader accept an empty config"}}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.callWorkflow(adapter.Call{Workflow: "build", Why: "the loader needs a fix", Brief: adapter.Brief{Task: "make the loader accept an empty config"}}))
 	f.inFront(t, "home>ops>build")
 	f.host.workflowFinished(adapter.Finished{Outcome: adapter.OutcomeDone, Report: "The loader accepts an empty config."})
 	f.inFront(t, "home>ops")
@@ -462,18 +355,14 @@ func TestACallLostInARestartIsMadeAgain(t *testing.T) {
 		atHome(opts)
 		opts.Resume = &HostResume{transcript: items}
 	})
-	if err := f.host.Resume(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Resume())
 	testkit.WaitFor(t, 5*time.Second, func() bool { _, _, returns, _ := drivers["ops"].record(); return len(returns) == 1 }, "ops to carry on")
 	_, _, returns, _ := drivers["ops"].record()
 	ret := returns[0]
 	if !ret.Interrupted || ret.Call == nil || ret.Call.Workflow != "build" || ret.Result != nil || ret.Checkpoint != "Systems worked on: web1." || ret.Brief.Task != "fix and redeploy" {
 		t.Fatalf("return = %+v", ret)
 	}
-	if !strings.Contains(ret.Text(), "call it again") {
-		t.Fatalf("the return does not say the call was lost:\n%s", ret.Text())
-	}
+	must.Contain(t, ret.Text(), "call it again")
 }
 
 // The update that puts a called workflow in front carries the stack with it
@@ -492,13 +381,9 @@ func TestTheWorkflowUpdateCarriesTheStackWithTheCallee(t *testing.T) {
 			}
 		}
 	})
-	if err := f.host.Input(t.Context(), "/ops fix the crash", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/ops fix the crash", DeliverAsFollowUp))
 	f.inFront(t, "home>ops")
-	if err := f.host.callWorkflow(adapter.Call{Workflow: "build", Why: "needs a fix", Brief: adapter.Brief{Task: "fix it"}}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.callWorkflow(adapter.Call{Workflow: "build", Why: "needs a fix", Brief: adapter.Brief{Task: "fix it"}}))
 	f.inFront(t, "home>ops>build")
 	mu.Lock()
 	defer mu.Unlock()

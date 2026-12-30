@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -19,9 +21,7 @@ func initGoProject(t *testing.T, root string) {
 		"go.mod":        "module fixmod\n\ngo 1.27\n",
 		"retry_test.go": "package retry\n\nimport \"testing\"\n\nfunc TestRetry(t *testing.T) {}\n",
 	} {
-		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(root, name), []byte(body), 0o600))
 	}
 	testkit.Git(t, root, "add", "-A")
 	testkit.Git(t, root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "go module")
@@ -33,7 +33,7 @@ func TestWorkflowCheckStoresEvidence(t *testing.T) {
 	initGoProject(t, e.project)
 	id := e.startResearch(startPrompt)
 	res, err := e.execute("workflow_check", `{"scope":"all"}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError || !strings.Contains(res.Text, "evidence: ev-1") {
 		t.Fatalf("workflow_check = %+v", res)
 	}
@@ -42,18 +42,14 @@ func TestWorkflowCheckStoresEvidence(t *testing.T) {
 	}
 
 	listed, err := e.execute("workflow_evidence", `{}`)
-	must(t, err)
-	if !strings.Contains(listed.Text, "001-baseline") {
-		t.Fatalf("evidence list = %q", listed.Text)
-	}
+	must.OK(t, err)
+	must.Contain(t, listed.Text, "001-baseline")
 	record, err := e.execute("workflow_evidence", `{"id":"ev-1"}`)
-	must(t, err)
+	must.OK(t, err)
 	if !strings.Contains(record.Text, "# ev-1 baseline") || !strings.Contains(record.Text, "- stage: research") {
 		t.Fatalf("evidence = %q", record.Text)
 	}
-	if !strings.Contains(record.Text, id) {
-		t.Fatalf("evidence must name the run: %q", record.Text)
-	}
+	must.Contain(t, record.Text, id)
 }
 
 func TestWorkflowCheckCachesBaseline(t *testing.T) {
@@ -62,9 +58,9 @@ func TestWorkflowCheckCachesBaseline(t *testing.T) {
 	initGoProject(t, e.project)
 	e.startResearch(startPrompt)
 	first, err := e.execute("workflow_check", `{}`)
-	must(t, err)
+	must.OK(t, err)
 	second, err := e.execute("workflow_check", `{}`)
-	must(t, err)
+	must.OK(t, err)
 	if !strings.Contains(first.Text, "ev-1") || !strings.Contains(second.Text, "ev-2") {
 		t.Fatalf("first = %q second = %q", first.Text, second.Text)
 	}
@@ -79,14 +75,14 @@ func TestWorkflowCheckStoresCoverage(t *testing.T) {
 	initGoProject(t, e.project)
 	// Coverage is of the lines the change touches.
 	retry := filepath.Join(e.project, "retry.go")
-	must(t, os.WriteFile(retry, []byte("package retry\n\nfunc F() int {\n\treturn 1\n}\n"), 0o600))
+	must.OK(t, os.WriteFile(retry, []byte("package retry\n\nfunc F() int {\n\treturn 1\n}\n"), 0o600))
 	testkit.Git(t, e.project, "add", "retry.go")
 	testkit.Git(t, e.project, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "retry")
-	must(t, os.WriteFile(retry, []byte("package retry\n\nfunc F() int {\n\treturn 2\n}\n"), 0o600))
+	must.OK(t, os.WriteFile(retry, []byte("package retry\n\nfunc F() int {\n\treturn 2\n}\n"), 0o600))
 	e.startResearch(startPrompt)
 	e.advanceTo(workflow.StageExecute)
 	res, err := e.execute("workflow_check", `{"scope":"all","coverage":true}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError || !strings.Contains(res.Text, "- coverage: covered=") {
 		t.Fatalf("workflow_check coverage = %+v", res)
 	}
@@ -95,35 +91,23 @@ func TestWorkflowCheckStoresCoverage(t *testing.T) {
 func TestWorkflowCheckRejectsProjectChecksOutsideExecute(t *testing.T) {
 	testkit.RequireGit(t)
 	e := newEnv(t)
-	if err := os.MkdirAll(filepath.Join(e.project, ".endmin"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(e.project, ".endmin", "checks.json"), []byte(`[{"name":"noop","argv":["true"],"kind":"build"}]`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Join(e.project, ".endmin"), 0o700))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, ".endmin", "checks.json"), []byte(`[{"name":"noop","argv":["true"],"kind":"build"}]`), 0o600))
 	e.startResearch(startPrompt)
 	res, err := e.execute("workflow_check", `{}`)
-	must(t, err)
-	if res.Text != coding.ErrProjectChecksDenied {
-		t.Fatalf("workflow_check = %q", res.Text)
-	}
+	must.OK(t, err)
+	must.Equal(t, res.Text, coding.ErrProjectChecksDenied)
 }
 
 func TestWorkflowCheckRejectsInvalidOverride(t *testing.T) {
 	testkit.RequireGit(t)
 	e := newEnv(t)
-	if err := os.MkdirAll(filepath.Join(e.project, ".endmin"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(e.project, ".endmin", "checks.json"), []byte(`[{"name":"noop","argv":[]}]`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Join(e.project, ".endmin"), 0o700))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, ".endmin", "checks.json"), []byte(`[{"name":"noop","argv":[]}]`), 0o600))
 	e.startResearch(startPrompt)
 	res, err := e.execute("workflow_check", `{}`)
-	must(t, err)
-	if !strings.Contains(res.Text, "invalid project check override") {
-		t.Fatalf("workflow_check = %q", res.Text)
-	}
+	must.OK(t, err)
+	must.Contain(t, res.Text, "invalid project check override")
 }
 
 func TestWorkflowCheckRequiresStage(t *testing.T) {
@@ -191,9 +175,9 @@ func TestEvidenceGateStrictRejectsUnmentionedRegression(t *testing.T) {
 	initGoProject(t, e.project)
 	id := executeDone(t, e)
 	failing := "package retry\n\nimport \"testing\"\n\nfunc TestRetry(t *testing.T) { t.Fatal(\"boom\") }\n"
-	must(t, os.WriteFile(filepath.Join(e.project, "retry_test.go"), []byte(failing), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "retry_test.go"), []byte(failing), 0o600))
 	res, err := e.execute("workflow_check", `{"scope":"all"}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError || !strings.Contains(res.Text, "new=1") {
 		t.Fatalf("workflow_check = %+v", res)
 	}
@@ -212,7 +196,7 @@ func TestEvidenceGateStrictAcceptsMentionedRegression(t *testing.T) {
 	initGoProject(t, e.project)
 	id := executeDone(t, e)
 	failing := "package retry\n\nimport \"testing\"\n\nfunc TestRetry(t *testing.T) { t.Fatal(\"boom\") }\n"
-	must(t, os.WriteFile(filepath.Join(e.project, "retry_test.go"), []byte(failing), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "retry_test.go"), []byte(failing), 0o600))
 	if _, err := e.execute("workflow_check", `{"scope":"all"}`); err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +216,7 @@ func TestEvidenceGateStrictRejectsSubsetScopeAll(t *testing.T) {
 	initGoProject(t, e.project)
 	id := executeDone(t, e)
 	res, err := e.execute("workflow_check", `{"scope":"all","checks":["go-vet"]}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError || !strings.Contains(res.Text, "checks=1") {
 		t.Fatalf("workflow_check = %+v", res)
 	}
@@ -274,8 +258,8 @@ func TestEvidenceGateStrictRejectsInvalidOverride(t *testing.T) {
 	initGoProject(t, e.project)
 	id := executeDone(t, e)
 	dir := filepath.Join(e.project, ".endmin")
-	must(t, os.MkdirAll(dir, 0o700))
-	must(t, os.WriteFile(filepath.Join(dir, "checks.json"), []byte("{not json"), 0o600))
+	must.OK(t, os.MkdirAll(dir, 0o700))
+	must.OK(t, os.WriteFile(filepath.Join(dir, "checks.json"), []byte("{not json"), 0o600))
 	handoff := e.handoff("# Executed", "done")
 	if !handoff.IsError || !strings.Contains(handoff.Text, ".endmin/checks.json") {
 		t.Fatalf("handoff = %+v, want the override violation", handoff)
@@ -325,7 +309,7 @@ func TestMissingExecuteHandoffCannotResetProgress(t *testing.T) {
 
 func TestCitationCheckReportsUnverified(t *testing.T) {
 	e := newEnv(t)
-	must(t, os.WriteFile(filepath.Join(e.project, "retry_helper.go"), []byte("package retry\n\nfunc Later() {}\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "retry_helper.go"), []byte("package retry\n\nfunc Later() {}\n"), 0o600))
 	id := e.startResearch(startPrompt)
 	e.receipt(id, "discover", e.store.ArtifactPath(id, workflow.StageResearch))
 	body := "See retry.go:999, missing.go:1 and retry.Missing. Also t.Fatal, t.Run, t.Parallel, testing.T and fmt.Sprintf."
@@ -334,9 +318,7 @@ func TestCitationCheckReportsUnverified(t *testing.T) {
 		t.Fatalf("a citation problem must not reject the handoff: %+v", res)
 	}
 	data := e.readFile(e.store.ArtifactPath(id, workflow.StageResearch))
-	if !strings.Contains(data, "retry.go:999") {
-		t.Fatalf("the output must not be rewritten: %q", data)
-	}
+	must.Contain(t, data, "retry.go:999")
 	reports := evidenceReports(e, "research")
 	if len(reports) == 0 {
 		t.Fatalf("missing evidence_report: %v", e.eventKinds())
@@ -356,9 +338,9 @@ func TestCitationCheckReportsUnverified(t *testing.T) {
 
 func TestCitationCheckAcceptsRepoQualifiedSymbols(t *testing.T) {
 	e := newEnv(t)
-	must(t, os.WriteFile(filepath.Join(e.project, "smoke.go"), []byte("package smoke\n\nfunc Ping() int { return 1 }\n"), 0o600))
-	must(t, os.MkdirAll(filepath.Join(e.project, "smoke"), 0o700))
-	must(t, os.WriteFile(filepath.Join(e.project, "smoke", "sub_test.go"), []byte("package smoke_test\n\nimport \"testing\"\n\nfunc TestSub(t *testing.T) {\n\tt.Log(Ping)\n}\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "smoke.go"), []byte("package smoke\n\nfunc Ping() int { return 1 }\n"), 0o600))
+	must.OK(t, os.MkdirAll(filepath.Join(e.project, "smoke"), 0o700))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "smoke", "sub_test.go"), []byte("package smoke_test\n\nimport \"testing\"\n\nfunc TestSub(t *testing.T) {\n\tt.Log(Ping)\n}\n"), 0o600))
 	id := e.startResearch(startPrompt)
 	e.receipt(id, "discover", e.store.ArtifactPath(id, workflow.StageResearch))
 	res := e.handoff("See retry.go:1 and smoke.Ping, smoke.TestSub and t.Fatal.", "advance")
@@ -377,16 +359,14 @@ func TestWorkflowCheckDisabled(t *testing.T) {
 	e := newEnvWithModels(t, models)
 	e.startResearch(startPrompt)
 	res, err := e.execute("workflow_check", `{}`)
-	must(t, err)
-	if res.Text != coding.ErrChecksDisabled {
-		t.Fatalf("workflow_check = %q", res.Text)
-	}
+	must.OK(t, err)
+	must.Equal(t, res.Text, coding.ErrChecksDisabled)
 }
 
 func TestEvidenceGateSkipsOutsideGit(t *testing.T) {
 	e := strictEnv(t)
 	executeDone(t, e)
-	must(t, os.RemoveAll(filepath.Join(e.project, ".git")))
+	must.OK(t, os.RemoveAll(filepath.Join(e.project, ".git")))
 	handoff := e.handoff("# Executed", "done")
 	if handoff.IsError || !handoff.Terminate {
 		t.Fatalf("a non-Git workspace must skip the gate: %+v", handoff)
@@ -406,19 +386,17 @@ func TestWorkflowCheckReusesOnlyTheSameExecution(t *testing.T) {
 	check := func(args string) string {
 		t.Helper()
 		res, err := e.execute("workflow_check", args)
-		must(t, err)
+		must.OK(t, err)
 		if res.IsError || !strings.Contains(res.Text, "evidence: ev-") {
 			t.Fatal(res.Text)
 		}
 		return res.Text
 	}
 	path := filepath.Join(e.project, "new.go")
-	must(t, os.WriteFile(path, []byte("package retry\n"), 0600))
+	must.OK(t, os.WriteFile(path, []byte("package retry\n"), 0600))
 	first := check(`{"coverage":false}`)
-	if got := check(`{"scope":"all","coverage":false}`); got != first {
-		t.Fatalf("repeated check created new evidence: %s", got)
-	}
-	must(t, os.WriteFile(path, []byte("package retry\nconst X=1\n"), 0600))
+	must.Equal(t, check(`{"scope":"all","coverage":false}`), first)
+	must.OK(t, os.WriteFile(path, []byte("package retry\nconst X=1\n"), 0600))
 	next := check(`{"coverage":false}`)
 	if first == next {
 		t.Fatal("edit of untracked file reused evidence")
@@ -438,34 +416,34 @@ func TestWorkingContextUsesTheCheckedTreeAndStructuredResult(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	e.advanceTo(workflow.StageExecute)
 	res, err := e.execute("workflow_check", `{"scope":"all","checks":["go-vet"]}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError {
 		t.Fatal(res.Text)
 	}
 	render := func() string {
 		t.Helper()
 		got, err := e.engine.WorkingContext(t.Context(), nil)
-		must(t, err)
+		must.OK(t, err)
 		return got
 	}
 	if got := render(); !strings.Contains(got, "PENDING full verification") || !strings.Contains(got, "PASS go-vet") {
 		t.Fatalf("expected a pending full check after vet alone in %s", got)
 	}
 	res, err = e.execute("workflow_check", `{"scope":"all"}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError {
 		t.Fatal(res.Text)
 	}
 	if got := render(); !strings.Contains(got, "CURRENT workspace") || !strings.Contains(got, "PASS go-test") || strings.Contains(got, "PENDING full verification") {
 		t.Fatalf("expected current check results in %s", got)
 	}
-	must(t, os.WriteFile(filepath.Join(e.project, "changed.go"), []byte("package retry\n"), 0600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "changed.go"), []byte("package retry\n"), 0600))
 	if got := render(); !strings.Contains(got, "STALE workspace") || strings.Contains(got, "CURRENT workspace") {
 		t.Fatalf("expected changed tree in %s", got)
 	}
 	path := filepath.Join(e.store.RunDir(id), workflow.EvidenceDir, "999-check")
-	must(t, e.store.WriteFile(path+".md", []byte("# CURRENT workspace\n"), 0600))
-	must(t, e.store.WriteFile(path+".json", []byte("{"), 0600))
+	must.OK(t, e.store.WriteFile(path+".md", []byte("# CURRENT workspace\n"), 0600))
+	must.OK(t, e.store.WriteFile(path+".json", []byte("{"), 0600))
 	if got := render(); !strings.Contains(got, "UNKNOWN check record") || strings.Contains(got, "CURRENT workspace") {
 		t.Fatalf("expected unreadable record in %s", got)
 	}

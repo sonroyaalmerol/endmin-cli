@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -31,9 +33,7 @@ func TestADecisionModelIsAskedAtItsOwnEndpoint(t *testing.T) {
 		{Name: "pick", Type: llm.DecideChoice, Instructions: "which?", Options: [][2]string{{"coding", "code"}, {"ops", "systems"}}},
 		{Name: "secret", Type: llm.DecideYesNo, Instructions: "secret?", Yes: "a key", No: "no key"},
 	}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if answers[0].Choice != "ops" || answers[0].Probabilities["ops"] != 0.9 || answers[1].Yes != 0.04 {
 		t.Fatalf("answers = %+v", answers)
 	}

@@ -3,6 +3,8 @@ package base
 import (
 	"sync"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestReplayKeepsEverythingInOrder(t *testing.T) {
@@ -16,9 +18,7 @@ func TestReplayKeepsEverythingInOrder(t *testing.T) {
 	out := Replay(&wg, []int{1, 2}, live, nil)
 	want := 1
 	for got := range out {
-		if got != want {
-			t.Fatalf("got %d, want %d", got, want)
-		}
+		must.Equal(t, got, want)
 		want++
 	}
 	if want != 1001 {

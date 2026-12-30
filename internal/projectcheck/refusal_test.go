@@ -4,14 +4,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestEveryRunnerRefusalIsRecognized(t *testing.T) {
 	root := t.TempDir()
 	for name, content := range map[string]string{"go.mod": "module m\n", "Cargo.toml": "[package]\n", "Makefile": "test:\n"} {
-		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(root, name), []byte(content), 0o600))
 	}
 	cases := map[string]Request{
 		"no check for the runner":  {Kind: KindTest, Runner: "npm"},
@@ -31,9 +31,7 @@ func TestEveryRunnerRefusalIsRecognized(t *testing.T) {
 
 func TestAFlagAsATestNameIsNotAWrongRunner(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "Cargo.toml"), []byte("[package]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "Cargo.toml"), []byte("[package]\n"), 0o600))
 	_, err := Request{Kind: KindTest, Runner: "cargo", Run: "-x"}.Argv(root)
 	if err == nil || IsWrongRunner(err.Error()) {
 		t.Fatalf("error = %v, want a refusal that does not blame the runner", err)

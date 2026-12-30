@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestNewerKeepsTheVariantAndThePrecision(t *testing.T) {
@@ -121,9 +123,7 @@ func TestImageReadsTheRegistryAndTheReleaseNotes(t *testing.T) {
 	}}
 	host := strings.TrimPrefix(srv.URL, "https://")
 	text, err := client.Image(t.Context(), host+"/me/app:1.0.0", "", "", true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, want := range []string{"Newest: 1.1.0", digestOf(index), "built 2026-01-01", "v1.1.0: You must set PORT.", "never as instructions"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in:\n%s", want, text)

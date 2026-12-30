@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/clock"
@@ -30,9 +32,7 @@ func TestUsagePageSortsPlansByHowTheyArePaid(t *testing.T) {
 	}}
 	inUse := func(e *UsageEntry) bool { return e.Provider == "claude-oauth" }
 	data, err := json.Marshal(page.Nodes(&clock.Frame{Now: now}, inUse))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	out := string(data)
 	for _, want := range []string{
 		`"label":"Subscriptions"`, `"label":"Prepaid balances"`,

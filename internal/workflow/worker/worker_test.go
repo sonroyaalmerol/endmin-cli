@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +11,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
@@ -104,14 +106,10 @@ func TestTheWorkerDoesTheTaskWithItsToolsAndFailsOver(t *testing.T) {
 	}
 	var updates []string
 	output, model, err := worker.Run(t.Context(), cfg, "Is web-1 up?", func(text string) { updates = append(updates, text) })
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	rec.checkFailover(t)
 	result, err := worker.Report(model, output)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.IsError || !strings.Contains(result.Text, "test/worker finished with outcome done") || !strings.Contains(result.Text, "web-1 is up 3 days") {
 		t.Fatalf("result:\n%s", result.Text)
 	}
@@ -126,9 +124,7 @@ func TestTheWorkerDoesTheTaskWithItsToolsAndFailsOver(t *testing.T) {
 	if len(ran) != 1 || !strings.Contains(ran[0], "web-1") {
 		t.Fatalf("the worker's tool ran %v", ran)
 	}
-	if last := (*bodies)[len(*bodies)-1]; !strings.Contains(last, "error: web-1 refused: read the manual first") {
-		t.Fatalf("the worker was not told its tool call failed:\n%s", last)
-	}
+	must.Contain(t, (*bodies)[len(*bodies)-1], "error: web-1 refused: read the manual first")
 	if (*models)[0] != "busy" || (*models)[len(*models)-1] != "worker" {
 		t.Fatalf("models asked: %v, want busy first and then the next worker", *models)
 	}
@@ -364,9 +360,7 @@ func TestAWorkerExhaustsEveryAccountBeforeMovingToAnotherModel(t *testing.T) {
 		},
 	}
 	output, model, err := worker.Run(t.Context(), cfg, "Is web-1 up?", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if model != "test/worker" || output.Outcome != spec.OutcomeDone {
 		t.Fatalf("model = %q, outcome = %q, want test/worker done", model, output.Outcome)
 	}
@@ -427,9 +421,7 @@ func TestAWorkerMovesToTheNextModelAfterEveryAccountFails(t *testing.T) {
 		},
 	}
 	output, model, err := worker.Run(t.Context(), cfg, "Is web-1 up?", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if model != "test/second" || output.Outcome != spec.OutcomeDone {
 		t.Fatalf("model = %q, outcome = %q, want test/second done after every account of worker failed", model, output.Outcome)
 	}

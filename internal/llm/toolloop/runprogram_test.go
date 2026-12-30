@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -40,9 +42,7 @@ type programCall struct {
 func workspaceTool(t *testing.T, root, name string, opts ...toolloop.WorkspaceOption) toolloop.Tool {
 	t.Helper()
 	tools, err := toolloop.WorkspaceTools(root, opts...)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, tool := range tools {
 		if tool.Name == name {
 			return tool
@@ -55,9 +55,7 @@ func workspaceTool(t *testing.T, root, name string, opts ...toolloop.WorkspaceOp
 func runTyped(t *testing.T, tool toolloop.Tool, args programCall) (string, error) {
 	t.Helper()
 	raw, err := json.Marshal(args)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return tool.Run(t.Context(), raw)
 }
 
@@ -77,9 +75,7 @@ func wantOutput(t *testing.T, tool toolloop.Tool, args programCall, parts ...str
 func rootWithSub(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, "sub"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(filepath.Join(root, "sub"), 0o755))
 	return root
 }
 
@@ -179,9 +175,7 @@ func runProgramHelperMain() {
 func helperArgv(t *testing.T, verb string, args ...string) []string {
 	t.Helper()
 	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	dir := filepath.Dir(exe)
 	if path := os.Getenv("PATH"); !slices.Contains(filepath.SplitList(path), dir) {
 		t.Setenv("PATH", path+string(os.PathListSeparator)+dir)
@@ -212,9 +206,7 @@ func TestMeasurePreservesCommandOutputAndStatus(t *testing.T) {
 func runScript(t *testing.T, root, code string) string {
 	t.Helper()
 	tools, err := toolloop.WorkspaceTools(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	named := func(name string) toolloop.Tool {
 		return tools[slices.IndexFunc(tools, func(tool toolloop.Tool) bool { return tool.Name == name })]
 	}
@@ -223,13 +215,9 @@ func runScript(t *testing.T, root, code string) string {
 		return out, 0, err
 	})
 	args, err := json.Marshal(map[string]string{"code": code})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	got, err := named(toolloop.RunScriptToolName).Run(ctx, args)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return got
 }
 
@@ -243,13 +231,9 @@ fmt.Printf("%q %v", out, err)`)
 
 func TestScriptRunProgramThatTimesOutSetsErr(t *testing.T) {
 	argvJSON, err := json.Marshal(helperArgv(t, "sleep"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	argsJSON, err := json.Marshal(fmt.Sprintf(`{"argv":%s,"timeoutMs":50}`, argvJSON))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	got := runScript(t, t.TempDir(), fmt.Sprintf("_, _, err := tool(\"run_program\", %s)\nfmt.Println(err)", argsJSON))
 	if !strings.Contains(got, "command killed: timeout") {
 		t.Fatalf("run_script = %q, want err to say the program ran out of time", got)
@@ -366,9 +350,7 @@ func TestRunProgramGetsHiddenValuesAndTheModelDoesNot(t *testing.T) {
 		Env:   map[string]string{"KEY": "{{secret:x}}"},
 		Stdin: "{{secret:x}}\n",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	last := toolCallLoop(t, root, toolloop.AllowAll, toolloop.RunProgramToolName, string(callArgs))
 	for _, reached := range []string{"argv=s3c ", "env=s3c ", "stdin=s3c "} {
 		if !strings.Contains(last, reached) {
@@ -388,15 +370,11 @@ func TestRunInAScriptStartsProgramsThroughTheGate(t *testing.T) {
 	}
 	argv := helperArgv(t, "fail")
 	argvJSON, err := json.Marshal(argv)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	scriptArgs, err := json.Marshal(map[string]string{
 		"code": fmt.Sprintf("out, code, err := run(%s)\nfmt.Println(\"got\", code, err == nil, len(out))", scriptArgsList(argv)),
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	last := toolCallLoop(t, t.TempDir(), gate, toolloop.RunScriptToolName, string(scriptArgs))
 	if !strings.Contains(last, "got 1 false 0") {
 		t.Errorf("the script did not get the exit code of the program: %s", last)

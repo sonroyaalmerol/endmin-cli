@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -33,9 +35,7 @@ const (
 func openStore(t *testing.T) *memory.Store {
 	t.Helper()
 	store, err := memory.Open(t.Context(), t.TempDir(), memory.RepoIdentity{ID: "repo1"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
 			t.Error(err)
@@ -131,9 +131,7 @@ func TestAReadOnlySessionCannotChangeMemory(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := session(t)
 			s.ReadOnly = true
-			if got := refusal(t, s, attempt.tool, attempt.params); got != memorytool.ErrReadOnly {
-				t.Fatalf("refusal = %q, want %q", got, memorytool.ErrReadOnly)
-			}
+			must.Equal(t, refusal(t, s, attempt.tool, attempt.params), memorytool.ErrReadOnly)
 		})
 	}
 }
@@ -175,9 +173,7 @@ func TestCommittingATopicURIIsRefused(t *testing.T) {
 func writeGlossary(t *testing.T, dir, canonical string) {
 	t.Helper()
 	terms := "[[term]]\nid = \"one\"\ncanonical = \"" + canonical + "\"\n"
-	if err := os.WriteFile(filepath.Join(dir, glossary.File), []byte(terms), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, glossary.File), []byte(terms), 0o600))
 }
 
 func TestAReadReportsWhetherTheGlossaryChangedSinceTheCommit(t *testing.T) {
@@ -216,9 +212,7 @@ func TestHostToolsOfferEverythingButTheHandoff(t *testing.T) {
 		names = append(names, tool.Spec.Name)
 	}
 	want := []string{memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName}
-	if !slices.Equal(names, want) {
-		t.Fatalf("tools = %q, want %q", names, want)
-	}
+	must.EqualSlices(t, names, want)
 }
 
 func TestAHostToolBindsCommitsToTheGlossaryOfTheWorkingDirectory(t *testing.T) {
@@ -230,9 +224,7 @@ func TestAHostToolBindsCommitsToTheGlossaryOfTheWorkingDirectory(t *testing.T) {
 	}
 	writeGlossary(t, host.dir, "profile")
 	got, err := hostTool(t, tools, memorytool.ReadName).Run(t.Context(), json.RawMessage(`{"uri":"`+notesURI+`"}`), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.Contains(got.Text, "glossary stale") {
 		t.Fatalf("read = %q, want the glossary reported stale", got.Text)
 	}
@@ -263,9 +255,7 @@ func TestStateValuesAreSetListedReadAndDeleted(t *testing.T) {
 	if got := call(t, s, memorytool.StateName, `{"op":"list","bucket":"state"}`); got != "host\n" {
 		t.Fatalf("list = %q, want the key", got)
 	}
-	if got := call(t, s, memorytool.StateName, `{"op":"get","bucket":"state","key":"host"}`); got != "alpha" {
-		t.Fatalf("get = %q, want alpha", got)
-	}
+	must.Equal(t, call(t, s, memorytool.StateName, `{"op":"get","bucket":"state","key":"host"}`), "alpha")
 	call(t, s, memorytool.StateName, `{"op":"delete","bucket":"state","key":"host"}`)
 	refusal(t, s, memorytool.StateName, `{"op":"get","bucket":"state","key":"host"}`)
 }
@@ -273,9 +263,7 @@ func TestStateValuesAreSetListedReadAndDeleted(t *testing.T) {
 func TestOneStateValueMoreThanTheScopeHoldsIsRefused(t *testing.T) {
 	s := session(t)
 	for i := range memory.MaxTopics {
-		if err := s.Store.SetState(memory.ScopeRepo, strings.Repeat("k", i+1), "v"); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, s.Store.SetState(memory.ScopeRepo, strings.Repeat("k", i+1), "v"))
 	}
 	call(t, s, memorytool.StateName, `{"op":"set","bucket":"state","key":"k","value":"replaced"}`)
 	got := refusal(t, s, memorytool.StateName, `{"op":"set","bucket":"state","key":"one-more","value":"v"}`)
@@ -287,9 +275,7 @@ func TestOneStateValueMoreThanTheScopeHoldsIsRefused(t *testing.T) {
 func TestClearingAScopeDropsItsState(t *testing.T) {
 	s := session(t)
 	call(t, s, memorytool.StateName, `{"op":"set","bucket":"state","key":"host","value":"alpha"}`)
-	if err := s.Store.Clear(memory.ScopeRepo); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, s.Store.Clear(memory.ScopeRepo))
 	refusal(t, s, memorytool.StateName, `{"op":"get","bucket":"state","key":"host"}`)
 }
 
@@ -356,16 +342,12 @@ func TestAnOccurrenceReadsThatSectionAndSaysWhichItIs(t *testing.T) {
 
 func TestAnOutlineOfAHeadingIsRefused(t *testing.T) {
 	got := refusal(t, repeatedHeadings(t), memorytool.ReadName, `{"uri":"`+repeatedURI+`","outline":true,"heading":"Notes"}`)
-	if got != memorytool.ErrOutlineOfHeading {
-		t.Fatalf("refusal = %q, want %q", got, memorytool.ErrOutlineOfHeading)
-	}
+	must.Equal(t, got, memorytool.ErrOutlineOfHeading)
 }
 
 func TestAnOccurrenceWithoutAHeadingIsRefused(t *testing.T) {
 	got := refusal(t, repeatedHeadings(t), memorytool.ReadName, `{"uri":"`+repeatedURI+`","occurrence":2}`)
-	if got != memorytool.ErrOccurrenceAlone {
-		t.Fatalf("refusal = %q, want %q", got, memorytool.ErrOccurrenceAlone)
-	}
+	must.Equal(t, got, memorytool.ErrOccurrenceAlone)
 }
 
 func TestAHandoffSectionComesWithTheOutlineOfTheWholeHandoff(t *testing.T) {
@@ -388,9 +370,7 @@ func TestAHandoffOutlineLeavesTheTextOut(t *testing.T) {
 }
 
 func TestAHandoffWithoutARunIsRefused(t *testing.T) {
-	if got := refusal(t, withHandoff(t), memorytool.HandoffName, `{}`); got != memorytool.ErrNoRun {
-		t.Fatalf("refusal = %q, want %q", got, memorytool.ErrNoRun)
-	}
+	must.Equal(t, refusal(t, withHandoff(t), memorytool.HandoffName, `{}`), memorytool.ErrNoRun)
 }
 
 func TestAMalformedRunIDIsRefused(t *testing.T) {
@@ -425,9 +405,7 @@ func TestRecallPutsWhatFitsThePathsOfTheWorkFirst(t *testing.T) {
 
 func TestRecallOfTopicsAloneSkipsTheRepoScopeOutsideARepository(t *testing.T) {
 	store, err := memory.Open(t.Context(), t.TempDir(), memory.RepoIdentity{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
 			t.Error(err)
@@ -445,9 +423,7 @@ func embeddingSession(t *testing.T, url string) memorytool.Session {
 	t.Helper()
 	s := session(t)
 	embedder, err := cold.NewOpenAIEmbedder(cold.OpenAIConfig{BaseURL: url, Model: "small"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	s.Store.SetEmbedder(embedder)
 	return s
 }
@@ -490,9 +466,7 @@ func offeredValues(t *testing.T, tool toolloop.Tool, property string) []string {
 			Enum []string `json:"enum"`
 		} `json:"properties"`
 	}
-	if err := json.Unmarshal(tool.Parameters, &schema); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, json.Unmarshal(tool.Parameters, &schema))
 	return schema.Properties[property].Enum
 }
 
@@ -503,9 +477,7 @@ func TestWorkersAreOfferedNoWritingTool(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	want := []string{memorytool.ReadName, memorytool.DiffName, memorytool.StateName, memorytool.RecallName}
-	if !slices.Equal(names, want) {
-		t.Fatalf("worker tools = %q, want %q", names, want)
-	}
+	must.EqualSlices(t, names, want)
 	state := workerTool(t, tools, memorytool.StateName)
 	if got := offeredValues(t, state, "op"); !slices.Equal(got, []string{"get", "list"}) {
 		t.Errorf("worker state ops = %q, want only get and list", got)

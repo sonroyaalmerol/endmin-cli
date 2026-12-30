@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
@@ -87,9 +89,7 @@ func TestBridgeCallWorkspaceClassification(t *testing.T) {
 				t.Fatalf("BridgeCall = (%q, %v), want (%q, %v)", got, bridge, tc.want, tc.bridge)
 			}
 			_, native := NativeAgyTool(tc.call)
-			if native != tc.native {
-				t.Fatalf("NativeAgyTool = %v, want %v", native, tc.native)
-			}
+			must.Equal(t, native, tc.native)
 		})
 	}
 }

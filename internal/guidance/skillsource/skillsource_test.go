@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 )
 
@@ -181,9 +183,7 @@ func TestAddFindsSkillsDeepInARepository(t *testing.T) {
 	}
 	keeper, settings := newKeeper(t, gh)
 	item, err := keeper.Add(context.Background(), "o/r")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	got := names(item.Skills)
 	slices.Sort(got)
 	if want := []string{"architect", "brainstorming", "tdd"}; !slices.Equal(got, want) {
@@ -222,9 +222,7 @@ func TestSyncFollowsTheBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	outcomes, err := keeper.Update(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(outcomes) != 1 || outcomes[0].Err != nil || outcomes[0].Changed {
 		t.Fatalf("update with nothing new = %+v", outcomes)
 	}
@@ -233,9 +231,7 @@ func TestSyncFollowsTheBranch(t *testing.T) {
 	}
 	gh.branches["main"] = c2
 	outcomes, err = keeper.Update(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(outcomes) != 1 || !outcomes[0].Changed || outcomes[0].State.Commit != c2 {
 		t.Fatalf("update after a push = %+v", outcomes)
 	}
@@ -254,9 +250,7 @@ func TestFolderOfABranchWithASlash(t *testing.T) {
 	}
 	keeper, _ := newKeeper(t, gh)
 	item, err := keeper.Add(context.Background(), "https://github.com/o/r/tree/feature/x/pack")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if item.State.Ref != "feature/x" || item.State.Path != "pack" || !slices.Equal(names(item.Skills), []string{"one"}) {
 		t.Fatalf("state = %+v, skills = %v", item.State, names(item.Skills))
 	}
@@ -272,16 +266,12 @@ func TestPicksAreKeptAndChecked(t *testing.T) {
 		t.Fatalf("a missing pick = %v, want the skills it has", err)
 	}
 	item, err := keeper.Add(context.Background(), "o/r?skill=b")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if got := names(item.Used()); !slices.Equal(got, []string{"b"}) {
 		t.Fatalf("used = %v", got)
 	}
 	item.Source.Skills = []string{"a"}
-	if err := keeper.Save(item.Source); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, keeper.Save(item.Source))
 	if listed, _ := settings.List(Setting); !slices.Equal(listed, []string{"https://github.com/o/r?skill=a"}) {
 		t.Fatalf("setting after picking again = %v", listed)
 	}
@@ -298,9 +288,7 @@ func TestRemoveDeletesTheCopy(t *testing.T) {
 	}
 	keeper, settings := newKeeper(t, gh)
 	item, err := keeper.Add(context.Background(), "o/r")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if _, err := keeper.Remove("https://github.com/O/R"); err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -40,9 +42,7 @@ func TestASlowScopeCheckRunsBesideTheWork(t *testing.T) {
 	if took := time.Since(started); took > 30*time.Second {
 		t.Fatalf("the calls took %s", took)
 	}
-	if err := e.engine.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.engine.Close())
 	if scope.asked.Load() != 1 || scope.ended.Load() != 1 {
 		t.Fatalf("asked %d times, %d ended", scope.asked.Load(), scope.ended.Load())
 	}
@@ -80,10 +80,6 @@ func TestALateScopeCheckLeavesAHandedOffStageAlone(t *testing.T) {
 	before := len(e.messages())
 	close(scope.release)
 	testkit.WaitFor(t, 5*time.Second, scope.done.Load, "the check to end")
-	if err := e.engine.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(e.messages()); got != before {
-		t.Fatalf("messages = %d, want %d", got, before)
-	}
+	must.OK(t, e.engine.Close())
+	must.Equal(t, len(e.messages()), before)
 }

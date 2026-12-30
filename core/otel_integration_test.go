@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -86,9 +88,7 @@ func TestOtelCoreRunEmitsRunModelAndToolSpans(t *testing.T) {
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	tp, exporter := newOtelTestProvider(t)
 	workspace := testkit.GitRepo(t)
-	if err := os.WriteFile(filepath.Join(workspace, "note.txt"), []byte("the bridge tool ran"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(workspace, "note.txt"), []byte("the bridge tool ran"), 0o600))
 	fakeHost := testkit.NewACPHost()
 	var bridgeErrs testkit.Errors
 	hookDone := make(chan struct{})
@@ -141,9 +141,7 @@ func TestOtelCoreRunEmitsRunModelAndToolSpans(t *testing.T) {
 	})
 	c, _ := newScratchCore(t, WithTracerProvider(tp), WithStarter(fakeHost.Starter()), WithModel("antigravity/next"))
 	run, err := c.StartRun(context.Background(), Task{Text: "hello", Cwd: workspace})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	runID := run.ID()
 	testkit.WaitFor(t, 10*time.Second, func() bool {
 		select {
@@ -165,9 +163,7 @@ func TestOtelCoreRunEmitsRunModelAndToolSpans(t *testing.T) {
 		t.Fatalf("Close() error = %v, want nil", err)
 	}
 	span := findOtelSpan(t, exporter, "invoke_agent "+TypeHome)
-	if got := otelSpanAttribute(t, span, "endmin.run.id").AsString(); got != runID {
-		t.Fatalf("run span endmin.run.id = %q, want %q", got, runID)
-	}
+	must.Equal(t, otelSpanAttribute(t, span, "endmin.run.id").AsString(), runID)
 	chats := spansWithPrefix(exporter, "chat ")
 	if len(chats) == 0 {
 		t.Fatal("no chat span exported, want the home turn's model call recorded as a chat span")
@@ -186,9 +182,7 @@ func TestOtelCoreRunEmitsRunModelAndToolSpans(t *testing.T) {
 	if len(toolSpans) != 1 {
 		t.Fatalf("execute_tool %s span count = %d, want exactly one from the home session's bridge tool call", readTool, len(toolSpans))
 	}
-	if got := otelSpanAttribute(t, toolSpans[0], "gen_ai.tool.name").AsString(); got != readTool {
-		t.Fatalf("tool span gen_ai.tool.name = %q, want %q", got, readTool)
-	}
+	must.Equal(t, otelSpanAttribute(t, toolSpans[0], "gen_ai.tool.name").AsString(), readTool)
 }
 
 func TestOtelCoreCloseFlushesSpansToOTLPEndpoint(t *testing.T) {
@@ -222,9 +216,7 @@ func TestOtelCoreCloseFlushesSpansToOTLPEndpoint(t *testing.T) {
 	fakeHost.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	c, _ := newScratchCore(t, WithStarter(fakeHost.Starter()), WithModel("antigravity/next"))
 	run, err := c.StartRun(context.Background(), Task{Text: "hello", Cwd: workspace})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := c.Close(ctx); err != nil {

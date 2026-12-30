@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -61,13 +63,9 @@ func TestClaudeOAuthSignInStoresTheGrant(t *testing.T) {
 	api := &claudeTokenAPI{}
 	s.Doer = api
 	login := way(t, s, spec.ProviderClaudeOAuth)
-	if login.Label() != "Claude subscription" {
-		t.Fatalf("label = %q", login.Label())
-	}
+	must.Equal(t, login.Label(), "Claude subscription")
 	link, err := login.Start(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	state := claudeState(t, link)
 	done, err := login.Complete(t.Context(), "the-code#"+state)
 	if err != nil || done.Account != "" {
@@ -84,9 +82,7 @@ func TestClaudeOAuthSignInStoresTheGrant(t *testing.T) {
 		captured <- g
 		return auth.Grant{Access: "renewed", Refresh: g.Refresh, Expires: time.Now().Add(time.Hour)}, nil
 	})
-	if err := s.Store.Renew(t.Context(), spec.ProviderClaudeOAuth); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, s.Store.Renew(t.Context(), spec.ProviderClaudeOAuth))
 	g := <-captured
 	if g.Access != "sk-ant-oat01-access" || g.Refresh != "refresh-1" || time.Until(g.Expires) < 30*time.Second || time.Until(g.Expires) > 2*time.Minute {
 		t.Fatalf("grant = %+v", g)
@@ -111,9 +107,7 @@ func TestClaudeOAuthExplainsADeniedSignIn(t *testing.T) {
 	s.Doer = &claudeTokenAPI{status: http.StatusBadRequest, body: `{"error":"access_denied"}`}
 	login := way(t, s, spec.ProviderClaudeOAuth)
 	link, err := login.Start(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	_, err = login.Complete(t.Context(), "the-code#"+claudeState(t, link))
 	if err == nil || !strings.Contains(login.Explain(err), "turned this sign-in down") {
 		t.Fatalf("a denied sign-in: %v", err)
@@ -125,9 +119,7 @@ func TestClaudeOAuthExplainsAnEndedCode(t *testing.T) {
 	s.Doer = &claudeTokenAPI{status: http.StatusBadRequest, body: `{"error":"invalid_grant"}`}
 	login := way(t, s, spec.ProviderClaudeOAuth)
 	link, err := login.Start(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	_, err = login.Complete(t.Context(), "the-code#"+claudeState(t, link))
 	if err == nil || !errors.Is(err, auth.ErrEnded) || !strings.Contains(login.Explain(err), "no longer takes") {
 		t.Fatalf("an ended code: %v", err)
@@ -153,9 +145,7 @@ func TestClaudeOAuthTokenPasteStoresTheSecretAndDropsTheGrant(t *testing.T) {
 	if err != nil || link != "https://claude.ai/" {
 		t.Fatalf("link = %q, err = %v", link, err)
 	}
-	if err := s.Store.SetGrant(spec.ProviderClaudeOAuth, "", auth.Grant{Access: "old-access", Refresh: "old-refresh", Expires: time.Now().Add(time.Hour)}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, s.Store.SetGrant(spec.ProviderClaudeOAuth, "", auth.Grant{Access: "old-access", Refresh: "old-refresh", Expires: time.Now().Add(time.Hour)}))
 	if _, err := login.Complete(t.Context(), " sk-ant-oat01-pasted\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -163,9 +153,7 @@ func TestClaudeOAuthTokenPasteStoresTheSecretAndDropsTheGrant(t *testing.T) {
 		t.Fatalf("secret = %q, %v, %v", got, ok, err)
 	}
 	names, err := s.Store.SecretNames()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, name := range names {
 		if name == "oauth/"+spec.ProviderClaudeOAuth+"/"+settings.DefaultAccount {
 			t.Fatal("the old grant is still kept")
@@ -178,9 +166,7 @@ func TestAClaudeSignInBoundToWorkLeavesTheDefaultAccountUntouched(t *testing.T) 
 	s.Doer = &claudeTokenAPI{}
 	login := way(t, s, spec.ProviderClaudeOAuth).For("work")
 	link, err := login.Start(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if _, err := login.Complete(t.Context(), "the-code#"+claudeState(t, link)); err != nil {
 		t.Fatal(err)
 	}

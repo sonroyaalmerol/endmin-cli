@@ -6,6 +6,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 )
 
@@ -30,12 +32,8 @@ func TestACutSavesTheWholeTextAndSaysWhere(t *testing.T) {
 
 func TestClipNeverLengthensAText(t *testing.T) {
 	spill.Use(spill.Dir(t.TempDir()))
-	if got := spill.Clip("short", 100); got != "short" {
-		t.Fatalf("a text in its limit changed: %q", got)
-	}
-	if got := spill.Clip(strings.Repeat("a", 50), 10); got != strings.Repeat("a", 50) {
-		t.Fatalf("a text shorter than the note grew: %q", got)
-	}
+	must.Equal(t, spill.Clip("short", 100), "short")
+	must.Equal(t, spill.Clip(strings.Repeat("a", 50), 10), strings.Repeat("a", 50))
 }
 
 func TestOnlySavedTextsAreReadable(t *testing.T) {

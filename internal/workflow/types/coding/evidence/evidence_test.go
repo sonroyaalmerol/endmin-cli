@@ -12,6 +12,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -57,9 +59,7 @@ func TestAFailureNoParserReadShowsItsOutput(t *testing.T) {
 		{Name: "go-test", Passed: true, Stdout: "ok"},
 	}}
 	summary := evidenceSummary(evidenceRecord{ID: "ev-1", Kind: evidenceKindBaseline, Head: "abc"}, report, nil)
-	if !strings.Contains(summary, "- output go-build\ngo: go.mod file not found") {
-		t.Fatalf("the unparsed build failure is missing:\n%s", summary)
-	}
+	must.Contain(t, summary, "- output go-build\ngo: go.mod file not found")
 	if strings.Contains(summary, "noise") || strings.Contains(summary, "- output go-test") {
 		t.Fatalf("only failures nothing else explains show output:\n%s", summary)
 	}
@@ -98,12 +98,8 @@ func TestFailedTestsAreTheFailuresOfTheNewestCheckRecord(t *testing.T) {
 		{Pkg: "m/a", Name: "TestBad", Action: "fail"},
 	}}}}}
 	data, err := json.Marshal(record)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.WriteFile(filepath.Join(r.evidenceDir("run-1"), "001-check.json"), data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, store.WriteFile(filepath.Join(r.evidenceDir("run-1"), "001-check.json"), data, 0o600))
 	want := []projectcheck.TestID{{Package: "m/a", Name: "TestBad"}}
 	if got := r.FailedTests("run-1"); !slices.Equal(got, want) {
 		t.Errorf("FailedTests = %v, want %v, the only test that failed", got, want)
@@ -120,7 +116,7 @@ func TestReviewEvidenceLeadsWithAFailedRestorationPastTheCap(t *testing.T) {
 	cwd := t.TempDir()
 	testkit.GitInitEmpty(t, cwd)
 	file := filepath.Join(cwd, "sample")
-	testkit.Must(t, os.WriteFile(file, []byte("before"), 0600))
+	must.OK(t, os.WriteFile(file, []byte("before"), 0600))
 	testkit.GitCommitAll(t, cwd, "before")
 	r := New(Config{
 		Store:       store,
@@ -129,18 +125,14 @@ func TestReviewEvidenceLeadsWithAFailedRestorationPastTheCap(t *testing.T) {
 		PendingDiff: func(context.Context, string) (string, error) { return "", nil },
 	})
 	dirty := toolloop.MutationResult{Path: "dirty.go", Restoration: toolloop.RestorationFailed}
-	if err := r.RecordMutation(t.Context(), "run-1", dirty); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, r.RecordMutation(t.Context(), "run-1", dirty))
 	for i := range reviewMutationCap + 2 {
 		proof := toolloop.MutationResult{Path: fmt.Sprintf("clean%d.go", i), Restoration: toolloop.RestorationDone}
-		if err := r.RecordMutation(t.Context(), "run-1", proof); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, r.RecordMutation(t.Context(), "run-1", proof))
 	}
 	tree, _ := r.treeState(t.Context(), cwd)
 	_, err := r.writeEvidence(spec.Marker{ID: "run-1"}, evidenceRecord{Kind: evidenceKindCheck, Tree: tree, Delta: &checks.Delta{}}, "check")
-	testkit.Must(t, err)
+	must.OK(t, err)
 	got := r.ReviewEvidenceFor(t.Context(), "run-1")
 	if !strings.Contains(got, "Check delta:") {
 		t.Fatal("current delta missing")
@@ -151,7 +143,7 @@ func TestReviewEvidenceLeadsWithAFailedRestorationPastTheCap(t *testing.T) {
 	if !strings.Contains(got, "- and 2 earlier") || strings.Contains(got, "clean1.go") || !strings.Contains(got, "clean2.go") {
 		t.Errorf("review evidence = %q, want only the newest %d proofs and a count of the rest", got, reviewMutationCap)
 	}
-	testkit.Must(t, os.WriteFile(file, []byte("after"), 0600))
+	must.OK(t, os.WriteFile(file, []byte("after"), 0600))
 	if got := r.ReviewEvidenceFor(t.Context(), "run-1"); strings.Contains(got, "clean2.go") || strings.Contains(got, "Check delta:") || !strings.Contains(got, "DIRTY WORKTREE") {
 		t.Fatalf("review after edit = %q", got)
 	}
@@ -174,12 +166,8 @@ func TestLatestChecksReadsTheNewestCheckRecordOfTheRun(t *testing.T) {
 	}}}
 	for _, rec := range []evidenceRecord{older, newer} {
 		data, err := json.Marshal(rec)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := store.WriteFile(filepath.Join(dir, fmt.Sprintf("%03d-%s.json", evidenceSeqOf(rec.ID), rec.Kind)), data, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
+		must.OK(t, store.WriteFile(filepath.Join(dir, fmt.Sprintf("%03d-%s.json", evidenceSeqOf(rec.ID), rec.Kind)), data, 0o600))
 	}
 	got := r.LatestChecks(run)
 	want := []adapter.Check{
@@ -224,7 +212,7 @@ func TestWorkingChecksPreserveFailuresWithoutAssumingFreshness(t *testing.T) {
 	show := func() string {
 		t.Helper()
 		data, err := json.Marshal(record)
-		testkit.Must(t, err)
+		must.OK(t, err)
 		return strings.Join(recorder.WorkingChecks(t.Context(), "run-a", data), "\n")
 	}
 	got := show()
@@ -238,7 +226,5 @@ func TestWorkingChecksPreserveFailuresWithoutAssumingFreshness(t *testing.T) {
 		t.Fatalf("pruned record: %s", got)
 	}
 	record.Run = "run-b"
-	if got := show(); !strings.Contains(got, "UNKNOWN check record") {
-		t.Fatalf("foreign record: %s", got)
-	}
+	must.Contain(t, show(), "UNKNOWN check record")
 }

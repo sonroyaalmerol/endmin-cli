@@ -13,19 +13,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 )
 
 func catalog(t testing.TB) *Catalog {
 	t.Helper()
 	f, err := os.Open("testdata/api.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	c, err := ParseCatalog(f)
-	if err := errors.Join(err, f.Close()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, errors.Join(err, f.Close()))
 	return c
 }
 
@@ -86,9 +84,7 @@ func TestRiskAndCredentials(t *testing.T) {
 		"POST /accounts/a/tokens": risk.Extreme,
 	} {
 		r, err := ParseRequest(request)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if got, _ := r.Risk(); got != want {
 			t.Errorf("%s is %v, want %v", request, got, want)
 		}
@@ -164,9 +160,7 @@ func TestSignInWithTheBrowser(t *testing.T) {
 	o := OAuth{Client: "client-1", Scopes: []string{"ai.read", "offline_access"}, Doer: srv.Client(), TokenURL: srv.URL}
 	s, link := o.Start(t.Context())
 	at, err := url.Parse(link)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	q := at.Query()
 	if q.Get("client_id") != "client-1" || q.Get("code_challenge_method") != "S256" || q.Get("redirect_uri") != CallbackURL || q.Get("scope") != "ai.read offline_access" || strings.Contains(link, s.verifier) {
 		t.Fatalf("link = %s", link)
@@ -189,12 +183,8 @@ func TestSignInWithTheBrowser(t *testing.T) {
 		}()
 		for _, link := range []string{CallbackURL + "?code=evil&state=guess", came} {
 			resp, err := http.Get(link)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := resp.Body.Close(); err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
+			must.OK(t, resp.Body.Close())
 		}
 		came = <-back
 	}
@@ -215,13 +205,9 @@ func TestSignInWithTheBrowser(t *testing.T) {
 
 func TestTheTokenPageHasThePermissionsFilledIn(t *testing.T) {
 	models, err := TokenURL(false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	ops, err := TokenURL(true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.Contains(models, "a92d2450e05d4e7bb7d0a64968f83d11") || strings.Contains(models, "dns") || !strings.Contains(ops, "%22dns%22%2C%22type%22%3A%22edit%22") {
 		t.Fatalf("%s\n%s", models, ops)
 	}
@@ -240,9 +226,7 @@ func TestTheAccountAndItsModels(t *testing.T) {
 func BenchmarkCheck(b *testing.B) {
 	c := catalog(b)
 	r, err := ParseRequest(`PATCH /zones/z/dns_records/r {"content":"192.0.2.2","proxied":true}`)
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := c.Check(r); err != nil {

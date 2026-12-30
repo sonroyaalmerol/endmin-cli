@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/filesystem"
 )
@@ -23,24 +25,16 @@ func TestTidyingFreesWhatNothingNeeds(t *testing.T) {
 		if _, err := rand.Read(data); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(src, "db.bin"), data, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(src, "db.bin"), data, 0o600))
 		result, err := repo.Backup(ctx, fsys, backup.Options{Paths: []string{filepath.ToSlash(src)}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		ids = append(ids, result.Snapshot.ID)
 	}
 	orphan := filepath.Join(repoDir, "data", "00", "0000112233445566778899aabbccddeeff00112233445566778899aabbccddee")
-	if err := os.WriteFile(orphan, []byte("cut short"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(orphan, []byte("cut short"), 0o600))
 	before := size(t, repoDir)
 	done, err := repo.Tidy(ctx, backup.Policy{}, time.Now().Add(time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	snapshots, err := repo.Snapshots(ctx)
 	if err != nil || len(snapshots) != 2 || snapshots[0].ID != ids[0] || snapshots[1].ID != ids[3] {
 		t.Fatalf("left %v, %v; want the first and the newest", snapshots, err)
@@ -64,9 +58,7 @@ func TestTidyingFreesWhatNothingNeeds(t *testing.T) {
 	}
 
 	capped, err := repo.Tidy(ctx, backup.Policy{MaxBytes: 4 << 20}, time.Now().Add(time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if snapshots, _ := repo.Snapshots(ctx); len(snapshots) != 1 || snapshots[0].ID != ids[3] || capped.Kept > 4<<20 {
 		t.Fatalf("over the size bound %s left %v; want only the newest", capped, snapshots)
 	}
@@ -83,8 +75,6 @@ func size(t *testing.T, dir string) (n int64) {
 		}
 		return err
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return n
 }

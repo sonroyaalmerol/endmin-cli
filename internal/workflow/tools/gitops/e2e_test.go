@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 // TestEvaluateAgainstARealCluster checks out a real GitOps repository and
@@ -21,13 +23,9 @@ func TestEvaluateAgainstARealCluster(t *testing.T) {
 		for _, tool := range tools {
 			if tool.Spec.Name == name {
 				raw, err := json.Marshal(args)
-				if err != nil {
-					t.Fatal(err)
-				}
+				must.OK(t, err)
 				out, err := tool.Run(t.Context(), raw, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
+				must.OK(t, err)
 				t.Logf("%s:\n%s", name, out.Text)
 				return out.Text
 			}
@@ -37,11 +35,7 @@ func TestEvaluateAgainstARealCluster(t *testing.T) {
 	}
 	checkout := run(CheckoutName, map[string]any{"repo": fields[0]})
 	name := repoName(fields[0])
-	if !strings.Contains(checkout, "Checkout "+name) {
-		t.Fatalf("checkout = %s", checkout)
-	}
+	must.Contain(t, checkout, "Checkout "+name)
 	out := run(EvaluateName, map[string]any{"path": name + "/" + fields[1], "context": fields[2]})
-	if !strings.Contains(out, "Dry run:") {
-		t.Fatalf("no dry run in %s", out)
-	}
+	must.Contain(t, out, "Dry run:")
 }

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/gitops"
 )
@@ -23,9 +25,7 @@ func TestOnlyIdleCheckoutsTheRemoteHasGo(t *testing.T) {
 		run(root, "clone", "-q", remote, name)
 	}
 	write := func(name string) {
-		if err := os.WriteFile(filepath.Join(root, name, "a.txt"), []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(root, name, "a.txt"), []byte("x"), 0o600))
 	}
 	write("edited")
 	run(filepath.Join(root, "ahead"), "commit", "-q", "--allow-empty", "-m", "mine")

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 type wrap struct{ open, close string }
@@ -20,9 +22,7 @@ func (w wrap) FromModel(out Output) (string, error) {
 
 func TestAGateRunsItsMiddlewareInOrderAndBack(t *testing.T) {
 	gate := NewGate(wrap{"(", ")"}, Func(func(_ context.Context, in Input) string { return in.Text }), wrap{"[", "]"})
-	if got := gate.ToModel(t.Context(), Input{Text: "x"}); got != "[(x)]" {
-		t.Fatalf("ToModel = %q", got)
-	}
+	must.Equal(t, gate.ToModel(t.Context(), Input{Text: "x"}), "[(x)]")
 	if got, err := gate.FromModel(Output{Text: "[(x)]"}); err != nil || got != "x" {
 		t.Fatalf("FromModel = %q, %v", got, err)
 	}

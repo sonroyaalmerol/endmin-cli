@@ -14,6 +14,8 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
@@ -150,26 +152,20 @@ func BenchmarkEncodeEnvelope(b *testing.B) {
 func warmEnvelopeBuffer(b *testing.B, env outbound) {
 	b.Helper()
 	buf, err := encodeEnvelope(env)
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	base.Buffers.Put(buf)
 }
 
 func benchEncodeEnvelope(b *testing.B, env outbound) {
 	buf, err := encodeEnvelope(env)
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	encoded := buf.Len()
 	base.Buffers.Put(buf)
 	b.ReportAllocs()
 	b.SetBytes(int64(encoded))
 	for b.Loop() {
 		buf, err := encodeEnvelope(env)
-		if err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, err)
 		base.Buffers.Put(buf)
 	}
 }
@@ -421,20 +417,14 @@ func TestContextCancelRemovesPending(t *testing.T) {
 	client.mu.Lock()
 	n := len(client.pending)
 	client.mu.Unlock()
-	if n != 0 {
-		t.Fatalf("pending entries remain: %d", n)
-	}
+	must.Equal(t, n, 0)
 }
 
 func TestUnknownSessionUpdatePreserved(t *testing.T) {
 	raw := []byte(`{"sessionUpdate":"future_update","payload":{"x":1}}`)
 	var update SessionUpdate
-	if err := json.Unmarshal(raw, &update); err != nil {
-		t.Fatal(err)
-	}
-	if update.Kind != "future_update" {
-		t.Fatalf("kind = %q", update.Kind)
-	}
+	must.OK(t, json.Unmarshal(raw, &update))
+	must.Equal(t, update.Kind, "future_update")
 	if string(update.Raw) != string(raw) {
 		t.Fatalf("raw = %s", update.Raw)
 	}
@@ -442,9 +432,7 @@ func TestUnknownSessionUpdatePreserved(t *testing.T) {
 		t.Fatal("unknown update decoded as message chunk")
 	}
 	var message SessionUpdate
-	if err := json.Unmarshal([]byte(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}`), &message); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, json.Unmarshal([]byte(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}`), &message))
 	chunk, ok := message.AgentMessageChunk()
 	if !ok || chunk.Content.Text != "hi" {
 		t.Fatalf("chunk = %+v ok=%v", chunk, ok)
@@ -666,9 +654,7 @@ func TestRingBufferContents(t *testing.T) {
 					t.Fatalf("write %q returned %d, want %d", write, n, len(write))
 				}
 			}
-			if got := ring.String(); got != testCase.want {
-				t.Fatalf("string = %q, want %q", got, testCase.want)
-			}
+			must.Equal(t, ring.String(), testCase.want)
 		})
 	}
 }
@@ -676,12 +662,8 @@ func TestRingBufferContents(t *testing.T) {
 func TestRingBufferDefaultLimit(t *testing.T) {
 	ring := newRingBuffer(0)
 	_, _ = ring.Write([]byte("boom"))
-	if ring.String() != "boom" {
-		t.Fatalf("string = %q", ring.String())
-	}
-	if len(ring.buf) != stderrLimit {
-		t.Fatalf("buffer length = %d, want %d", len(ring.buf), stderrLimit)
-	}
+	must.Equal(t, ring.String(), "boom")
+	must.Equal(t, len(ring.buf), stderrLimit)
 }
 
 var updateKindSeeds = []string{
@@ -787,20 +769,14 @@ func TestSessionUpdateUnmarshalAllocs(t *testing.T) {
 	data := []byte(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}`)
 	reused := SessionUpdate{Raw: make([]byte, 0, len(data))}
 	allocs := testing.AllocsPerRun(100, func() {
-		if err := reused.UnmarshalJSON(data); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, reused.UnmarshalJSON(data))
 	})
-	if allocs != 0 {
-		t.Fatalf("UnmarshalJSON with spare capacity allocations = %v, want 0", allocs)
-	}
+	must.Equal(t, allocs, 0)
 	result := testing.Benchmark(func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			var update SessionUpdate
-			if err := update.UnmarshalJSON(data); err != nil {
-				b.Fatal(err)
-			}
+			must.OK(b, update.UnmarshalJSON(data))
 		}
 	})
 	if got := result.AllocsPerOp(); got != 1 {
@@ -968,9 +944,7 @@ func TestRingBufferWriteZeroAllocs(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if allocs != 0 {
-		t.Fatalf("ringBuffer.Write allocations = %v, want 0", allocs)
-	}
+	must.Equal(t, allocs, 0)
 }
 
 func TestUpdateKindZeroAllocs(t *testing.T) {
@@ -982,15 +956,11 @@ func TestUpdateKindZeroAllocs(t *testing.T) {
 	}
 	for _, update := range updates {
 		kind, err := updateKind(update)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		data := unsafe.StringData(kind)
 		for range 10 {
 			got, err := updateKind(update)
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			if unsafe.StringData(got) != data {
 				t.Fatalf("updateKind(%q) allocated a new kind string", update)
 			}
@@ -1010,14 +980,10 @@ func TestMethodDecodeZeroAllocs(t *testing.T) {
 	skipUnderRace(t)
 	line := []byte(`{"method":"session/update"}`)
 	var env inbound
-	if err := json.Unmarshal(line, &env); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, json.Unmarshal(line, &env))
 	data := unsafe.StringData(string(env.Method))
 	for range 10 {
-		if err := json.Unmarshal(line, &env); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, json.Unmarshal(line, &env))
 		if string(env.Method) != MethodSessionUpdate {
 			t.Fatalf("method = %q", env.Method)
 		}
@@ -1026,14 +992,10 @@ func TestMethodDecodeZeroAllocs(t *testing.T) {
 		}
 	}
 	allocs := bestAllocsPerRun(100, 3, func() {
-		if err := json.Unmarshal(line, &env); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, json.Unmarshal(line, &env))
 		if string(env.Method) != MethodSessionUpdate {
 			t.Fatalf("method = %q", env.Method)
 		}
 	})
-	if allocs != 0 {
-		t.Fatalf("known method decode allocations = %v, want 0", allocs)
-	}
+	must.Equal(t, allocs, 0)
 }

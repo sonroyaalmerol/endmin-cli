@@ -9,23 +9,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 func TestChangedSettingsApplyToTheRunningDaemon(t *testing.T) {
 	store, err := settings.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	logger, level, err := newLevelLogger("info", io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	agy := make(chan struct{}, 1)
-	if err := store.Set("log.level", "debug"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.Set("log.level", "debug"))
 	applySettings([]string{"log.level", "agy.auto_update"}, settingsTargets{store: store, logger: logger, level: level, agy: agy})
 	if got := level.Level(); got != slog.LevelDebug {
 		t.Fatalf("level = %v, want debug", got)
@@ -40,18 +36,14 @@ func TestChangedSettingsApplyToTheRunningDaemon(t *testing.T) {
 func TestTheWebUIMovesToANewAddressInPlace(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 	ln, err := listenWeb("127.0.0.1:0", logger)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	ui := &webServer{handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }), ln: ln, log: logger}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- ui.run(ctx) }()
 	before := ui.url()
 	waitServes(t, before)
-	if err := ui.Rebind("127.0.0.1:0"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, ui.Rebind("127.0.0.1:0"))
 	after := ui.url()
 	if after == before {
 		t.Fatalf("the address did not change: %s", after)

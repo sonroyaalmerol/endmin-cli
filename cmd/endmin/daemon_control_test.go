@@ -10,15 +10,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/wire"
 )
 
 func writeDaemonLog(t *testing.T, content string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "daemon.log")
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, []byte(content), 0o600))
 	return path
 }
 
@@ -61,9 +61,7 @@ func TestDaemonLogsReadsFileLargerThanMaxRead(t *testing.T) {
 	}
 	ctrl := &daemonControl{logPath: writeDaemonLog(t, b.String())}
 	got, err := ctrl.Logs(5000)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	lines := strings.Split(got, "\n")
 	if len(lines) < 100 || len(lines) >= 3000 {
 		t.Fatalf("got %d lines, want only the tail of the 3000-line log", len(lines))
@@ -73,9 +71,7 @@ func TestDaemonLogsReadsFileLargerThanMaxRead(t *testing.T) {
 		t.Fatalf("first line = %q, want a whole %d-char line", lines[0], wantLen)
 	}
 	last := fmt.Sprintf("line %05d %s", 2999, strings.Repeat("x", 40))
-	if lines[len(lines)-1] != last {
-		t.Fatalf("last line = %q, want %q", lines[len(lines)-1], last)
-	}
+	must.Equal(t, lines[len(lines)-1], last)
 }
 
 func TestDaemonLogsZeroLinesReturnsEmpty(t *testing.T) {
@@ -111,12 +107,8 @@ func TestDaemonTailnetState(t *testing.T) {
 func TestDaemonControlRestartRunsOnce(t *testing.T) {
 	calls := 0
 	ctrl := &daemonControl{restart: func() { calls++ }}
-	if err := ctrl.Restart(); err != nil {
-		t.Fatal(err)
-	}
-	if err := ctrl.Restart(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, ctrl.Restart())
+	must.OK(t, ctrl.Restart())
 	if calls != 1 {
 		t.Fatalf("restart called %d times, want 1", calls)
 	}
@@ -125,12 +117,8 @@ func TestDaemonControlRestartRunsOnce(t *testing.T) {
 func TestDaemonControlStopRunsOnce(t *testing.T) {
 	calls := 0
 	ctrl := &daemonControl{stop: func() { calls++ }}
-	if err := ctrl.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	if err := ctrl.Stop(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, ctrl.Stop())
+	must.OK(t, ctrl.Stop())
 	if calls != 1 {
 		t.Fatalf("stop called %d times, want 1", calls)
 	}
@@ -150,9 +138,7 @@ func TestDaemonControlStatusReportsTheRunningDaemon(t *testing.T) {
 		service:   func() string { return "installed" },
 	}
 	st, err := ctrl.Status(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if st.Version != "1.2.3" || !st.StartedAt.Equal(started) || st.Runs != 4 || st.Screens != 2 || st.WebURL != "http://127.0.0.1:7878" || st.Tailnet != "box (https://box.ts.net)" || st.Service != "installed" {
 		t.Fatalf("Status() = %+v, want the running daemon's fields", st)
 	}

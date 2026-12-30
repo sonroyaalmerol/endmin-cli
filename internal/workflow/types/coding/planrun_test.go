@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -33,7 +35,7 @@ func planEnv(t *testing.T, plan string, review func(prompt string) (string, stri
 	e := newEnvWithModels(t, cfg)
 	id := e.startResearch(startPrompt)
 	e.advanceTo(workflow.StageExecute)
-	must(t, e.store.WriteFile(e.store.ArtifactPath(id, workflow.StagePlan), []byte(plan), 0o600))
+	must.OK(t, e.store.WriteFile(e.store.ArtifactPath(id, workflow.StagePlan), []byte(plan), 0o600))
 	var asked []string
 	passes := 0
 	e.set(func() {
@@ -73,7 +75,7 @@ func TestImplementPlanRunsEachStepAndSendsRequestedChangesBack(t *testing.T) {
 		return "approve", "none"
 	})
 	res, err := e.execute("implement_plan", `{}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError || strings.Count(res.Text, "approved after") != 3 || !strings.Contains(res.Text, "Step 2 of 3 approved after 2 passes") {
 		t.Fatalf("result = %s, want three approved steps, the second after a fix", res.Text)
 	}
@@ -93,7 +95,7 @@ func TestImplementPlanStopsAtAStepItCannotSettle(t *testing.T) {
 		return "approve", "none"
 	})
 	res, err := e.execute("implement_plan", `{}`)
-	must(t, err)
+	must.OK(t, err)
 	if !strings.Contains(res.Text, "Step 1 of 3 approved") || !strings.Contains(res.Text, "Stopped at step 2 of 3") || !strings.Contains(res.Text, "still wrong") || strings.Contains(res.Text, "Step 3 of 3") {
 		t.Fatalf("result = %s, want step 1 done and a stop at step 2 with the last findings", res.Text)
 	}
@@ -101,7 +103,7 @@ func TestImplementPlanStopsAtAStepItCannotSettle(t *testing.T) {
 		t.Fatalf("%d implementation passes, want one for step 1 and two for step 2", calls)
 	}
 	again, err := e.execute("implement_plan", `{"from":3}`)
-	must(t, err)
+	must.OK(t, err)
 	if !strings.Contains(again.Text, "Stopped at step 3 of 3") || strings.Contains(again.Text, "Step 3 of 3 approved") {
 		t.Fatalf("resumed result = %s, want the stalled stage to refuse step 3", again.Text)
 	}
@@ -119,7 +121,7 @@ func breakSumInTheFirstPass(t *testing.T, e *env) {
 		"sum.go":      "package retry\n\nfunc Sum(a, b int) int { return a + b }\n",
 		"sum_test.go": "package retry\n\nimport \"testing\"\n\nfunc TestSum(t *testing.T) {\n\tif Sum(2, 3) != 5 {\n\t\tt.Fatal(\"wrong sum\")\n\t}\n}\n",
 	} {
-		must(t, os.WriteFile(filepath.Join(e.project, name), []byte(body), 0o600))
+		must.OK(t, os.WriteFile(filepath.Join(e.project, name), []byte(body), 0o600))
 	}
 	e.set(func() {
 		script := e.llmScript
@@ -148,7 +150,7 @@ func TestAPassReviewerSeesTheImplementersMutationCheck(t *testing.T) {
 	})
 	breakSumInTheFirstPass(t, e)
 	_, err := e.execute("implement_plan", `{}`)
-	must(t, err)
+	must.OK(t, err)
 	if len(reviewed) < 2 || !askedFor(reviewed[:1], "Mutation checks:", recordedMutation) || askedFor(reviewed[1:], recordedMutation) {
 		t.Fatalf("run %s: reviewers were asked %q, want the recorded mutation check in the evidence", id, reviewed)
 	}
@@ -158,7 +160,7 @@ func TestALaterStepBriefCarriesEarlierEvidence(t *testing.T) {
 	e, id, asked := planEnv(t, threeSteps, approveEvery)
 	breakSumInTheFirstPass(t, e)
 	_, err := e.execute("implement_plan", `{}`)
-	must(t, err)
+	must.OK(t, err)
 	if !askedFor(*asked, "step 2 of 3", "Recent evidence from this run:", recordedMutation) {
 		t.Fatalf("run %s: implementers were asked %q, want step 1's mutation check in the step 2 brief", id, *asked)
 	}
@@ -177,7 +179,7 @@ func implementerPlans(asked []string) []string {
 func TestImplementPlanBriefsAWorkerOnItsStepAlone(t *testing.T) {
 	e, _, asked := planEnv(t, threeSteps, approveEvery)
 	_, err := e.execute("implement_plan", `{}`)
-	must(t, err)
+	must.OK(t, err)
 	plans := implementerPlans(*asked)
 	if len(plans) != 3 {
 		t.Fatalf("%d briefs, want one per step", len(plans))
@@ -196,7 +198,7 @@ func TestImplementPlanBriefsAWorkerOnItsStepAlone(t *testing.T) {
 func TestImplementPlanSendsTheWholePlanWhenStepBoundariesAreUnclear(t *testing.T) {
 	e, _, asked := planEnv(t, "## Steps\n- Add alpha-step.\n- Add beta-step.\n\n## Verification\ngo test\n\n## Risks\nnone\n", approveEvery)
 	_, err := e.execute("implement_plan", `{}`)
-	must(t, err)
+	must.OK(t, err)
 	plans := implementerPlans(*asked)
 	if !askedFor(*asked, "step 2 of 2") || len(plans) != 1 || !strings.Contains(plans[0], "alpha-step") || !strings.Contains(plans[0], "beta-step") {
 		t.Fatalf("briefs = %q, want both passes to get every step", plans)
@@ -214,7 +216,7 @@ func approveEvery(string) (string, string) { return "approve", "none" }
 func TestImplementPlanFromStepThreeLeavesStepTwoPending(t *testing.T) {
 	e, id, _ := planEnv(t, threeSteps, approveEvery)
 	res, err := e.execute("implement_plan", `{"from":3}`)
-	must(t, err)
+	must.OK(t, err)
 	if strings.Contains(res.Text, coding.PlanDoneText) || !strings.Contains(res.Text, "pending steps 1, 2") {
 		t.Fatalf("partial result = %q", res.Text)
 	}
@@ -222,7 +224,7 @@ func TestImplementPlanFromStepThreeLeavesStepTwoPending(t *testing.T) {
 		t.Fatalf("approved steps = %v, want only the step that ran", got)
 	}
 	standing, err := e.engine.WorkingContext(t.Context(), nil)
-	must(t, err)
+	must.OK(t, err)
 	if !strings.Contains(standing, "step 2 of 3: ") || strings.Contains(standing, "step 3 of 3: ") {
 		t.Fatalf("working context = %q, want step 2 pending and step 3 settled", standing)
 	}
@@ -237,10 +239,10 @@ func TestRepeatingAnEarlierPlanStepKeepsLaterApprovals(t *testing.T) {
 		return "approve", "none"
 	})
 	_, err := e.execute("implement_plan", `{}`)
-	must(t, err)
+	must.OK(t, err)
 	fail = true
 	_, err = e.execute("implement_plan", `{}`)
-	must(t, err)
+	must.OK(t, err)
 	if got := approvedSteps(t, e, id); !slices.Equal(got, []bool{true, true, true}) {
 		t.Fatalf("approved steps = %v, want those of the first run kept", got)
 	}
@@ -249,16 +251,16 @@ func TestRepeatingAnEarlierPlanStepKeepsLaterApprovals(t *testing.T) {
 func TestAChangedPlanClearsItsApprovals(t *testing.T) {
 	e, id, _ := planEnv(t, threeSteps, approveEvery)
 	_, err := e.execute("implement_plan", `{}`)
-	must(t, err)
+	must.OK(t, err)
 	changed := strings.Replace(threeSteps, "alpha-step", "delta-step", 1)
-	must(t, e.store.WriteFile(e.store.ArtifactPath(id, workflow.StagePlan), []byte(changed), 0o600))
+	must.OK(t, e.store.WriteFile(e.store.ArtifactPath(id, workflow.StagePlan), []byte(changed), 0o600))
 	standing, err := e.engine.WorkingContext(t.Context(), nil)
-	must(t, err)
+	must.OK(t, err)
 	if !strings.Contains(standing, "step 1 of 3: ") {
 		t.Fatalf("working context = %q, want the steps of the changed plan pending", standing)
 	}
 	_, err = e.execute("implement_plan", `{"from":3}`)
-	must(t, err)
+	must.OK(t, err)
 	if got := approvedSteps(t, e, id); !slices.Equal(got, []bool{false, false, true}) {
 		t.Fatalf("approved steps = %v, want the approvals of the old plan cleared", got)
 	}
@@ -287,7 +289,7 @@ func stoppedAtStepTwo(t *testing.T) (*env, string) {
 		return "approve", "none"
 	})
 	_, err := e.execute("implement_plan", `{}`)
-	must(t, err)
+	must.OK(t, err)
 	if got := approvedSteps(t, e, id); !slices.Equal(got, []bool{true, false, false}) {
 		t.Fatalf("approved steps = %v, want the run stopped after the first", got)
 	}
@@ -297,14 +299,14 @@ func stoppedAtStepTwo(t *testing.T) (*env, string) {
 func TestWorkingContextEndsWithTheRun(t *testing.T) {
 	e, id := stoppedAtStepTwo(t)
 	live, err := e.engine.WorkingContext(t.Context(), nil)
-	must(t, err)
+	must.OK(t, err)
 	if !strings.Contains(live, id) {
 		t.Fatalf("working context of the live run = %q, want the one of %s", live, id)
 	}
 	_, err = e.store.UpdateState(id, func(s *workflow.State) { s.Completed = true })
-	must(t, err)
+	must.OK(t, err)
 	closed, err := e.engine.WorkingContext(t.Context(), nil)
-	must(t, err)
+	must.OK(t, err)
 	if closed != "" {
 		t.Fatalf("working context after the run closed = %q, want nothing", closed)
 	}
@@ -318,11 +320,11 @@ func TestImplementPassesOutsideAGitRepositoryNeverStall(t *testing.T) {
 		pass++
 		return "changes", finding
 	})
-	must(t, os.RemoveAll(filepath.Join(e.project, ".git")))
+	must.OK(t, os.RemoveAll(filepath.Join(e.project, ".git")))
 	for range 2 {
 		allowedToolCall(t, e, "implement_worker", nil, id)
 		res, err := e.execute("implement_worker", `{"prompt":"Implement step 1 of 3"}`)
-		must(t, err)
+		must.OK(t, err)
 		if res.IsError {
 			t.Fatalf("implement pass = %+v, want a completed pass", res)
 		}
@@ -332,23 +334,11 @@ func TestImplementPassesOutsideAGitRepositoryNeverStall(t *testing.T) {
 	}
 }
 
-func TestImplementPlanFromSkipsEarlierSteps(t *testing.T) {
-	e, id, asked := planEnv(t, threeSteps, func(string) (string, string) { return "approve", "none" })
-	res, err := e.execute("implement_plan", `{"from":3}`)
-	must(t, err)
-	if res.IsError || !strings.Contains(res.Text, "Step 3 of 3 approved") || strings.Contains(res.Text, "Step 1 of 3") || strings.Contains(res.Text, "Step 2 of 3") {
-		t.Fatalf("result = %s, want only step 3", res.Text)
-	}
-	if calls := e.readState(id).ImplementCalls; calls != 1 || len(*asked) == 0 {
-		t.Fatalf("%d implementation passes and %d asked, want one for step 3", calls, len(*asked))
-	}
-}
-
 func TestImplementPassReportsPassesUsed(t *testing.T) {
 	e, id, _ := planEnv(t, planSteps(12), func(string) (string, string) { return "approve", "none" })
 	allowedToolCall(t, e, "implement_worker", nil, id)
 	res, err := e.execute("implement_worker", `{"prompt":"Implement the plan"}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError || !strings.Contains(res.Text, "Implementation passes used: 1.") {
 		t.Fatalf("pass result = %+v, want the budget to report one implementation pass", res)
 	}
@@ -359,18 +349,18 @@ func TestPendingReviewSettlesOnlyWhenTheImplementerStalled(t *testing.T) {
 	_, err := e.store.UpdateState(id, func(s *workflow.State) {
 		s.PassReviewPending = coding.PassReviewWaiting + "\nreviewer gave no verdict"
 	})
-	must(t, err)
+	must.OK(t, err)
 	handoff := fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper."))
 	res, err := e.execute("workflow_handoff", handoff)
-	must(t, err)
+	must.OK(t, err)
 	if !res.IsError || !strings.Contains(res.Text, "reviewer gave no verdict") {
 		t.Fatalf("done handoff before a stall = %+v, want refusal while the implementer can still pass", res)
 	}
 	_, err = e.store.UpdateState(id, func(s *workflow.State) { s.Stalled = "the tree did not change" })
-	must(t, err)
+	must.OK(t, err)
 	e.set(func() { e.llmStatus = 418 })
 	res, err = e.execute("workflow_handoff", handoff)
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError || e.readState(id).PassReviewPending != "" {
 		t.Fatalf("done handoff after a stall = %+v, want the pending review settled", res)
 	}
@@ -379,7 +369,7 @@ func TestPendingReviewSettlesOnlyWhenTheImplementerStalled(t *testing.T) {
 func TestImplementPlanRefusesAPlanWithoutMarkedSteps(t *testing.T) {
 	e, _, asked := planEnv(t, "## Steps\nDo it all.\n\n## Verification\ngo test\n\n## Risks\nnone\n", func(string) (string, string) { return "approve", "none" })
 	res, err := e.execute("implement_plan", `{}`)
-	must(t, err)
+	must.OK(t, err)
 	if !res.IsError || !strings.Contains(res.Text, "implement_worker") || len(*asked) != 0 {
 		t.Fatalf("result = %+v after %d passes, want a refusal that names implement_worker", res, len(*asked))
 	}
@@ -435,7 +425,7 @@ func TestImplementPlanResumesExhaustedStepBeforeReview(t *testing.T) {
 		}
 	})
 	res, err := e.execute("implement_plan", `{"notes":"keep-constraint"}`)
-	must(t, err)
+	must.OK(t, err)
 	state := e.readState(id)
 	if !resumed || !reviewed || reviews != 3 || state.ImplementCalls != 4 || state.Stalled != "" || len(state.PassReviewFiles) != 0 || !strings.Contains(res.Text, "Step 3 of 3 approved") {
 		t.Fatalf("resumed=%v reviewed=%v reviews=%d passes=%d stalled=%q result=%s", resumed, reviewed, reviews, state.ImplementCalls, state.Stalled, res.Text)
@@ -450,7 +440,7 @@ func TestImplementPlanStopsWhenAnUnsubmittedPassRepeats(t *testing.T) {
 		}
 	})
 	res, err := e.execute("implement_plan", `{"from":3}`)
-	must(t, err)
+	must.OK(t, err)
 	if state := e.readState(id); state.ImplementCalls != 2 || state.Stalled == "" || !strings.Contains(res.Text, "Stopped at step 3 of 3") || strings.Contains(res.Text, "from 4") {
 		t.Fatalf("calls=%d stalled=%q result=%s", state.ImplementCalls, state.Stalled, res.Text)
 	}
@@ -464,7 +454,7 @@ func TestImplementPlanDoesNotApproveOrRetryExplicitBlock(t *testing.T) {
 		}
 	})
 	res, err := e.execute("implement_plan", `{}`)
-	must(t, err)
+	must.OK(t, err)
 	if e.readState(id).ImplementCalls != 1 || !strings.Contains(res.Text, "Stopped at step 1") || !strings.Contains(res.Text, "Missing fixture") {
 		t.Fatalf("result=%s", res.Text)
 	}
@@ -477,7 +467,7 @@ func TestWorkingContextShrinksWhenTheWindowFillsAndKeepsTheLastCorrection(t *tes
 	render := func(used int64) string {
 		e.engine.OnUsage(t.Context(), adapter.UsageEvent{ContextWindow: 16000, PromptTokens: used})
 		got, err := e.engine.WorkingContext(t.Context(), input)
-		must(t, err)
+		must.OK(t, err)
 		if !strings.Contains(got, "- keep the API\n") || !strings.Contains(got, "all of them:") {
 			t.Fatalf("missing correction or recovery path: %q", got)
 		}

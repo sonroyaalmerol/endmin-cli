@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/filesystem"
 )
@@ -39,16 +41,10 @@ func tree(t *testing.T) string {
 	}
 	for name, data := range files {
 		full := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, data, 0o640); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		must.OK(t, os.WriteFile(full, data, 0o640))
 	}
-	if err := os.Symlink("a.txt", filepath.Join(dir, "link")); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Symlink("a.txt", filepath.Join(dir, "link")))
 	return dir
 }
 
@@ -70,9 +66,7 @@ func files() uint {
 // with a file that is open.
 func opened(t *testing.T, repo *backup.Repository, err error) *backup.Repository {
 	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := repo.Close(); err != nil {
 			t.Error(err)
@@ -119,9 +113,7 @@ func sameTo(t *testing.T, want, got string, precision time.Duration) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 }
 
 func TestABackupComesBackAsItWas(t *testing.T) {
@@ -135,9 +127,7 @@ func TestABackupComesBackAsItWas(t *testing.T) {
 		t.Fatalf("backup: %v %v", err, first.Skipped)
 	}
 	again, err := repo.Backup(ctx, fsys, backup.Options{Paths: []string{filepath.ToSlash(src)}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if s := again.Snapshot.Summary; s.FilesUnmodified != files() || s.DataBlobs != 0 || again.Snapshot.Parent == nil || *again.Snapshot.Parent != first.Snapshot.ID {
 		t.Fatalf("the second backup read again what had not changed: %+v", s)
 	}
@@ -209,9 +199,7 @@ func TestResticReadsWhatThisWrites(t *testing.T) {
 	repo, err := backup.Init(ctx, fsys, repoDir, password)
 	repo = opened(t, repo, err)
 	result, err := repo.Backup(ctx, fsys, backup.Options{Paths: []string{filepath.ToSlash(src)}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	run("-r", repoDir, "check", "--read-data")
 	target := t.TempDir()
 	run("-r", repoDir, "restore", result.Snapshot.ID.String(), "--target", target)
@@ -241,9 +229,7 @@ func TestThisReadsWhatResticWrites(t *testing.T) {
 	repo, err := backup.Open(ctx, fsys, repoDir, password)
 	repo = opened(t, repo, err)
 	snap, err := repo.FindSnapshot(ctx, "latest", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	target := filepath.ToSlash(t.TempDir())
 	if _, err := repo.Restore(ctx, snap, fsys, backup.RestoreOptions{Target: target}); err != nil {
 		t.Fatal(err)

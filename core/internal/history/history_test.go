@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
@@ -26,9 +28,7 @@ import (
 func writeSession(t testing.TB, agentDir, id, cwd, title string, updated time.Time, live bool, events []runs.Event) {
 	t.Helper()
 	log, err := runs.OpenLog(agentDir, id, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var h runs.History
 	h.StartLog(log)
 	bus := pubsub.New[runs.Event](0)
@@ -38,38 +38,26 @@ func writeSession(t testing.TB, agentDir, id, cwd, title string, updated time.Ti
 		}
 		h.Publish(event, bus, true)
 	}
-	if err := log.Close(&h, live); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, log.Close(&h, live))
 	meta := runs.Meta{ID: id, Info: runs.RunInfo{Cwd: cwd, Started: updated}, Title: title, Live: live, Updated: updated}
 	data, err := cbor.Marshal(meta)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	streams, err := stream.Open(agentDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if err := streams.Update(func(w stream.Writer) error {
 		return w.SetMeta(stream.ID{Family: "runs", Key: id}, data)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := streams.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, streams.Close())
 }
 
 func writeWorkflowStore(t *testing.T, agentDir string) {
 	t.Helper()
 	store, err := workflow.Open(agentDir, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	defer func() {
-		if err := store.Close(); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, store.Close())
 	}()
 	files := []struct {
 		name string
@@ -81,9 +69,7 @@ func writeWorkflowStore(t *testing.T, agentDir string) {
 		{"runs/run-w2abcd/task.md", "Other\n"},
 	}
 	for _, file := range files {
-		if err := store.WriteFile(filepath.Join(store.Workspace(), filepath.FromSlash(file.name)), []byte(file.body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, store.WriteFile(filepath.Join(store.Workspace(), filepath.FromSlash(file.name)), []byte(file.body), 0o600))
 	}
 }
 
@@ -98,16 +84,12 @@ func TestSessionsAreNewestFirstByIDWithinTheCurrentProject(t *testing.T) {
 	writeSession(t, agentDir, "run-z", other, "Elsewhere", at.Add(time.Hour), true, nil)
 
 	text, err := Render(agentDir, Query{Action: "sessions", Cwd: cwd})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 	if len(lines) != 4 {
 		t.Fatalf("sessions output has %d lines:\n%s", len(lines), text)
 	}
-	if lines[0] != "id\tupdated\tlive\tcwd\ttitle" {
-		t.Fatalf("header = %q", lines[0])
-	}
+	must.Equal(t, lines[0], "id\tupdated\tlive\tcwd\ttitle")
 	want := []string{
 		"run-a\t2026-12-17T20:00:00Z\tfalse\t" + cwd + "\tFirst",
 		"run-b\t2026-12-17T20:00:00Z\ttrue\t" + cwd + "\tSecond",
@@ -120,9 +102,7 @@ func TestSessionsAreNewestFirstByIDWithinTheCurrentProject(t *testing.T) {
 	}
 
 	all, err := Render(agentDir, Query{Action: "sessions", Cwd: cwd, All: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	first := strings.Split(strings.TrimSuffix(all, "\n"), "\n")[1]
 	if !strings.HasPrefix(first, "run-z\t") {
 		t.Fatalf("all sessions start with %q, want run-z", first)
@@ -136,9 +116,7 @@ func TestSessionsWithoutAMatchingProjectExplainsAll(t *testing.T) {
 	at := time.Date(2026, 12, 17, 20, 0, 0, 0, time.UTC)
 	writeSession(t, agentDir, "run-z", other, "Elsewhere", at, true, nil)
 	text, err := Render(agentDir, Query{Action: "sessions", Cwd: cwd})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.Contains(text, "pass all") || strings.Contains(text, "run-z") {
 		t.Fatalf("sessions output = %q, want a hint to pass all", text)
 	}
@@ -171,14 +149,10 @@ func TestEventsShowSeqTimeTypeAndCompactData(t *testing.T) {
 		{Type: "turn_end", Time: at.Add(time.Second)},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := "1 2026-12-17T20:00:00Z user_message {\"n\":1,\"text\":\"hello\"}\n" +
 		"2 2026-12-17T20:00:01Z turn_end\n"
-	if text != want {
-		t.Fatalf("events output = %q, want %q", text, want)
-	}
+	must.Equal(t, text, want)
 }
 
 func TestEventsRenderToolCallRawInputAsReadableJSON(t *testing.T) {
@@ -192,16 +166,12 @@ func TestEventsRenderToolCallRawInputAsReadableJSON(t *testing.T) {
 		}},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.Contains(text, `"rawInput":{"command":"rm -rf /tmp/example && echo x > out"}`) {
 		t.Fatalf("tool call input is unreadable:\n%s", text)
 	}
 	grepped, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Grep: "rm -rf /tmp/example && echo x > out"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.HasPrefix(grepped, "1 ") || strings.Contains(strings.TrimSuffix(grepped, "\n"), "\n") {
 		t.Fatalf("grep on a tool call input = %q, want only event 1", grepped)
 	}
@@ -210,9 +180,7 @@ func TestEventsRenderToolCallRawInputAsReadableJSON(t *testing.T) {
 func embeddedJSONEvent(t testing.TB, at time.Time, text string) runs.Event {
 	t.Helper()
 	raw, err := cbor.Marshal([]byte(text))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return runs.Event{Type: "tool_call", Time: at, Data: cbor.Raw(raw)}
 }
 
@@ -223,16 +191,12 @@ func TestEventsRenderEmbeddedJSONWithDuplicateNamesAndKeepsTheData(t *testing.T)
 		embeddedJSONEvent(t, at, `{"command":"first","command":"second"}`),
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.Contains(text, `{"command":"first","command":"second"}`) {
 		t.Fatalf("events output = %q, want the duplicate-name JSON kept", text)
 	}
 	counted, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Count: "command"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if counted != "command\tcount\nsecond\t1\n" {
 		t.Fatalf("count by command = %q, want the event counted under its last command", counted)
 	}
@@ -245,9 +209,7 @@ func TestEventsRenderEmbeddedJSONWithInvalidUTF8AndKeepsTheData(t *testing.T) {
 		embeddedJSONEvent(t, at, "{\"command\":\"bad\xffbyte\"}"),
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Grep: "bad"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.HasPrefix(text, "1 ") {
 		t.Fatalf("grep on invalid UTF-8 JSON = %q, want event 1 matched", text)
 	}
@@ -260,9 +222,7 @@ func TestEventsRenderEmbeddedJSONKeepsKeysInTheirWrittenOrder(t *testing.T) {
 		embeddedJSONEvent(t, at, `{"zeta":1,"alpha":2,"mid":3}`),
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.Contains(text, `{"zeta":1,"alpha":2,"mid":3}`) {
 		t.Fatalf("events output = %q, want the keys in the order they were written", text)
 	}
@@ -280,9 +240,7 @@ func TestEventsGrepCannotMatchAnEscapedSecret(t *testing.T) {
 	if err != nil || result.IsError {
 		t.Fatalf("grep = %q, %v", result.Text, err)
 	}
-	if result.Text != "No events match." {
-		t.Fatalf("grep matched the redacted secret: %q", result.Text)
-	}
+	must.Equal(t, result.Text, "No events match.")
 }
 
 func TestEventsListingRedactsNumericSecrets(t *testing.T) {
@@ -345,13 +303,9 @@ func TestEventsRenderNullDataWithoutPanicking(t *testing.T) {
 		{Type: "note", Time: at, Data: missing},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := "1 2026-12-17T20:00:00Z note null\n"
-	if text != want {
-		t.Fatalf("events output = %q, want %q", text, want)
-	}
+	must.Equal(t, text, want)
 }
 
 func TestEventsRenderCBORTimeTagAsRFC3339(t *testing.T) {
@@ -361,9 +315,7 @@ func TestEventsRenderCBORTimeTagAsRFC3339(t *testing.T) {
 		{Type: "note", Time: at, Data: map[string]cbor.Tag{"when": {Number: 1, Content: at.Unix()}}},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if want := `{"when":"2026-12-17T20:00:00Z"}`; !strings.Contains(text, want) {
 		t.Fatalf("events output = %q, want the time tag rendered as %s", text, want)
 	}
@@ -376,9 +328,7 @@ func TestEventsRenderCBORBignumAsDecimal(t *testing.T) {
 		{Type: "note", Time: at, Data: map[string]cbor.Tag{"n": {Number: 2, Content: []byte{1, 0, 0, 0, 0, 0, 0, 0, 0}}}},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if want := `{"n":18446744073709551616}`; !strings.Contains(text, want) {
 		t.Fatalf("events output = %q, want the bignum printed as %s", text, want)
 	}
@@ -391,9 +341,7 @@ func TestEventsRenderInvalidUTF8StringWithReplacementCharacter(t *testing.T) {
 		{Type: "note", Time: at, Data: "bad\xffbyte"},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if want := "\"bad\uFFFDbyte\""; !strings.Contains(text, want) {
 		t.Fatalf("events output = %q, want the invalid byte shown as %s", text, want)
 	}
@@ -514,27 +462,19 @@ func TestEventsFilterByTypeAndGrep(t *testing.T) {
 		{Type: "turn_end", Time: at.Add(3 * time.Second)},
 	})
 	typed, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Types: []string{"note"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	lines := strings.Split(strings.TrimSuffix(typed, "\n"), "\n")
 	if len(lines) != 2 || !strings.HasPrefix(lines[0], "2 ") || !strings.HasPrefix(lines[1], "3 ") {
 		t.Fatalf("note events = %q", typed)
 	}
 	grepped, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Grep: "second"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.HasPrefix(grepped, "3 ") || strings.Contains(strings.TrimSuffix(grepped, "\n"), "\n") {
 		t.Fatalf("grep output = %q, want only event 3", grepped)
 	}
 	none, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Grep: "missing"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if none != "No events match." {
-		t.Fatalf("no match output = %q", none)
-	}
+	must.OK(t, err)
+	must.Equal(t, none, "No events match.")
 	bad, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Grep: "("})
 	if err == nil {
 		t.Fatalf("bad regexp succeeded with %q", bad)
@@ -551,27 +491,17 @@ func TestEventsPageWithOffsetAndLimitAndPrintNextOffset(t *testing.T) {
 	writeSession(t, agentDir, "run-ev", t.TempDir(), "", at, false, events)
 
 	page, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Limit: 1, Offset: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := "2 2026-12-17T20:00:01Z note 1\nnext offset: 2\n"
-	if page != want {
-		t.Fatalf("page = %q, want %q", page, want)
-	}
+	must.Equal(t, page, want)
 	last, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Limit: 1, Offset: 3})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.HasPrefix(last, "4 ") || strings.Contains(last, "next offset") {
 		t.Fatalf("last page = %q, want event 4 and no next offset", last)
 	}
 	past, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Offset: 9})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if past != "No events at offset 9." {
-		t.Fatalf("past end = %q", past)
-	}
+	must.OK(t, err)
+	must.Equal(t, past, "No events at offset 9.")
 }
 
 func TestEventsDefaultLimitIsOneHundred(t *testing.T) {
@@ -583,16 +513,12 @@ func TestEventsDefaultLimitIsOneHundred(t *testing.T) {
 	}
 	writeSession(t, agentDir, "run-ev", t.TempDir(), "", at, false, events)
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 	if len(lines) != defaultEventLimit+1 {
 		t.Fatalf("default limit returned %d lines, want %d plus next offset", len(lines), defaultEventLimit)
 	}
-	if lines[len(lines)-1] != "next offset: 100" {
-		t.Fatalf("trailer = %q", lines[len(lines)-1])
-	}
+	must.Equal(t, lines[len(lines)-1], "next offset: 100")
 }
 
 func TestEventsClipLongDataToAboutTwoHundredBytes(t *testing.T) {
@@ -603,9 +529,7 @@ func TestEventsClipLongDataToAboutTwoHundredBytes(t *testing.T) {
 		{Type: "note", Time: at, Data: long},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	fields := strings.Fields(text)
 	if len(fields) != 4 {
 		t.Fatalf("event line = %q, want seq time type data", text)
@@ -622,9 +546,7 @@ func TestEventsBytesCapClipsDataToTheRequestedSize(t *testing.T) {
 		{Type: "note", Time: at, Data: strings.Repeat("x", eventDataBytes+100)},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Bytes: 20})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	fields := strings.Fields(text)
 	if len(fields) != 4 {
 		t.Fatalf("event line = %q, want seq time type data", text)
@@ -633,9 +555,7 @@ func TestEventsBytesCapClipsDataToTheRequestedSize(t *testing.T) {
 		t.Fatalf("data has %d bytes, want %d clipped bytes plus an ellipsis", len(fields[3]), 20)
 	}
 	whole, err := Render(agentDir, Query{Action: "events", Session: "run-ev"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	defaultFields := strings.Fields(whole)
 	if len(defaultFields) != 4 || len(defaultFields[3]) != eventDataBytes+len("…") {
 		t.Fatalf("default data has %d bytes, want %d clipped bytes plus an ellipsis", len(defaultFields[3]), eventDataBytes)
@@ -653,21 +573,13 @@ func TestEventsCountGroupsByType(t *testing.T) {
 		{Type: "user_message", Time: at.Add(4 * time.Second)},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Count: "type"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := "type\tcount\nnote\t3\nturn_end\t1\nuser_message\t1\n"
-	if text != want {
-		t.Fatalf("count by type = %q, want %q", text, want)
-	}
+	must.Equal(t, text, want)
 	filtered, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Count: "type", Types: []string{"note", "turn_end"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	wantFiltered := "type\tcount\nnote\t3\nturn_end\t1\n"
-	if filtered != wantFiltered {
-		t.Fatalf("filtered count by type = %q, want %q", filtered, wantFiltered)
-	}
+	must.Equal(t, filtered, wantFiltered)
 }
 
 func TestEventsCountGroupsByDataFieldAndCountsMissingAsNone(t *testing.T) {
@@ -680,17 +592,11 @@ func TestEventsCountGroupsByDataFieldAndCountsMissingAsNone(t *testing.T) {
 		{Type: "turn_end", Time: at.Add(3 * time.Second)},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Count: "text"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := "text\tcount\nalpha\t2\n(none)\t1\nbeta\t1\n"
-	if text != want {
-		t.Fatalf("count by text = %q, want %q", text, want)
-	}
+	must.Equal(t, text, want)
 	grepped, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Count: "text", Grep: "beta"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if grepped != "text\tcount\nbeta\t1\n" {
 		t.Fatalf("grepped count by text = %q, want only beta", grepped)
 	}
@@ -706,16 +612,12 @@ func TestEventsCountSumsNumericFieldsAndSkipsNonNumericValues(t *testing.T) {
 		{Type: "note", Time: at.Add(3 * time.Second), Data: eventNote{Text: "not a number"}},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Count: "meta.model", Sum: []string{"meta.promptTokens", "meta.cost"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := "meta.model\tcount\tmeta.promptTokens\tmeta.cost\n" +
 		"a\t2\t30\t0.5\n" +
 		"(none)\t1\t0\t0\n" +
 		"b\t1\t5\t1.25\n"
-	if text != want {
-		t.Fatalf("count with sums = %q, want %q", text, want)
-	}
+	must.Equal(t, text, want)
 }
 
 func TestEventsCountRedactsSecretsInGroupKeys(t *testing.T) {
@@ -796,9 +698,7 @@ func BenchmarkRenderEventCountEmbeddedJSON(b *testing.B) {
 	agentDir := benchEmbeddedJSONSession(b)
 	query := Query{Action: "events", Session: "run-bench", Count: "model", Sum: []string{"meta.promptTokens", "meta.cost"}}
 	counted, err := Render(agentDir, query)
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	if !strings.Contains(counted, "m1\t200\t") {
 		b.Fatalf("embedded JSON count = %q, want the m1 group of 200 events", counted)
 	}
@@ -827,9 +727,7 @@ func BenchmarkRenderEventCountGrep(b *testing.B) {
 	agentDir := benchUsageSession(b)
 	query := Query{Action: "events", Session: "run-bench", Grep: `"model":"mc"`, Count: "meta.model", Sum: []string{"meta.promptTokens", "meta.cost"}}
 	filtered, err := Render(agentDir, query)
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	if !strings.Contains(filtered, "mc\t200\t99900\t100\n") {
 		b.Fatalf("grepped count = %q, want the mc group of 200 events", filtered)
 	}
@@ -869,9 +767,7 @@ func TestEventsCountReadsFieldsThroughCBORTags(t *testing.T) {
 		{Type: "usage", Time: at, Data: map[string]cbor.Tag{"meta": {Number: 100, Content: map[string]string{"model": "a"}}}},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Count: "meta.model"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if want := "meta.model\tcount\na\t1\n"; text != want {
 		t.Fatalf("count through a CBOR tag = %q, want %q", text, want)
 	}
@@ -884,16 +780,12 @@ func TestEventsGrepNullDoesNotMatchEventsWithoutData(t *testing.T) {
 		{Type: "note", Time: at},
 	})
 	listed, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Grep: "null"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if listed != "No events match." {
 		t.Fatalf("listing grep null = %q, want no match for an event without data", listed)
 	}
 	counted, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Grep: "null", Count: "type"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if counted != "No events match." {
 		t.Fatalf("count grep null = %q, want no match for an event without data", counted)
 	}
@@ -929,9 +821,7 @@ func TestEventsCountSumsFieldsInsideEmbeddedJSON(t *testing.T) {
 		embeddedJSONEvent(t, at.Add(time.Second), `{"model":"a","tokens":4}`),
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Count: "model", Sum: []string{"tokens"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if want := "model\tcount\ttokens\na\t2\t7\n"; text != want {
 		t.Fatalf("count over embedded JSON = %q, want %q", text, want)
 	}
@@ -953,9 +843,7 @@ func TestEventsCountGroupsByNestedEmbeddedJSONLeaf(t *testing.T) {
 		{Type: "usage", Time: at.Add(time.Second), Data: blobModelNote{Meta: blobModelMeta{Model: []byte(`"a"`)}}},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Count: "meta.model"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if want := "meta.model\tcount\na\t2\n"; text != want {
 		t.Fatalf("count over a nested JSON leaf = %q, want %q", text, want)
 	}
@@ -968,9 +856,7 @@ func TestEventsCountGroupsByNestedPlainTextLeaf(t *testing.T) {
 		{Type: "usage", Time: at, Data: blobModelNote{Meta: blobModelMeta{Model: []byte("plain-a")}}},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Count: "meta.model"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if want := "meta.model\tcount\nplain-a\t1\n"; text != want {
 		t.Fatalf("count over a nested plain text leaf = %q, want %q", text, want)
 	}
@@ -978,16 +864,12 @@ func TestEventsCountGroupsByNestedPlainTextLeaf(t *testing.T) {
 
 func TestEventDataDecodesEmbeddedJSONOnceAcrossFieldReads(t *testing.T) {
 	raw, err := cbor.Marshal(blobModelNote{Meta: blobModelMeta{Model: []byte(`{"name":"a"}`)}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	const reads = 10
 	datas := make([]eventData, reads+1)
 	for i := range datas {
 		data, err := newEventData(runs.Event{Type: "usage", Data: cbor.Raw(raw)})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if _, ok, err := data.field([]string{"meta"}); err != nil || !ok {
 			t.Fatalf("field meta = ok %v, error %v, want the object", ok, err)
 		}
@@ -1102,9 +984,7 @@ func TestEventsCountKeepsLongKeysSharingAPrefixApart(t *testing.T) {
 		{Type: "usage", Time: at.Add(time.Second), Data: usageNote{Meta: usageMeta{Model: prefix + "b", PromptTokens: 2}}},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Count: "meta.model", Sum: []string{"meta.promptTokens"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 	if len(lines) != 3 {
 		t.Fatalf("count by a long key = %q, want a header and two rows", text)
@@ -1128,13 +1008,9 @@ func TestEventsCountPrintsKeysOnOneLine(t *testing.T) {
 		{Type: "note", Time: at.Add(time.Second), Data: eventNote{Text: "first line\nsecond\tcolumn"}},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Count: "text"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := "text\tcount\nfirst line second column\t2\n"
-	if text != want {
-		t.Fatalf("count by a multi-line key = %q, want %q", text, want)
-	}
+	must.Equal(t, text, want)
 }
 
 type bigNote struct {
@@ -1150,13 +1026,9 @@ func TestEventsCountSumOfLargeIntegersDoesNotWrap(t *testing.T) {
 		{Type: "note", Time: at.Add(time.Second), Data: bigNote{A: math.MaxInt64, B: -1}},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Count: "type", Sum: []string{"a", "b"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := "type\tcount\ta\tb\nnote\t2\t18446744073709552000\t-2\n"
-	if text != want {
-		t.Fatalf("count sums = %q, want %q", text, want)
-	}
+	must.Equal(t, text, want)
 }
 
 func TestEventsCountSumOfNegativeLargeIntegersDoesNotWrap(t *testing.T) {
@@ -1167,13 +1039,9 @@ func TestEventsCountSumOfNegativeLargeIntegersDoesNotWrap(t *testing.T) {
 		{Type: "note", Time: at.Add(time.Second), Data: bigNote{A: math.MinInt64, B: 1}},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Count: "type", Sum: []string{"a", "b"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := "type\tcount\ta\tb\nnote\t2\t-18446744073709552000\t2\n"
-	if text != want {
-		t.Fatalf("count sums = %q, want %q", text, want)
-	}
+	must.Equal(t, text, want)
 }
 
 func TestEventsCountSumLandingOnInt64BoundariesStaysInteger(t *testing.T) {
@@ -1184,13 +1052,9 @@ func TestEventsCountSumLandingOnInt64BoundariesStaysInteger(t *testing.T) {
 		{Type: "note", Time: at.Add(time.Second), Data: bigNote{A: 1, B: -1}},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Count: "type", Sum: []string{"a", "b"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := "type\tcount\ta\tb\nnote\t2\t9223372036854775807\t-9223372036854775808\n"
-	if text != want {
-		t.Fatalf("count sums = %q, want %q", text, want)
-	}
+	must.Equal(t, text, want)
 }
 
 type mixedUsageMeta struct {
@@ -1211,13 +1075,9 @@ func TestEventsCountSkipsStringValuesOfSummedFields(t *testing.T) {
 		{Type: "usage", Time: at.Add(time.Second), Data: mixedUsageNote{Meta: mixedUsageMeta{Model: "a", PromptTokens: "5", Cost: true}}},
 	})
 	text, err := Render(agentDir, Query{Action: "events", Session: "run-ev", Count: "meta.model", Sum: []string{"meta.promptTokens", "meta.cost"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := "meta.model\tcount\tmeta.promptTokens\tmeta.cost\na\t2\t10\t0\n"
-	if text != want {
-		t.Fatalf("count sums = %q, want %q", text, want)
-	}
+	must.Equal(t, text, want)
 }
 
 func TestEventsCountRejectsSumWithoutCountAndPaging(t *testing.T) {
@@ -1252,38 +1112,22 @@ func TestWorkflowRunsAreListedAndRead(t *testing.T) {
 	agentDir := t.TempDir()
 	writeWorkflowStore(t, agentDir)
 	runsText, err := Render(agentDir, Query{Action: "runs"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if runsText != "run-w1abcd\nrun-w2abcd\n" {
-		t.Fatalf("runs = %q", runsText)
-	}
+	must.OK(t, err)
+	must.Equal(t, runsText, "run-w1abcd\nrun-w2abcd\n")
 	fileText, err := Render(agentDir, Query{Action: "read", Path: "runs/run-w1abcd/state.json"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if fileText != `{"stage":1}` {
 		t.Fatalf("read file = %q", fileText)
 	}
 	dirText, err := Render(agentDir, Query{Action: "read", Path: "runs/run-w1abcd"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dirText != "03_plan/\nstate.json\ntask.md\n" {
-		t.Fatalf("read dir = %q", dirText)
-	}
+	must.OK(t, err)
+	must.Equal(t, dirText, "03_plan/\nstate.json\ntask.md\n")
 	store, err := workflow.OpenReadOnly(agentDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	workspace := store.Workspace()
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.Close())
 	absolute, err := Render(agentDir, Query{Action: "read", Path: filepath.Join(workspace, "runs", "run-w1abcd", "state.json")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if absolute != `{"stage":1}` {
 		t.Fatalf("absolute read = %q", absolute)
 	}
@@ -1312,9 +1156,7 @@ func TestAbsentWorkflowStoreReturnsNothingAndCreatesNothing(t *testing.T) {
 		}
 	}
 	entries, err := os.ReadDir(agentDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(entries) != 0 {
 		t.Fatalf("Render created %v", entries)
 	}
@@ -1347,9 +1189,7 @@ func snapshotDir(t *testing.T, root string) map[string]fileState {
 		out[rel] = fileState{mode: info.Mode().Perm(), body: string(body)}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return out
 }
 
@@ -1397,9 +1237,7 @@ func TestRenderLeavesTheAgentDirectoryByteIdentical(t *testing.T) {
 func TestLendingOffersTheHistoryToolWithoutAHost(t *testing.T) {
 	lending := Lending()
 	tool := lending.Tool(adapter.Deps{})
-	if tool.Spec.Name != Name {
-		t.Fatalf("tool name = %q, want %q", tool.Spec.Name, Name)
-	}
+	must.Equal(t, tool.Spec.Name, Name)
 	if !strings.Contains(tool.Spec.Prompt.String(), "`"+Name+"` tool") {
 		t.Fatalf("prompt does not name the tool:\n%s", tool.Spec.Prompt)
 	}
@@ -1415,27 +1253,19 @@ func TestToolRunsWithoutAHandlerHost(t *testing.T) {
 	if err != nil || result.IsError {
 		t.Fatalf("sessions with all = %q, %v", result.Text, err)
 	}
-	if !strings.Contains(result.Text, "run-there") {
-		t.Fatalf("sessions with all = %q, want run-there", result.Text)
-	}
+	must.Contain(t, result.Text, "run-there")
 	result, err = tool.Run(context.Background(), json.RawMessage(`{"action":"sessions"}`), func(string) {})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !result.IsError || !strings.Contains(result.Text, "current project") {
 		t.Fatalf("sessions without a host = %q, want an error naming the current project", result.Text)
 	}
 	result, err = tool.Run(context.Background(), json.RawMessage(`{"action":"events","session":"run-missing"}`), func(string) {})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !result.IsError {
 		t.Fatalf("missing session returned %q, want an error", result.Text)
 	}
 	result, err = tool.Run(context.Background(), json.RawMessage(`{"action":"nope"}`), func(string) {})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !result.IsError || !strings.Contains(result.Text, "unknown action") {
 		t.Fatalf("unknown action returned %q, want an error", result.Text)
 	}

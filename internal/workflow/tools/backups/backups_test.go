@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup"
@@ -50,22 +52,16 @@ func (a *approver) Select(ctx context.Context, _ string, options []string) (stri
 func call(t *testing.T, keeper *backups.Keeper, args map[string]any) (string, bool) {
 	t.Helper()
 	raw, err := json.Marshal(args)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	result, err := backups.Tool(keeper).Run(t.Context(), raw, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return result.Text, result.IsError
 }
 
 func TestTheHarnessKeepsFilesWithoutAPasswordAndPutsThemBack(t *testing.T) {
 	src := t.TempDir()
 	conf := filepath.Join(src, "app.conf")
-	if err := os.WriteFile(conf, []byte("port=80\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(conf, []byte("port=80\n"), 0o600))
 	keys := &vault{values: map[string]string{}}
 	asker := &approver{}
 	repoDir := filepath.Join(t.TempDir(), "backups")
@@ -80,15 +76,9 @@ func TestTheHarnessKeepsFilesWithoutAPasswordAndPutsThemBack(t *testing.T) {
 	if len(keys.asked) > 0 || len(asker.levels) > 0 {
 		t.Fatalf("keeping files asked the user: %v %v", keys.asked, asker.levels)
 	}
-	if err := os.WriteFile(conf, []byte("port=81\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(src, "new.txt"), []byte("x\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := keeper.Restore(t.Context(), kept); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(conf, []byte("port=81\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(src, "new.txt"), []byte("x\n"), 0o600))
+	must.OK(t, keeper.Restore(t.Context(), kept))
 	if got, err := os.ReadFile(conf); err != nil || string(got) != "port=80\n" {
 		t.Fatalf("app.conf after the restore = %q, %v", got, err)
 	}
@@ -115,28 +105,18 @@ func TestTheHarnessKeepsFilesWithoutAPasswordAndPutsThemBack(t *testing.T) {
 
 func TestAModeChangeOfAFolderKeepsOnlyItsModeNotWhatItHolds(t *testing.T) {
 	folder := filepath.Join(t.TempDir(), "state")
-	if err := os.MkdirAll(folder, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(folder, "big.db"), []byte("data"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(folder, 0o755))
+	must.OK(t, os.WriteFile(filepath.Join(folder, "big.db"), []byte("data"), 0o600))
 	before, err := os.Stat(folder)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	keeper := backups.NewKeeper(backups.Deps{Vault: &vault{values: map[string]string{}}, Approver: &approver{}, Default: filepath.Join(t.TempDir(), "backups")})
 	at := filepath.ToSlash(folder)
 	kept, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, "mkdir -p '"+at+"' && chmod go= '"+at+"'", "test", nil)
 	if err != nil || kept.Snapshot != "" || len(kept.Folders) != 1 || !kept.HasRollbackFiles() {
 		t.Fatalf("kept %+v, %v", kept, err)
 	}
-	if err := os.Chmod(folder, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := keeper.Restore(t.Context(), kept); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Chmod(folder, 0o700))
+	must.OK(t, keeper.Restore(t.Context(), kept))
 	if info, err := os.Stat(folder); err != nil || info.Mode().Perm() != before.Mode().Perm() {
 		t.Fatalf("mode after the restore = %v, %v", info.Mode(), err)
 	}
@@ -147,9 +127,7 @@ func TestAModeChangeOfAFolderKeepsOnlyItsModeNotWhatItHolds(t *testing.T) {
 
 func TestTheToolRestoresWithTheUsersConsent(t *testing.T) {
 	src := t.TempDir()
-	if err := os.WriteFile(filepath.Join(src, "app.conf"), []byte("port=80\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(src, "app.conf"), []byte("port=80\n"), 0o600))
 	asker := &approver{}
 	keeper := backups.NewKeeper(backups.Deps{Approver: asker, Default: filepath.Join(t.TempDir(), "backups")})
 	if text, failed := call(t, keeper, map[string]any{"action": "backup", "paths": []string{src}}); failed || !strings.Contains(text, "1 files") {
@@ -165,9 +143,7 @@ func TestTheToolRestoresWithTheUsersConsent(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(into, strings.Replace(src, ":", "", 1), "app.conf")); err != nil || string(got) != "port=80\n" {
 		t.Fatalf("restored %q, %v", got, err)
 	}
-	if err := os.WriteFile(filepath.Join(src, "app.conf"), []byte("broken\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(src, "app.conf"), []byte("broken\n"), 0o600))
 	if text, failed := call(t, keeper, map[string]any{"action": "restore"}); failed {
 		t.Fatal(text)
 	}
@@ -186,12 +162,8 @@ func TestTheToolRestoresWithTheUsersConsent(t *testing.T) {
 func TestARepositoryWithAPasswordIsOpenedWithTheOneTheUserTypes(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "theirs")
 	repo, err := backup.Init(t.Context(), &filesystem.Local{}, filepath.ToSlash(dir), "s3cret")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := repo.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, repo.Close())
 	keys := &vault{typed: "wrong", values: map[string]string{}}
 	keeper := backups.NewKeeper(backups.Deps{Vault: keys, Approver: &approver{}, Default: filepath.Join(t.TempDir(), "x"), Repository: func() string { return dir }})
 	if text, failed := call(t, keeper, map[string]any{"action": "snapshots"}); !failed || !strings.Contains(text, "wrong 3 times") {
@@ -212,9 +184,7 @@ func TestKeepingFilesNeverLetsTheBackupsGrowWithoutEnd(t *testing.T) {
 	settings := map[string]string{backups.SettingKeepAll: "0s", backups.SettingKeepDaily: "0s"}
 	keeper := backups.NewKeeper(backups.Deps{Default: filepath.Join(t.TempDir(), "backups"), Setting: func(key string) string { return settings[key] }})
 	for i := range 5 {
-		if err := os.WriteFile(conf, []byte(strings.Repeat("x", i+1)), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(conf, []byte(strings.Repeat("x", i+1)), 0o600))
 		if _, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, "echo y > '"+filepath.ToSlash(conf)+"'", "test", nil); err != nil {
 			t.Fatal(err)
 		}

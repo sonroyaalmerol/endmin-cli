@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/filesystem"
@@ -16,20 +18,12 @@ import (
 func TestKeepJoinsACloseErrorToTheErrorThatStoppedIt(t *testing.T) {
 	dir := t.TempDir()
 	conf := filepath.Join(dir, "app.conf")
-	if err := os.WriteFile(conf, []byte("port=80\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(conf, []byte("port=80\n"), 0o600))
 	repoDir := filepath.Join(t.TempDir(), "backups")
 	repo, err := backup.Init(t.Context(), &filesystem.Local{}, filepath.ToSlash(repoDir), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := repo.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "index", strings.Repeat("0", 64)), []byte("not a sealed index"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, repo.Close())
+	must.OK(t, os.WriteFile(filepath.Join(repoDir, "index", strings.Repeat("0", 64)), []byte("not a sealed index"), 0o600))
 	closeErr := errors.New("the files could not be closed")
 	keeper := NewKeeper(Deps{Default: repoDir})
 	keeper.openFiles = func(context.Context, remote.Target, bool) (place, error) {
@@ -47,9 +41,7 @@ func TestKeepJoinsACloseErrorToTheErrorThatStoppedIt(t *testing.T) {
 func TestKeepNotesACloseErrorOnASuccessfulBackup(t *testing.T) {
 	dir := t.TempDir()
 	conf := filepath.Join(dir, "app.conf")
-	if err := os.WriteFile(conf, []byte("port=80\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(conf, []byte("port=80\n"), 0o600))
 	closeErr := errors.New("the files could not be closed")
 	keeper := NewKeeper(Deps{Default: filepath.Join(t.TempDir(), "backups")})
 	keeper.openFiles = func(context.Context, remote.Target, bool) (place, error) {
@@ -67,9 +59,7 @@ func TestKeepNotesACloseErrorOnASuccessfulBackup(t *testing.T) {
 func TestKeepHoldsTheKeeperLockWhileTheBackupRuns(t *testing.T) {
 	dir := t.TempDir()
 	conf := filepath.Join(dir, "app.conf")
-	if err := os.WriteFile(conf, []byte("port=80\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(conf, []byte("port=80\n"), 0o600))
 	keeper := NewKeeper(Deps{Default: filepath.Join(t.TempDir(), "backups")})
 	held := false
 	_, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, "echo y > '"+filepath.ToSlash(conf)+"'", "test", func(string) {
@@ -79,9 +69,7 @@ func TestKeepHoldsTheKeeperLockWhileTheBackupRuns(t *testing.T) {
 		}
 		held = true
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !held {
 		t.Fatal("the backup ran without holding the keeper lock, so another Keep could use the repository at the same time")
 	}

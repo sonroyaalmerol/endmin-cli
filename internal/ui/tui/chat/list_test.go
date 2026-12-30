@@ -3,6 +3,8 @@ package chat
 import (
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 type probe struct {
@@ -73,15 +75,11 @@ func TestDropRangeClampsTheBounds(t *testing.T) {
 	if dropped := l.DropRange(10, 2); dropped != nil {
 		t.Fatalf("dropped = %v, want nil", dropped)
 	}
-	if l.Len() != 1 {
-		t.Fatalf("len = %d", l.Len())
-	}
+	must.Equal(t, l.Len(), 1)
 	if dropped := l.DropRange(0, 99); len(dropped) != 1 {
 		t.Fatalf("dropped = %v, want the clamped tail", dropped)
 	}
-	if l.Len() != 0 {
-		t.Fatalf("len = %d", l.Len())
-	}
+	must.Equal(t, l.Len(), 0)
 }
 
 func TestTruncateKeepsHead(t *testing.T) {
@@ -114,9 +112,7 @@ func TestRenderJoinsItems(t *testing.T) {
 	l.Append(newProbe("a", "one"))
 	l.Append(newProbe("b", "two"))
 	l.Append(newProbe("c", ""))
-	if got := l.Render(80); got != "one\n\ntwo" {
-		t.Fatalf("render = %q", got)
-	}
+	must.Equal(t, l.Render(80), "one\n\ntwo")
 }
 
 func TestZeroValueListWorks(t *testing.T) {
@@ -125,7 +121,5 @@ func TestZeroValueListWorks(t *testing.T) {
 	if l.Len() != 1 {
 		t.Fatal("append on the zero value failed")
 	}
-	if got := l.Render(80); got != "one" {
-		t.Fatalf("render = %q", got)
-	}
+	must.Equal(t, l.Render(80), "one")
 }

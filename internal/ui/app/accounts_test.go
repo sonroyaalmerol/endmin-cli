@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
@@ -13,9 +15,7 @@ import (
 func accountSlugs(t *testing.T, cfg *fakeConfig, provider string) []string {
 	t.Helper()
 	list, err := cfg.Accounts(provider)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	out := make([]string, 0, len(list))
 	for _, account := range list {
 		out = append(out, account.Slug)
@@ -86,9 +86,7 @@ func TestAccountPickerNamesDefaultWhenTheLabelDiffers(t *testing.T) {
 		}
 	})
 	h.do("/account", "zai")
-	if got := dialogOption(t, h.dialog(), "work").Detail; got != "default · …wxyz" {
-		t.Fatalf("named default row detail = %q, want default · …wxyz", got)
-	}
+	must.Equal(t, dialogOption(t, h.dialog(), "work").Detail, "default · …wxyz")
 	if got := dialogOption(t, h.dialog(), "work").Doc; got != "work@example.test · account work · default · connected" {
 		t.Fatalf("named default row doc = %q, want the default word after the named label", got)
 	}
@@ -101,9 +99,7 @@ func TestAccountCommandSwitchesDirectly(t *testing.T) {
 		cfg.seedAccount("zai", "default", "", true, true).seedAccount("zai", "work", "", true, false)
 	})
 	h.do("/account", "zai work")
-	if got := h.App.accountFor("zai"); got != "work" {
-		t.Fatalf("accountFor = %q, want work", got)
-	}
+	must.Equal(t, h.App.accountFor("zai"), "work")
 	if !slices.Contains(h.backend.accountCalls, [2]string{"zai", "work"}) {
 		t.Fatalf("use account calls = %v, want zai work", h.backend.accountCalls)
 	}
@@ -348,9 +344,7 @@ func TestModelPickerShowsAndSwitchesTheAccount(t *testing.T) {
 	if d := h.dialog(); d.Label != modelSelectorTitle {
 		t.Fatalf("dialog = %+v, want the model picker back", d)
 	}
-	if got := dialogOption(t, h.dialog(), "zai/glm").Detail; got != "account work" {
-		t.Fatalf("row detail = %q, want account work", got)
-	}
+	must.Equal(t, dialogOption(t, h.dialog(), "zai/glm").Detail, "account work")
 }
 
 func TestSettingsAccountsRowOpensThePickerAndReturns(t *testing.T) {
@@ -486,9 +480,7 @@ func TestAccountUpdateEventFollowsTheSessionChoice(t *testing.T) {
 	})
 	h.write("go")
 	h.happen(eventAccountUpdate, accountUpdateData{Provider: "zai", Account: "work", From: "default"})
-	if got := h.App.accountFor("zai"); got != "work" {
-		t.Fatalf("accountFor = %q, want work", got)
-	}
+	must.Equal(t, h.App.accountFor("zai"), "work")
 	if got := h.foot(); !strings.Contains(got, "· zai work (switched from default)") {
 		t.Fatalf("foot = %s, want the switched account named", got)
 	}

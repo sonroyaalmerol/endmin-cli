@@ -1,10 +1,6 @@
 package lint
 
 import (
-	"encoding/json"
-	"errors"
-	"io"
-	"os/exec"
 	"strings"
 	"testing"
 )
@@ -89,22 +85,8 @@ var allowed = map[string][]string{
 }
 
 func TestPackagesAreDescribedAndPointOneWay(t *testing.T) {
-	cmd := exec.Command("go", "list", "-json=ImportPath,Name,Doc,Imports,GoFiles", "./...")
-	cmd.Dir = "../.."
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for decoder := json.NewDecoder(strings.NewReader(string(out))); ; {
-		var pkg struct {
-			ImportPath, Name, Doc string
-			Imports, GoFiles      []string
-		}
-		if err := decoder.Decode(&pkg); errors.Is(err, io.EOF) {
-			break
-		} else if err != nil {
-			t.Fatal(err)
-		}
+	t.Parallel()
+	for _, pkg := range listModule(t).ours {
 		path := strings.TrimPrefix(pkg.ImportPath, module)
 		if len(pkg.GoFiles) == 0 || strings.Contains(path, "testdata") {
 			continue
@@ -121,15 +103,10 @@ func TestPackagesAreDescribedAndPointOneWay(t *testing.T) {
 }
 
 func TestLayersNamePackagesThatExist(t *testing.T) {
-	cmd := exec.Command("go", "list", "./...")
-	cmd.Dir = "../.."
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	t.Parallel()
 	pkgs := map[string]bool{}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		pkgs[strings.TrimPrefix(line, module)] = true
+	for _, pkg := range listModule(t).ours {
+		pkgs[strings.TrimPrefix(pkg.ImportPath, module)] = true
 	}
 	exists := func(name string) bool {
 		if pkgs[name] {

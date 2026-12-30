@@ -7,10 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
@@ -55,20 +56,14 @@ func runHelper(args []string) error {
 func sandboxHelperPath(t *testing.T, root string) string {
 	t.Helper()
 	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if runtime.GOOS != "windows" {
 		return executable
 	}
 	binary, err := os.ReadFile(executable)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	path := filepath.Join(root, "sandbox-helper.exe")
-	if err := os.WriteFile(path, binary, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, binary, 0o700))
 	return path
 }
 
@@ -78,24 +73,18 @@ func TestSandboxBoundaries(t *testing.T) {
 	}
 	parent := t.TempDir()
 	root := filepath.Join(parent, "project with spaces")
-	if err := os.Mkdir(root, 0700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(root, 0700))
 	helper := sandboxHelperPath(t, root)
 	for _, mode := range []string{"read-only", "workspace-write"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, err := sandbox.WithMode(t.Context(), root, mode)
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			if _, err := sandbox.CommandArgs(ctx, parent, []string{"test"}); err == nil {
 				t.Fatal("accepted working directory outside project")
 			}
 			run := func(args ...string) process.RunResult {
 				r, err := process.RunCommand(ctx, root, append([]string{helper, helperCommand}, args...), nil, 30*time.Second, 8192)
-				if err != nil {
-					t.Fatal(err)
-				}
+				must.OK(t, err)
 				return r
 			}
 			if r := run("ready"); r.Code != 0 || strings.TrimSpace(r.Stdout) != "ready" {
@@ -117,9 +106,7 @@ func TestSandboxBoundaries(t *testing.T) {
 				t.Fatal("outside file was created")
 			}
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			defer listener.Close()
 			r := run("dial", listener.Addr().String())
 			if r.Code == 0 || r.TimedOut {
@@ -135,12 +122,8 @@ func TestSandboxBoundaries(t *testing.T) {
 func TestReadOnlyWithoutSandboxLeavesCommandUnchanged(t *testing.T) {
 	argv := []string{"test", "value"}
 	args, err := sandbox.CommandArgs(sandbox.ReadOnly(t.Context()), "", argv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(args, argv) {
-		t.Fatalf("read-only without sandbox changed argv to %q, want %q", args, argv)
-	}
+	must.OK(t, err)
+	must.EqualSlices(t, args, argv)
 }
 
 func TestReadOnlySandboxAllowsWritesToTheNullDevice(t *testing.T) {
@@ -149,13 +132,9 @@ func TestReadOnlySandboxAllowsWritesToTheNullDevice(t *testing.T) {
 	}
 	root := t.TempDir()
 	ctx, err := sandbox.WithMode(t.Context(), root, "read-only")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	result, err := process.RunCommand(ctx, root, []string{sandboxHelperPath(t, root), helperCommand, "write", os.DevNull, "value"}, nil, 30*time.Second, 8192)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.Code != 0 {
 		t.Fatalf("write to the null device: %+v, want it allowed", result)
 	}
@@ -166,25 +145,17 @@ func TestReadOnlyDowngradesWorkspaceWrite(t *testing.T) {
 		t.Skip("unsupported OS")
 	}
 	root := filepath.Join(t.TempDir(), "project")
-	if err := os.Mkdir(root, 0700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(root, 0700))
 	helper := sandboxHelperPath(t, root)
 	ctx, err := sandbox.WithMode(t.Context(), root, "workspace-write")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	args, err := sandbox.CommandArgs(sandbox.ReadOnly(ctx), root, []string{"test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(args) < 3 || args[1] != "__endmin-sandbox" || args[2] != "read-only" {
 		t.Fatalf("read-only mode not passed to sandbox child: %q", args)
 	}
 	result, err := process.RunCommand(sandbox.ReadOnly(ctx), root, []string{helper, helperCommand, "write", "local", "value"}, nil, 30*time.Second, 8192)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if result.Code == 0 {
 		t.Fatalf("read-only sandbox allowed workspace write: %+v", result)
 	}

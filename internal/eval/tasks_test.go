@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -136,15 +138,15 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
 	for name, body := range files {
 		path := filepath.Join(dir, filepath.FromSlash(name))
-		testkit.Must(t, os.MkdirAll(filepath.Dir(path), 0o700))
-		testkit.Must(t, os.WriteFile(path, []byte(body), 0o600))
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		must.OK(t, os.WriteFile(path, []byte(body), 0o600))
 	}
 }
 
 func readFile(t *testing.T, dir, name string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
-	testkit.Must(t, err)
+	must.OK(t, err)
 	return string(data)
 }
 

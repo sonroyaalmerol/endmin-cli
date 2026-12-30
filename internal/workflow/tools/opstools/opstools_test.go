@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/targets"
@@ -31,9 +33,7 @@ func kitOver(host *targets.Host) (opstools.Kit, map[string]toolkit.Tool) {
 func call(t *testing.T, tool toolkit.Tool, params string) adapter.ToolResult {
 	t.Helper()
 	result, err := tool.Run(t.Context(), json.RawMessage(params), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return result
 }
 
@@ -89,9 +89,7 @@ func TestManualIsReadOnTheTargetAndRemembered(t *testing.T) {
 		t.Fatalf("missing program: %+v", missing)
 	}
 	none := call(t, tools[opstools.ManualName], `{"command":"ss","topic":"--bogus"}`)
-	if !strings.Contains(none.Text, "likely has no such flag") {
-		t.Fatalf("absent topic:\n%s", none.Text)
-	}
+	must.Contain(t, none.Text, "likely has no such flag")
 	if bad := call(t, tools[opstools.ManualName], `{"command":"ss;reboot now"}`); !bad.IsError || len(host.Commands()) != 3 {
 		t.Fatalf("an unsafe command name was accepted: %+v after %d commands", bad, len(host.Commands()))
 	}
@@ -99,9 +97,7 @@ func TestManualIsReadOnTheTargetAndRemembered(t *testing.T) {
 
 func TestTargetsListsConcreteSSHHosts(t *testing.T) {
 	config := filepath.Join(t.TempDir(), "config")
-	if err := os.WriteFile(config, []byte("Host web-1 web-2\n  User deploy\nHost *.internal !bastion\nHost db\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(config, []byte("Host web-1 web-2\n  User deploy\nHost *.internal !bastion\nHost db\n"), 0o600))
 	host := &targets.Host{}
 	kit := opstools.New(opstools.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), SSHConfig: config})
 	var targets toolkit.Tool
@@ -223,9 +219,7 @@ func TestExecReadsClusterAndNetworkState(t *testing.T) {
 		host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{} }}
 		_, tools := kitOver(host)
 		params, err := json.Marshal(map[string]string{"command": tc.command})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		got := call(t, tools[opstools.ExecName], string(params))
 		if got.IsError == tc.read || host.Ran(tc.command) != tc.read {
 			t.Errorf("%s: ran %t, want %t, result %+v", tc.command, host.Ran(tc.command), tc.read, got)

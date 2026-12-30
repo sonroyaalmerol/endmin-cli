@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
@@ -24,9 +26,7 @@ func TestAWholeWorkflowTaskIsRefusedOnceAndSingleGoesThrough(t *testing.T) {
 	}
 	run := func(params string) adapter.ToolResult {
 		res, err := tool.Run(t.Context(), json.RawMessage(params), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return res
 	}
 	if res := run(`{"task":"read the logs"}`); res.IsError || len(got) != 1 {

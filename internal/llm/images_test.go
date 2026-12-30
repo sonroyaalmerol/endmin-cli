@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -23,9 +25,7 @@ func pngOf(t *testing.T, w, h int) []byte {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	img.Set(1, 1, color.RGBA{R: 255, A: 255})
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, png.Encode(&buf, img))
 	return buf.Bytes()
 }
 
@@ -35,9 +35,7 @@ func TestImagesAreScaledDownForTheModel(t *testing.T) {
 		t.Fatalf("a small image changed: %v", err)
 	}
 	big, err := llm.PrepareImage(pngOf(t, 4000, 1000))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(big.Data))
 	if err != nil || cfg.Width != 1568 || cfg.Height != 392 {
 		t.Fatalf("scaled to %dx%d, %v", cfg.Width, cfg.Height, err)
@@ -61,9 +59,7 @@ func TestImagesGoOnTheWireOfBothDialects(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, err := json.Marshal(srv.call(0).Body["messages"])
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	wire := string(raw)
 	// The user's image goes with its text; the tool results stay text, and
 	// their images follow both of them in one user message.
@@ -110,21 +106,15 @@ func TestAModelThatCannotSeeGetsADescriptionWithContext(t *testing.T) {
 func mustJSON(t *testing.T, v any) string {
 	t.Helper()
 	data, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return string(data)
 }
 
 func TestReadFileShowsImages(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "shot.png"), pngOf(t, 10, 10), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "shot.png"), pngOf(t, 10, 10), 0o600))
 	tools, err := toolloop.WorkspaceTools(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, tool := range tools {
 		if tool.Name != toolloop.ReadFileToolName {
 			continue

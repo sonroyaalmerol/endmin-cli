@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
@@ -48,9 +50,7 @@ func TestContractsServeTheStagesAndWorkerBriefs(t *testing.T) {
 func render(t *testing.T, source *prompt.Source) string {
 	t.Helper()
 	text, err := source.Render()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return text
 }
 
@@ -67,8 +67,6 @@ func TestPerformanceGuidanceReachesEachCodingRole(t *testing.T) {
 	}
 	execution := render(t, workflow.Stages[workflow.StageExecute].Contract)
 	for _, want := range []string{"measure", "size", "before/after", "release builds"} {
-		if !strings.Contains(execution, want) {
-			t.Fatalf("execution instructions missing %q", want)
-		}
+		must.Contain(t, execution, want)
 	}
 }

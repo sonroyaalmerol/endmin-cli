@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/rfc"
 )
 
@@ -98,9 +100,7 @@ func TestADayOldIndexIsAskedForAgainAndAStaleOneStillServes(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := time.Now().Add(-25 * time.Hour)
-	if err := os.Chtimes(filepath.Join(dir, "rfc-index.xml"), old, old); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Chtimes(filepath.Join(dir, "rfc-index.xml"), old, old))
 	if _, err := rfc.NewLibrary(dir, url).Index(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -112,9 +112,7 @@ func TestADayOldIndexIsAskedForAgainAndAStaleOneStillServes(t *testing.T) {
 		t.Fatalf("an unchanged index was not marked as fresh: %v %v", info.ModTime(), err)
 	}
 
-	if err := os.Chtimes(filepath.Join(dir, "rfc-index.xml"), old, old); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Chtimes(filepath.Join(dir, "rfc-index.xml"), old, old))
 	s.mu.Lock()
 	s.down = true
 	s.mu.Unlock()

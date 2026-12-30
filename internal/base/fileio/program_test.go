@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
@@ -18,9 +20,7 @@ func TestIsProgram(t *testing.T) {
 		"script": {"#!/bin/sh\n", false}, "empty": {"", false}, "short": {"M", false},
 	} {
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(want.text), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(path, []byte(want.text), 0o700))
 		if got := fileio.IsProgram(path); got != want.program {
 			t.Errorf("IsProgram(%s) = %v", name, got)
 		}

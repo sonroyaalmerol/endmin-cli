@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
@@ -13,17 +15,11 @@ var sink []byte
 func TestValueFrameMatchesFrameForPushes(t *testing.T) {
 	changes := Changes{Seq: 7, Patches: []view.Patch{{Op: view.Grow, ID: "title", Text: "hello"}}, Run: "run-1"}
 	changesRaw, err := Marshal(changes)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	bytesRaw, err := Marshal([]byte{1, 2, 3})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	emptyRaw, err := Marshal([]byte{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	cases := []struct {
 		name  string
 		value ValueFrame
@@ -53,9 +49,7 @@ func TestValueFrameMatchesFrameForPushes(t *testing.T) {
 func TestValueFrameMatchesFrameForReplies(t *testing.T) {
 	hello := HelloResult{Version: 2, Build: "dev", AgentDir: "/home/user/.endmin", Home: "/home/user", Local: true, Runs: 3, Web: "http://127.0.0.1:8080", Tailnet: &Tailnet{Up: true, Name: "box", URL: "https://box.tailnet"}}
 	helloRaw, err := Marshal(hello)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	fail := Fail(ErrDisconnected)
 	cases := []struct {
 		name  string
@@ -106,13 +100,9 @@ func TestValueFrameTypedNilResultEncodesNull(t *testing.T) {
 func TestValueFrameDecodesPushPayload(t *testing.T) {
 	changes := Changes{Seq: 7, Patches: []view.Patch{{Op: view.Grow, ID: "title", Text: "hello"}}, Run: "run-1"}
 	encoded, err := Marshal(ValueFrame{Push: PushScreen, Key: "s", Data: changes})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var frame Frame
-	if err := Unmarshal(encoded, &frame); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, Unmarshal(encoded, &frame))
 	if frame.Push != PushScreen || frame.Key != "s" {
 		t.Fatalf("decoded push = %q on %q, want %q on s", frame.Push, frame.Key, PushScreen)
 	}
@@ -128,16 +118,10 @@ func TestValueFrameDecodesPushPayload(t *testing.T) {
 func TestValueFrameDecodesReplyResult(t *testing.T) {
 	hello := HelloResult{Version: 2, Build: "dev", AgentDir: "/home/user/.endmin", Home: "/home/user", Local: true, Runs: 3, Web: "http://127.0.0.1:8080", Tailnet: &Tailnet{Up: true, Name: "box", URL: "https://box.tailnet"}}
 	encoded, err := Marshal(ValueFrame{ID: 1, Result: hello})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var frame Frame
-	if err := Unmarshal(encoded, &frame); err != nil {
-		t.Fatal(err)
-	}
-	if frame.ID != 1 {
-		t.Fatalf("decoded ID = %d, want 1", frame.ID)
-	}
+	must.OK(t, Unmarshal(encoded, &frame))
+	must.Equal(t, frame.ID, 1)
 	var got HelloResult
 	if err := Unmarshal(frame.Result, &got); err != nil {
 		t.Fatalf("decode Result: %v", err)
@@ -150,13 +134,9 @@ func TestValueFrameDecodesReplyResult(t *testing.T) {
 func TestValueFrameDecodesRequestParams(t *testing.T) {
 	params := HelloParams{Version: Version, Client: "tui"}
 	encoded, err := Marshal(ValueFrame{ID: 2, Method: Hello, Params: params})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var frame Frame
-	if err := Unmarshal(encoded, &frame); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, Unmarshal(encoded, &frame))
 	if frame.ID != 2 || frame.Method != Hello {
 		t.Fatalf("decoded request = id %d method %q, want id 2 method %q", frame.ID, frame.Method, Hello)
 	}
@@ -164,9 +144,7 @@ func TestValueFrameDecodesRequestParams(t *testing.T) {
 	if err := Unmarshal(frame.Params, &got); err != nil {
 		t.Fatalf("decode Params: %v", err)
 	}
-	if got != params {
-		t.Fatalf("decoded params = %+v, want %+v", got, params)
-	}
+	must.Equal(t, got, params)
 }
 
 func BenchmarkFrameEncodePush(b *testing.B) {
@@ -174,9 +152,7 @@ func BenchmarkFrameEncodePush(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		line, err := Marshal(ValueFrame{Push: PushScreen, Key: "s", Data: changes})
-		if err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, err)
 		sink = line
 	}
 }
@@ -186,9 +162,7 @@ func BenchmarkFrameEncodeReply(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		line, err := Marshal(ValueFrame{ID: 1, Result: hello})
-		if err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, err)
 		sink = line
 	}
 }

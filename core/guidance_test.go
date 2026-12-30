@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/guide"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -21,16 +23,10 @@ func TestTheUsersGuidanceReachesThePrimaryModel(t *testing.T) {
 		atHome(opts)
 		opts.HasUI = true
 		opts.Events = func(event HostEvent) { answers.sink(event); log.sink(event) }
-		if err := os.WriteFile(filepath.Join(opts.Cwd, "AGENTS.md"), []byte("Indent with tabs."), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(opts.Cwd, "AGENTS.md"), []byte("Indent with tabs."), 0o600))
 		skill := filepath.Join(opts.AgentDir, "skills", "greet", "SKILL.md")
-		if err := os.MkdirAll(filepath.Dir(skill), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(skill, []byte("---\nname: greet\ndescription: Greets people\n---\nSay hello warmly.\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(skill), 0o700))
+		must.OK(t, os.WriteFile(skill, []byte("---\nname: greet\ndescription: Greets people\n---\nSay hello warmly.\n"), 0o600))
 	})
 	answers.mu.Lock()
 	answers.host = f.host
@@ -47,9 +43,7 @@ func TestTheUsersGuidanceReachesThePrimaryModel(t *testing.T) {
 		t.Fatalf("before the user answered, the session prompt was:\n%s", first)
 	}
 
-	if err := f.host.Start("greet the team"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Start("greet the team"))
 	testkit.WaitFor(t, 5*time.Second, func() bool { return len(f.fake.Prompts()) == 1 }, "the first turn")
 	if sent := f.fake.Prompts()[0].Prompt[0].Text; !strings.Contains(sent, "Potential matches for this task: greet") || strings.Contains(sent, "Say hello warmly.") {
 		t.Fatalf("expected a suggestion without the body, got %q", sent)
@@ -62,9 +56,7 @@ func TestTheUsersGuidanceReachesThePrimaryModel(t *testing.T) {
 		t.Fatalf("after yes, the session prompt was:\n%s", last)
 	}
 
-	if err := f.host.Input(t.Context(), "/greet Ana", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/greet Ana", DeliverAsFollowUp))
 	testkit.WaitFor(t, 5*time.Second, func() bool { return len(f.fake.Prompts()) == 2 }, "the skill's turn")
 	sent := f.fake.Prompts()[1].Prompt[0].Text
 	if !strings.Contains(sent, "Say hello warmly.") || !strings.HasSuffix(sent, "Ana") {

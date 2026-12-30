@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/contract"
 )
@@ -538,22 +540,16 @@ func BenchmarkValidate(b *testing.B) {
 	value := []byte(`{"verdict":"changes","findings":[{"path":"a.go","line":3,"problem":"bug"},{"path":"b.go","line":9,"problem":"race"}]}`)
 	b.ReportAllocs()
 	for b.Loop() {
-		if err := schema.Validate(value); err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, schema.Validate(value))
 	}
 }
 
 func TestReferencesStayInsideTheSchema(t *testing.T) {
 	t.Chdir(t.TempDir())
-	if err := os.WriteFile("other.json", []byte("true"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile("other.json", []byte("true"), 0600))
 	for _, ref := range []string{"#/$defs/foo", "other.json"} {
 		s, err := contract.Parse([]byte(fmt.Sprintf(`{"$defs":{"foo":{"type":"string"}},"$ref":%q}`, ref)))
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if err := s.Compile(); (err == nil) != (ref == "#/$defs/foo") {
 			t.Errorf("reference %q: %v", ref, err)
 		}

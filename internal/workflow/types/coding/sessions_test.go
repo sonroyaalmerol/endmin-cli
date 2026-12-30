@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -23,11 +25,9 @@ import (
 func TestGuardrails_WorkflowManualCommand(t *testing.T) {
 	e := newEnv(t)
 	e.engine.OnSessionStart(e.ctx)
-	must(t, e.engine.RunCommand(e.ctx, "workflow", "  Manual task  "))
+	must.OK(t, e.engine.RunCommand(e.ctx, "workflow", "  Manual task  "))
 	id := e.runID()
-	if got := e.readFile(filepath.Join(e.store.RunDir(id), "task.md")); got != "Manual task\n" {
-		t.Fatalf("task.md = %q", got)
-	}
+	must.Equal(t, e.readFile(filepath.Join(e.store.RunDir(id), "task.md")), "Manual task\n")
 	if _, err := e.store.Stat(filepath.Join(e.store.RunDir(id), workflow.Stages[0].Folder, "output", workflow.Stages[0].Artifact)); !os.IsNotExist(err) {
 		t.Fatalf("a Research entry must not seed an artifact: %v", err)
 	}
@@ -38,7 +38,7 @@ func TestGuardrails_WorkflowHandoffAdvance(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
 	researchSession := e.fake.SessionID()
-	must(t, e.engine.RunCommand(e.ctx, "workflow-next", "--auto"))
+	must.OK(t, e.engine.RunCommand(e.ctx, "workflow-next", "--auto"))
 	e.expectNotify("warning", "Cannot advance the workflow: This stage has not saved a handoff yet")
 
 	res := e.handoff("# Findings", "advance")
@@ -46,9 +46,7 @@ func TestGuardrails_WorkflowHandoffAdvance(t *testing.T) {
 	if res.Text != want || !res.Terminate || res.IsError {
 		t.Fatalf("handoff = %+v, want %q", res, want)
 	}
-	if got := e.readFile(e.store.ArtifactPath(id, 0)); got != handoffMarkdown(t, workflow.StageResearch, "# Findings")+"\n" {
-		t.Fatalf("research.md = %q", got)
-	}
+	must.Equal(t, e.readFile(e.store.ArtifactPath(id, 0)), handoffMarkdown(t, workflow.StageResearch, "# Findings")+"\n")
 	if st := e.readState(id); st.Outcome != workflow.OutcomeAdvance {
 		t.Fatalf("outcome = %q, want advance", st.Outcome)
 	}
@@ -62,9 +60,7 @@ func TestGuardrails_WorkflowHandoffAdvance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("advance.lock must be released: %v", err)
 	}
-	if err := release(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, release())
 	e.beginStage()
 	if marker := e.marker(); marker.Stage != workflow.StagePlan {
 		t.Fatalf("marker = %+v, want Plan", marker)
@@ -82,7 +78,7 @@ func TestGuardrails_WorkflowHandoffAdvance(t *testing.T) {
 	}
 	e.expectStatus("Endmin " + id + ": Execute")
 	e.expectActive("read", "run_program", "edit", "write", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker")
-	must(t, os.WriteFile(filepath.Join(e.project, "changed.go"), []byte("package retry\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "changed.go"), []byte("package retry\n"), 0o600))
 	_, err = e.execute("workflow_handoff", `{"markdown":"# Executed","outcome":"done"}`)
 	expectError(t, err, workflow.ErrExecuteNeedsImplement)
 	e.handoff("# Blocked on purpose", "blocked")
@@ -116,7 +112,7 @@ func TestGuardrails_WorkflowHandoffFinishAndFollowUp(t *testing.T) {
 	e.expectActive("read", "run_program", "edit", "write", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker")
 
 	e.fake.SetIdle(true)
-	must(t, e.engine.RunCommand(e.ctx, "workflow", "Fix the remaining flaky test"))
+	must.OK(t, e.engine.RunCommand(e.ctx, "workflow", "Fix the remaining flaky test"))
 	runs := e.runIDs()
 	if len(runs) != 2 {
 		t.Fatalf("runs = %v", runs)
@@ -126,9 +122,7 @@ func TestGuardrails_WorkflowHandoffFinishAndFollowUp(t *testing.T) {
 		next = runs[1]
 	}
 	root := e.store.RunDir(next)
-	if got := e.readFile(filepath.Join(root, "task.md")); got != "Fix the remaining flaky test\n" {
-		t.Fatalf("task.md = %q", got)
-	}
+	must.Equal(t, e.readFile(filepath.Join(root, "task.md")), "Fix the remaining flaky test\n")
 	if _, err := e.store.Stat(filepath.Join(root, "prior.md")); !os.IsNotExist(err) {
 		t.Fatalf("a follow-up run must not copy a prior handoff into the run: %v", err)
 	}
@@ -206,13 +200,11 @@ func TestGuardrails_WorkflowHandoffRecoverAndEscalate(t *testing.T) {
 	e.expectActive("read", "discover_worker", "workflow_handoff", "workflow_control")
 
 	res, err := e.execute("workflow_control", `{"action":"jump","stage":"execute","brief":"Findings: use approach B"}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.Text != "Switching to Execute when this turn settles. Stop now." || !res.Terminate {
 		t.Fatalf("jump = %+v", res)
 	}
-	if got := e.readFile(e.store.ArtifactPath(id, 2)); got != "Findings: use approach B\n" {
-		t.Fatalf("plan.md seed = %q", got)
-	}
+	must.Equal(t, e.readFile(e.store.ArtifactPath(id, 2)), "Findings: use approach B\n")
 	if st := e.readState(id); st.Jump == nil || *st.Jump != workflow.StageExecute {
 		t.Fatalf("jump = %v, want 3", st.Jump)
 	}
@@ -225,9 +217,9 @@ func TestGuardrails_WorkflowHandoffRecoverAndEscalate(t *testing.T) {
 	e.beginStage()
 	e.expectStatus("Endmin " + id + ": Execute")
 	e.expectActive("read", "run_program", "edit", "write", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker")
-	must(t, os.WriteFile(filepath.Join(e.project, "progress.go"), []byte("package progress\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "progress.go"), []byte("package progress\n"), 0o600))
 	_, err = e.store.WriteNote(id, "touched.txt", "progress.go\n")
-	must(t, err)
+	must.OK(t, err)
 
 	e.handoff("# Blocked again", "blocked")
 	e.nextAuto()
@@ -242,7 +234,7 @@ func TestGuardrails_WorkflowHandoffRecoverAndEscalate(t *testing.T) {
 	e.beginStage()
 
 	_, err = e.execute("workflow_control", `{"action":"jump","stage":"execute","brief":"Findings: approach C"}`)
-	must(t, err)
+	must.OK(t, err)
 	e.nextAuto()
 	e.beginStage()
 	e.handoff("# Blocked thrice", "blocked")
@@ -262,7 +254,7 @@ func TestGuardrails_WorkflowHandoffRecoverAndEscalate(t *testing.T) {
 		t.Fatalf("overrides.md = %q", got)
 	}
 	e.expectMessage("/workflow-next", true)
-	must(t, e.engine.RunCommand(e.ctx, "workflow-next", ""))
+	must.OK(t, e.engine.RunCommand(e.ctx, "workflow-next", ""))
 	if got := e.readFile(filepath.Join(e.store.RunDir(id), "recovery-3.md")); !strings.HasPrefix(got, handoffMarkdown(t, workflow.StageExecute, "# Blocked thrice")+"\n\n## Run record at this recovery\n") {
 		t.Fatalf("recovery-3.md = %q", got)
 	}
@@ -282,7 +274,7 @@ func TestGuardrails_TheNextMessageEndsAPause(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
 	_, err := e.execute("workflow_control", `{"action":"pause"}`)
-	must(t, err)
+	must.OK(t, err)
 	e.say("what did you find so far?")
 	if st := e.readState(id); !st.Paused {
 		t.Fatalf("a message before the stage ends must keep the pause: %+v", st)
@@ -302,7 +294,7 @@ func TestGuardrails_TheNextMessageEndsAPause(t *testing.T) {
 		t.Fatalf("overrides.md = %q", got)
 	}
 	e.expectMessage("/workflow-next --auto", true)
-	must(t, e.engine.RunCommand(e.ctx, "workflow-next", "--auto"))
+	must.OK(t, e.engine.RunCommand(e.ctx, "workflow-next", "--auto"))
 	st := e.readState(id)
 	if st.Paused || st.Stage != workflow.StagePlan {
 		t.Fatalf("the message must apply the saved outcome: %+v", st)
@@ -315,7 +307,7 @@ func TestGuardrails_AdvanceLockContention(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
 	release, err := e.store.AcquireAdvanceLock(id)
-	must(t, err)
+	must.OK(t, err)
 	session := e.fake.SessionID()
 	e.advanceWithReceipt("advance")
 	e.nextAuto()
@@ -328,8 +320,8 @@ func TestGuardrails_AdvanceLockContention(t *testing.T) {
 	if st := e.readState(id); st.Stage != workflow.StageResearch {
 		t.Fatalf("state = %+v", st)
 	}
-	must(t, release())
-	must(t, e.engine.RunCommand(e.ctx, "workflow-next", "--auto"))
+	must.OK(t, release())
+	must.OK(t, e.engine.RunCommand(e.ctx, "workflow-next", "--auto"))
 	e.beginStage()
 	if marker := e.marker(); marker.Stage != workflow.StagePlan {
 		t.Fatalf("marker = %+v, want Plan after the lock is released", marker)
@@ -348,7 +340,7 @@ func TestGuardrails_WorkflowControl(t *testing.T) {
 
 	statuses, toolSets := len(e.fake.Statuses), len(e.fake.ActiveToolsLog)
 	res, err := e.execute("workflow_control", `{"action":"pause"}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.Text != "The workflow will pause after Research." || res.Terminate {
 		t.Fatalf("pause = %+v", res)
 	}
@@ -356,7 +348,7 @@ func TestGuardrails_WorkflowControl(t *testing.T) {
 		t.Fatalf("state after pause = %+v", st)
 	}
 	res, err = e.execute("workflow_control", `{"action":"resume"}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.Text != "Resumed; finish this stage normally." || res.Terminate {
 		t.Fatalf("resume = %+v", res)
 	}
@@ -364,20 +356,18 @@ func TestGuardrails_WorkflowControl(t *testing.T) {
 		t.Fatalf("state after resume = %+v", st)
 	}
 	res, err = e.execute("workflow_control", `{"action":"resume"}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.Text != "Resumed; finish this stage normally." || res.Terminate {
 		t.Fatalf("a second resume = %+v", res)
 	}
 	if len(e.fake.Statuses) != statuses || len(e.fake.ActiveToolsLog) != toolSets {
 		t.Fatalf("the pause and resume actions must not touch the status or tools: %+v %+v", e.fake.Statuses[statuses:], e.fake.ActiveToolsLog[toolSets:])
 	}
-	if got := e.fake.Statuses[len(e.fake.Statuses)-1].Text; got != "Endmin "+id+": Research" {
-		t.Fatalf("status = %q", got)
-	}
+	must.Equal(t, e.fake.Statuses[len(e.fake.Statuses)-1].Text, "Endmin "+id+": Research")
 
 	e.advanceWithReceipt("advance")
 	res, err = e.execute("workflow_control", `{"action":"resume"}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.Text != "Resuming; endmin continues when this turn settles. Stop now." || !res.Terminate {
 		t.Fatalf("resume with outcome = %+v", res)
 	}
@@ -388,13 +378,11 @@ func TestGuardrails_WorkflowControl(t *testing.T) {
 	}
 
 	res, err = e.execute("workflow_control", `{"action":"jump","stage":"research","brief":"Redo with focus"}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.Text != "Switching to Research when this turn settles. Stop now." || !res.Terminate {
 		t.Fatalf("jump back = %+v", res)
 	}
-	if got := e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.Stages[workflow.StageResearch]))); got != "- Redo with focus\n" {
-		t.Fatalf("redo note = %q", got)
-	}
+	must.Equal(t, e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.Stages[workflow.StageResearch]))), "- Redo with focus\n")
 	if st := e.readState(id); st.Jump == nil || *st.Jump != workflow.StageResearch {
 		t.Fatalf("jump = %v, want 0", st.Jump)
 	}
@@ -406,7 +394,7 @@ func TestGuardrails_WorkflowControl(t *testing.T) {
 	}
 
 	res, err = e.execute("workflow_control", `{"action":"stop"}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.Text != "Workflow stopped. All tools are available again; continue the conversation normally." || res.Terminate || res.IsError {
 		t.Fatalf("stop = %+v", res)
 	}
@@ -432,7 +420,7 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	runDir := e.store.RunDir(id)
 	researchFile := e.store.ArtifactPath(id, 0)
-	must(t, e.store.WriteFile(researchFile, []byte("findings\n"), 0o600))
+	must.OK(t, e.store.WriteFile(researchFile, []byte("findings\n"), 0o600))
 	call := func(tool string, input map[string]any) (*workflow.Block, map[string]any) {
 		t.Helper()
 		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: tool, Input: input})
@@ -461,7 +449,7 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	expectBlock("read", map[string]any{"path": filepath.Join(runDir, "cwd.txt")}, workflow.ErrReadRunBookkeeping)
 	outsideDir := t.TempDir()
 	outsideFile := filepath.Join(outsideDir, "notes.md")
-	must(t, os.WriteFile(outsideFile, []byte("notes\n"), 0o600))
+	must.OK(t, os.WriteFile(outsideFile, []byte("notes\n"), 0o600))
 	expectPass("read", map[string]any{"path": outsideFile})
 	expectPass("web_search", map[string]any{"query": "go 1.26 release notes"})
 	expectPass("fetch_content", map[string]any{"url": "https://example.com"})
@@ -607,7 +595,7 @@ func TestGuardrails_MissingHandoffRepairsOnceWithoutNewCall(t *testing.T) {
 		t.Fatalf("the next turn must apply the saved outcome, not repair: %+v", e.messages()[base:])
 	}
 
-	must(t, e.engine.RunCommand(e.ctx, "workflow-next", "--auto"))
+	must.OK(t, e.engine.RunCommand(e.ctx, "workflow-next", "--auto"))
 	e.beginStage()
 	base = len(e.messages())
 	e.fake.SetLastAssistantStop("stop")
@@ -621,16 +609,16 @@ func TestGuardrails_MissingHandoffRepairsOnceWithoutNewCall(t *testing.T) {
 
 func TestGuardrails_WorkflowBeginInherit(t *testing.T) {
 	e := newEnv(t)
-	must(t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
+	must.OK(t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
 	if len(e.messages()) != 0 {
 		t.Fatalf("no marker, no kickoff: %+v", e.messages())
 	}
 	e.fake.SetCurrentModel(&spec.Current{Provider: "zai", ID: "glm-5.4", Thinking: "high"})
 	e.settle()
-	must(t, e.engine.RunCommand(e.ctx, "workflow", "Manual task"))
+	must.OK(t, e.engine.RunCommand(e.ctx, "workflow", "Manual task"))
 	id := e.runID()
 	e.fake.SetCurrentModel(&spec.Current{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"})
-	must(t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
+	must.OK(t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
 	if len(e.fake.SetModels) != 1 || e.fake.SetModels[0] != (spec.ModelRef{Provider: "zai", ID: "glm-5.4"}) {
 		t.Fatalf("setModel calls = %+v", e.fake.SetModels)
 	}
@@ -647,12 +635,12 @@ func TestGuardrails_WorkflowBeginInherit(t *testing.T) {
 		t.Fatalf("kickoff = %q\nwant %q", got, want)
 	}
 
-	must(t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
+	must.OK(t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
 	if len(e.fake.SetModels) != 1 {
 		t.Fatalf("a started stage must not inherit again: %+v", e.fake.SetModels)
 	}
 	e.fake.SetSessionID("session-other")
-	must(t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
+	must.OK(t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
 	e.expectNotify("warning", "Could not start stage: This stage session is closed. Resume the current workflow stage instead.")
 	e.fake.SetSessionID(id)
 }
@@ -661,7 +649,7 @@ func TestGuardrails_WorkflowBeginFailures(t *testing.T) {
 	t.Run("inherit fails", func(t *testing.T) {
 		e := newEnv(t)
 		e.settle()
-		must(t, e.engine.RunCommand(e.ctx, "workflow", "Manual task"))
+		must.OK(t, e.engine.RunCommand(e.ctx, "workflow", "Manual task"))
 		e.fake.FindFn = func(provider, id string) (spec.ModelRef, bool) {
 			if provider == "zai" {
 				return spec.ModelRef{}, false
@@ -669,7 +657,7 @@ func TestGuardrails_WorkflowBeginFailures(t *testing.T) {
 			return spec.ModelRef{Provider: provider, ID: id}, true
 		}
 		e.fake.SetCurrentModel(&spec.Current{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"})
-		must(t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
+		must.OK(t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
 		e.expectNotify("warning", "Could not inherit zai/glm-5.4. No prompt was sent. Choose a model with /model; your next message starts the stage.")
 		if len(e.fake.Messages) != 1 {
 			t.Fatalf("no kickoff may be sent: %+v", e.messages())
@@ -678,8 +666,8 @@ func TestGuardrails_WorkflowBeginFailures(t *testing.T) {
 	t.Run("no primary model", func(t *testing.T) {
 		e := newEnv(t)
 		e.fake.SetCurrentModel(nil)
-		must(t, e.engine.RunCommand(e.ctx, "workflow", "Manual task"))
-		must(t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
+		must.OK(t, e.engine.RunCommand(e.ctx, "workflow", "Manual task"))
+		must.OK(t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
 		e.expectNotify("warning", "No primary model is selected. Choose a model with /model; your next message starts the stage.")
 		if len(e.fake.Messages) != 1 || len(e.fake.CustomEntries(workflow.StageStartedType)) != 0 {
 			t.Fatalf("no kickoff or started entry without a model: %+v", e.messages())
@@ -700,10 +688,8 @@ func TestGuardrails_WorkflowBeginFailures(t *testing.T) {
 		if got := e.readFile(filepath.Join(e.store.RunDir(e.runID()), "overrides.md")); !isOverride(got, "Research", "Prefer approach B") {
 			t.Fatalf("overrides.md = %q", got)
 		}
-		must(t, e.engine.RunCommand(e.ctx, "workflow-begin", ""))
-		if kickoff := e.lastMessage().Text; !strings.Contains(kickoff, workflow.KickoffOverridesFmt) {
-			t.Fatalf("the kickoff must carry the message: %q", kickoff)
-		}
+		must.OK(t, e.engine.RunCommand(e.ctx, "workflow-begin", ""))
+		must.Contain(t, e.lastMessage().Text, workflow.KickoffOverridesFmt)
 	})
 }
 
@@ -723,7 +709,7 @@ func TestGuardrails_NoManualResumeCommands(t *testing.T) {
 
 func TestGuardrails_CommandsOutsideStage(t *testing.T) {
 	e := newEnv(t)
-	must(t, e.engine.RunCommand(e.ctx, "workflow-next", ""))
+	must.OK(t, e.engine.RunCommand(e.ctx, "workflow-next", ""))
 	e.expectNotify("warning", "No workflow stage in this session.")
 	e.startResearch(startPrompt)
 	e.fake.SetSessionID("session-other")
@@ -741,7 +727,7 @@ func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {
 	e.runner.Reset()
 	params := `{"prompt":"Audit the retry logic","model":"gemini-4-hydrogen-low"}`
 	exhausted, err := e.execute("discover_worker", params)
-	must(t, err)
+	must.OK(t, err)
 	if !exhausted.IsError || !strings.HasPrefix(exhausted.Text, "No reviewer model is available right now (antigravity/gemini-4-hydrogen-low: quota exhausted)") {
 		t.Fatalf("exhausted = %+v", exhausted)
 	}
@@ -761,7 +747,7 @@ func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {
 		t.Fatalf("interactive input = %+v", res)
 	}
 	after, err := e.execute("discover_worker", params)
-	must(t, err)
+	must.OK(t, err)
 	if !after.IsError || !strings.HasPrefix(after.Text, "No reviewer model is available right now (antigravity/gemini-4-hydrogen-low: quota exhausted)") {
 		t.Fatalf("an interactive message must unlock the worker: %+v", after)
 	}
@@ -828,8 +814,8 @@ func TestGuardrails_ScoutSeparateRuns(t *testing.T) {
 	}
 
 	_, err := e.execute("workflow_control", `{"action":"stop"}`)
-	must(t, err)
-	must(t, e.engine.Start(e.ctx, adapter.Brief{Task: "Second research run"}))
+	must.OK(t, err)
+	must.OK(t, e.engine.Start(e.ctx, adapter.Brief{Task: "Second research run"}))
 	ids := e.runIDs()
 	if len(ids) != 2 {
 		t.Fatalf("runs = %v, want two", ids)
@@ -866,72 +852,6 @@ func TestGuardrails_ScoutPromptPersistsAcrossRuntimeReset(t *testing.T) {
 	}
 }
 
-func TestGuardrails_ScoutRepeatedFailureStopsDispatch(t *testing.T) {
-	e := newEnv(t)
-	id := e.startResearch(startPrompt)
-	call := func(prompt string) (*workflow.Block, map[string]any) {
-		t.Helper()
-		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": prompt}})
-	}
-	dispatch := func(prompt string) (adapter.ToolResult, error) {
-		t.Helper()
-		return e.engine.Execute(e.ctx, "discover_worker", "call-fail", json.RawMessage(fmt.Sprintf(`{"prompt":%q,"stage":"discover","runId":%q,"model":"missing-model"}`, prompt, id)), nil)
-	}
-	if blk, _ := call("Map the scheduler"); blk != nil {
-		t.Fatalf("first scout call = %+v", blk)
-	}
-	if res, err := dispatch("Map the scheduler"); err == nil && !res.IsError {
-		t.Fatalf("first failed dispatch = %+v %v, want an error", res, err)
-	}
-	if blk, _ := call("Map the router"); blk != nil {
-		t.Fatalf("second scout call = %+v", blk)
-	}
-	res, err := dispatch("Map the router")
-	if err == nil && !res.IsError {
-		t.Fatalf("second failed dispatch = %+v %v, want an error", res, err)
-	}
-	blk, mutated := call("Map the cache")
-	if blk == nil || !blk.Block || blk.Reason != workflow.ErrScoutStalled || mutated != nil {
-		t.Fatalf("scout call after a repeated failure = %+v %v, want block %q", blk, mutated, workflow.ErrScoutStalled)
-	}
-	res = e.handoff("# Blocked on scout failures", "blocked")
-	if res.IsError || !res.Terminate {
-		t.Fatalf("blocked handoff after repeated scout failures = %+v", res)
-	}
-	if st := e.readState(id); st.Outcome != workflow.OutcomeBlocked {
-		t.Fatalf("state after the blocked handoff = %+v", st)
-	}
-}
-
-func TestGuardrails_ScoutRepeatedReportStopsDispatch(t *testing.T) {
-	e := newEnv(t)
-	id := e.startResearch(startPrompt)
-	call := func(prompt string) (*workflow.Block, map[string]any) {
-		t.Helper()
-		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": prompt}})
-	}
-	dispatch := func(prompt string) (adapter.ToolResult, error) {
-		t.Helper()
-		return e.engine.Execute(e.ctx, "discover_worker", "call-report", json.RawMessage(fmt.Sprintf(`{"prompt":%q,"stage":"discover","runId":%q}`, prompt, id)), nil)
-	}
-	if blk, _ := call("Map the scheduler"); blk != nil {
-		t.Fatalf("first scout call = %+v", blk)
-	}
-	if res, err := dispatch("Map the scheduler"); err != nil || res.IsError {
-		t.Fatalf("first scout dispatch = %+v %v, want a report", res, err)
-	}
-	if blk, _ := call("Map the router"); blk != nil {
-		t.Fatalf("second scout call = %+v", blk)
-	}
-	if res, err := dispatch("Map the router"); err != nil || res.IsError {
-		t.Fatalf("second scout dispatch = %+v %v, want a report", res, err)
-	}
-	blk, mutated := call("Map the cache")
-	if blk == nil || !blk.Block || blk.Reason != workflow.ErrScoutStalled || mutated != nil {
-		t.Fatalf("scout call after a repeated report = %+v %v, want block %q", blk, mutated, workflow.ErrScoutStalled)
-	}
-}
-
 func TestGuardrails_ScoutStopResetsOnNewResearchPass(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
@@ -959,14 +879,14 @@ func TestGuardrails_ScoutStopResetsOnNewResearchPass(t *testing.T) {
 		t.Fatalf("scout call after a repeated failure = %+v", blk)
 	}
 	_, err := e.execute("workflow_control", `{"action":"jump","stage":"plan","brief":"Use approach B"}`)
-	must(t, err)
+	must.OK(t, err)
 	e.nextAuto()
 	e.beginStage()
 	if marker := e.marker(); marker.Stage != workflow.StagePlan {
 		t.Fatalf("marker = %+v, want Plan", marker)
 	}
 	_, err = e.execute("workflow_control", `{"action":"jump","stage":"research","brief":"Redo with focus"}`)
-	must(t, err)
+	must.OK(t, err)
 	e.nextAuto()
 	e.beginStage()
 	if marker := e.marker(); marker.Stage != workflow.StageResearch {
@@ -1066,13 +986,13 @@ func TestGuardrails_RefineStallsWhenItChangesNothing(t *testing.T) {
 	})
 	allowedToolCall(t, e, "implement_worker", map[string]any{"prompt": "Implement the change"}, id)
 	res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError {
 		t.Fatalf("implement pass = %+v", res)
 	}
 	allowedToolCall(t, e, "refine_worker", map[string]any{}, id)
 	res, err = e.execute("refine_worker", `{}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError {
 		t.Fatalf("refine pass = %+v", res)
 	}
@@ -1100,7 +1020,7 @@ func TestGuardrails_FailedRefinePassDoesNotStall(t *testing.T) {
 	})
 	allowedToolCall(t, e, "implement_worker", nil, id)
 	res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError {
 		t.Fatalf("implement pass = %+v", res)
 	}
@@ -1128,7 +1048,7 @@ func TestGuardrails_TwoFailedRefinePassesOnOneTreeStall(t *testing.T) {
 	})
 	allowedToolCall(t, e, "implement_worker", nil, id)
 	res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError {
 		t.Fatalf("implement pass = %+v", res)
 	}
@@ -1171,14 +1091,14 @@ func TestGuardrails_RefineStallsWhenItsTreeRepeats(t *testing.T) {
 	})
 	allowedToolCall(t, e, "implement_worker", map[string]any{"prompt": "Implement the change"}, id)
 	res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError {
 		t.Fatalf("implement pass = %+v", res)
 	}
 	for i := range 3 {
 		allowedToolCall(t, e, "refine_worker", map[string]any{}, id)
 		res, err = e.execute("refine_worker", `{}`)
-		must(t, err)
+		must.OK(t, err)
 		if res.IsError {
 			t.Fatalf("refine pass %d = %+v", i+1, res)
 		}
@@ -1214,18 +1134,18 @@ func TestGuardrails_VerificationReturnsChangesAfterANoOpRefine(t *testing.T) {
 	})
 	allowedToolCall(t, e, "implement_worker", nil, id)
 	res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError {
 		t.Fatalf("implement pass = %+v", res)
 	}
 	allowedToolCall(t, e, "refine_worker", nil, id)
 	res, err = e.execute("refine_worker", `{}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError {
 		t.Fatalf("refine pass = %+v", res)
 	}
 	res, err = e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: added the cache.")))
-	must(t, err)
+	must.OK(t, err)
 	if !res.IsError || !strings.Contains(res.Text, "found work left") || !strings.Contains(res.Text, "needs a key") {
 		t.Fatalf("done handoff = %+v, want the verification findings sent back for a fix", res)
 	}
@@ -1249,46 +1169,13 @@ func TestGuardrails_ImplementPassesKeepRunningWhileTheTreeChanges(t *testing.T) 
 	for i := range 25 {
 		allowedToolCall(t, e, "implement_worker", map[string]any{"prompt": "Implement the change"}, id)
 		res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`)
-		must(t, err)
+		must.OK(t, err)
 		if res.IsError {
 			t.Fatalf("implement pass %d = %+v", i+1, res)
 		}
 	}
 	if st := e.readState(id); st.ImplementCalls != 25 || st.Stalled != "" {
 		t.Fatalf("passes=%d stalled=%q, want 25 passes and no stall", st.ImplementCalls, st.Stalled)
-	}
-}
-
-func TestGuardrails_TwoFailedPassesOnOneTreeStall(t *testing.T) {
-	e := newEnv(t)
-	id := e.startResearch(startPrompt)
-	e.advanceTo(workflow.StageExecute)
-	call := func() (*workflow.Block, map[string]any) {
-		t.Helper()
-		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "implement_worker", Input: map[string]any{"prompt": "Implement the plan"}})
-	}
-	dispatch := func() (adapter.ToolResult, error) {
-		t.Helper()
-		return e.execute("implement_worker", fmt.Sprintf(`{"prompt":"Implement the plan","runId":%q}`, id))
-	}
-	e.set(func() { e.llmStatus = 418; e.agyFailure = &adapter.Result{Code: 1, Stderr: "refused"} })
-	for i := range 2 {
-		if blk, _ := call(); blk != nil {
-			t.Fatalf("implement call %d before the tree repeated = %+v", i+1, blk)
-		}
-		res, err := dispatch()
-		if err == nil && !res.IsError {
-			t.Fatalf("failed implement dispatch %d = %+v %v, want an error", i+1, res, err)
-		}
-	}
-	st := e.readState(id)
-	if st.ImplementCalls != 2 || st.Stalled != "the tree did not change" {
-		t.Fatalf("passes=%d stalled=%q, want two passes stalled on the unchanged tree", st.ImplementCalls, st.Stalled)
-	}
-	want := fmt.Sprintf(workflow.ErrImplementCapFmt, st.Stalled)
-	blk, mutated := call()
-	if blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
-		t.Fatalf("implement call after the repeated tree = %+v %v, want block %q", blk, mutated, want)
 	}
 }
 
@@ -1307,7 +1194,7 @@ func TestGuardrails_RepeatedFindingsStall(t *testing.T) {
 	for i := range 2 {
 		allowedToolCall(t, e, "implement_worker", map[string]any{"prompt": "Implement the change"}, id)
 		res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`)
-		must(t, err)
+		must.OK(t, err)
 		if res.IsError {
 			t.Fatalf("implement pass %d = %+v", i+1, res)
 		}
@@ -1356,7 +1243,7 @@ func TestGuardrails_ATreeRepeatedAfterAnotherStalls(t *testing.T) {
 	for i := range 3 {
 		allowedToolCall(t, e, "implement_worker", map[string]any{"prompt": "Implement the change"}, id)
 		res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`)
-		must(t, err)
+		must.OK(t, err)
 		if res.IsError {
 			t.Fatalf("implement pass %d = %+v", i+1, res)
 		}
@@ -1382,7 +1269,7 @@ func TestGuardrails_TheSameApprovedCallRepeatedStalls(t *testing.T) {
 	for i := range 2 {
 		allowedToolCall(t, e, "implement_worker", map[string]any{"prompt": "Implement the change"}, id)
 		res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`)
-		must(t, err)
+		must.OK(t, err)
 		if res.IsError {
 			t.Fatalf("implement pass %d = %+v", i+1, res)
 		}
@@ -1457,7 +1344,7 @@ func TestASmallChangeIsNotRefined(t *testing.T) {
 		e.nextAuto()
 		e.beginStage()
 	}
-	must(t, os.WriteFile(filepath.Join(e.project, "small.go"), []byte("package retry\n\nvar small = 1\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "small.go"), []byte("package retry\n\nvar small = 1\n"), 0o600))
 	res, err := e.execute("refine_worker", `{}`)
 	if err != nil || !strings.HasPrefix(res.Text, "Refinement skipped") {
 		t.Fatalf("refine_worker = %+v, %v; want it skipped for a three-line change", res, err)
@@ -1471,13 +1358,11 @@ func TestARedoNoteGoesOnceTheRedoneStageHandsOff(t *testing.T) {
 	e.nextAuto()
 	e.beginStage()
 	_, err := e.execute("workflow_control", `{"action":"jump","stage":"research","brief":"Look at the retry path too"}`)
-	must(t, err)
+	must.OK(t, err)
 	note := filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.Stages[workflow.StageResearch]))
 	e.nextAuto()
 	e.beginStage()
-	if got := e.readFile(note); !strings.Contains(got, "Look at the retry path too") {
-		t.Fatalf("redo note = %q", got)
-	}
+	must.Contain(t, e.readFile(note), "Look at the retry path too")
 	e.advanceWithReceipt("advance")
 	e.nextAuto()
 	if _, err := e.store.Stat(note); !os.IsNotExist(err) {
@@ -1494,11 +1379,11 @@ func TestGoingBackFromExecuteTellsTheStageWhatExecuteLeft(t *testing.T) {
 		e.nextAuto()
 		e.beginStage()
 	}
-	must(t, os.WriteFile(filepath.Join(e.project, "backoff.go"), []byte("package retry\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "backoff.go"), []byte("package retry\n"), 0o600))
 	output := e.store.StageOutput(id, workflow.StageExecute)
-	must(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("## Changes\n- backoff.go: added the backoff.\n\n## Checks\n- pass\n"), 0o600))
+	must.OK(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("## Changes\n- backoff.go: added the backoff.\n\n## Checks\n- pass\n"), 0o600))
 	_, err := e.execute("workflow_control", `{"action":"jump","stage":"plan","brief":"The backoff needs a cap the plan never chose"}`)
-	must(t, err)
+	must.OK(t, err)
 	note := e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.Stages[workflow.StagePlan])))
 	for _, want := range []string{"The backoff needs a cap", "Files the run changed so far: backoff.go.", "backoff.go: added the backoff."} {
 		if !strings.Contains(note, want) {
@@ -1559,12 +1444,12 @@ func TestEachExecutePassWaitsForADistinctReviewer(t *testing.T) {
 		}
 	})
 	first, err := e.execute("implement_worker", `{"prompt":"Implement the cache step"}`)
-	must(t, err)
+	must.OK(t, err)
 	if !strings.Contains(first.Text, "missing key handling") || e.readState(id).PassReviewPending == "" {
 		t.Fatalf("first review: %+v", first)
 	}
 	done, err := e.execute("workflow_handoff", `{"markdown":"I approve","outcome":"done"}`)
-	must(t, err)
+	must.OK(t, err)
 	if !done.IsError || !strings.Contains(done.Text, "missing key handling") {
 		t.Fatalf("primary bypassed review: %+v", done)
 	}
@@ -1581,12 +1466,12 @@ func TestEachExecutePassWaitsForADistinctReviewer(t *testing.T) {
 		}
 	})
 	fix, err := e.execute("implement_worker", `{"prompt":"Fix the key handling"}`)
-	must(t, err)
+	must.OK(t, err)
 	if !strings.Contains(fix.Text, "Reviewer approved") || e.readState(id).PassReviewPending != "" {
 		t.Fatalf("fix review: %+v", fix)
 	}
 	refined, err := e.execute("refine_worker", `{}`)
-	must(t, err)
+	must.OK(t, err)
 	if !strings.Contains(refined.Text, "Reviewer approved") {
 		t.Fatalf("refinement review: %+v", refined)
 	}
@@ -1633,17 +1518,15 @@ func pendingReviewEnvWithSetting(t *testing.T, setting func(string) string) (*en
 	}
 	id := e.startResearch(startPrompt)
 	e.advanceTo(workflow.StageExecute)
-	if err := os.WriteFile(filepath.Join(e.project, "cache.go"), []byte("package retry\nvar cache = 1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "cache.go"), []byte("package retry\nvar cache = 1\n"), 0o600))
 	e.receipt(id, "implement", e.store.ArtifactPath(id, workflow.StageExecute))
 	_, err := e.store.WriteNote(id, "touched.txt", "cache.go\n")
-	must(t, err)
+	must.OK(t, err)
 	_, err = e.store.UpdateState(id, func(s *workflow.State) {
 		s.ImplementCalls = 1
 		s.PassReviewPending = fmt.Sprintf(coding.PassReviewChangesFmt, coding.ToolImplementWorkerName) + "\n## Findings\ncache.go:2 old-finding"
 	})
-	must(t, err)
+	must.OK(t, err)
 	return e, id
 }
 
@@ -1654,7 +1537,7 @@ func executeDoneHandoff(deviations string) string {
 func TestOpenReviewFindingsStillBlockDoneWhilePassesRemain(t *testing.T) {
 	e, id := pendingReviewEnv(t)
 	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("None.")))
-	must(t, err)
+	must.OK(t, err)
 	if !res.IsError || !strings.Contains(res.Text, "old-finding") || len(e.llmRequests) != 0 {
 		t.Fatalf("done handoff = %+v after %d reviews, want refusal with the open finding and no review", res, len(e.llmRequests))
 	}
@@ -1674,7 +1557,7 @@ func TestAnsweredDeviationsApproveClearsTheOpenReview(t *testing.T) {
 		e.llmOutcome = "approve"
 	})
 	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError || len(e.llmRequests) != 2 {
 		t.Fatalf("done handoff = %+v after %d calls, want inspection then acceptance", res, len(e.llmRequests))
 	}
@@ -1684,9 +1567,7 @@ func TestAnsweredDeviationsApproveClearsTheOpenReview(t *testing.T) {
 	if st := e.readState(id); st.PassReviewPending != "" {
 		t.Fatalf("pending review = %q, want cleared", st.PassReviewPending)
 	}
-	if saved := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute)); !strings.Contains(saved, "the finding is settled") {
-		t.Fatalf("saved handoff = %q", saved)
-	}
+	must.Contain(t, e.readFile(e.store.ArtifactPath(id, workflow.StageExecute)), "the finding is settled")
 }
 
 func TestANewChangesVerdictReplacesTheOpenReviewReport(t *testing.T) {
@@ -1696,7 +1577,7 @@ func TestANewChangesVerdictReplacesTheOpenReviewReport(t *testing.T) {
 		e.llmOutcome = "changes"
 	})
 	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
-	must(t, err)
+	must.OK(t, err)
 	if !res.IsError || !strings.Contains(res.Text, "new-finding") || strings.Contains(res.Text, "old-finding") {
 		t.Fatalf("done handoff = %+v, want refusal with only the new finding", res)
 	}
@@ -1709,9 +1590,9 @@ func TestANewChangesVerdictReplacesTheOpenReviewReport(t *testing.T) {
 func TestAnExhaustedImplementerRefusesDoneWithoutDeviations(t *testing.T) {
 	e, id := pendingReviewEnv(t)
 	_, err := e.store.UpdateState(id, func(s *workflow.State) { s.Stalled = "the tree did not change" })
-	must(t, err)
+	must.OK(t, err)
 	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("None.")))
-	must(t, err)
+	must.OK(t, err)
 	if !res.IsError || !strings.Contains(res.Text, "Deviations") || !strings.Contains(res.Text, "blocked") || strings.Contains(res.Text, coding.ToolImplementWorkerName) || !strings.Contains(res.Text, "old-finding") {
 		t.Fatalf("done handoff = %+v, want a refusal naming Deviations and blocked, without implement_worker", res)
 	}
@@ -1720,43 +1601,13 @@ func TestAnExhaustedImplementerRefusesDoneWithoutDeviations(t *testing.T) {
 	}
 }
 
-func TestAnExhaustedImplementerRecordsOpenFindingsWithDeviations(t *testing.T) {
-	e, id := pendingReviewEnv(t)
-	_, err := e.store.UpdateState(id, func(s *workflow.State) { s.Stalled = "the tree did not change" })
-	must(t, err)
-	e.set(func() {
-		e.llmMarkdown = "## Verdict\nchanges\n\n## Findings\ncache.go:2 open-finding"
-		e.llmOutcome = "changes"
-	})
-	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
-	must(t, err)
-	if res.IsError {
-		t.Fatalf("done handoff = %+v, want acceptance with the open findings recorded", res)
-	}
-	if !strings.Contains(fmt.Sprint(e.llmRequests), "old-finding") {
-		t.Fatalf("reviewer requests = %v, want the open pass finding", e.llmRequests)
-	}
-	saved := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
-	if !strings.Contains(saved, "## Verification") || !strings.Contains(saved, "open-finding") {
-		t.Fatalf("saved handoff = %q, want the open findings under Verification", saved)
-	}
-	if st := e.readState(id); st.PassReviewPending != "" {
-		t.Fatalf("pending review = %q, want cleared", st.PassReviewPending)
-	}
-	if !slices.ContainsFunc(e.fake.Notifies, func(n testkit.NotifyCall) bool {
-		return n.Level == "warning" && strings.Contains(n.Message, "found work left")
-	}) {
-		t.Fatalf("notifies = %+v, want a warning that the review found work left", e.fake.Notifies)
-	}
-}
-
 func TestAnExhaustedImplementerKeepsOpenFindingsWhenVerificationCannotRun(t *testing.T) {
 	e, id := pendingReviewEnv(t)
 	_, err := e.store.UpdateState(id, func(s *workflow.State) { s.Stalled = "the tree did not change" })
-	must(t, err)
+	must.OK(t, err)
 	e.set(func() { e.llmStatus = 418 })
 	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError {
 		t.Fatalf("done handoff = %+v, want acceptance with the open findings recorded", res)
 	}
@@ -1781,194 +1632,14 @@ func TestAnExhaustedImplementerRefusesCombinedPendingWithoutImplementWorker(t *t
 		s.PassReviewPending = coding.PassReviewWaiting + "\nreviewer gave no verdict\n" +
 			fmt.Sprintf(coding.PassReviewChangesFmt, coding.ToolImplementWorkerName) + "\n## Findings\ncache.go:2 old-finding"
 	})
-	must(t, err)
+	must.OK(t, err)
 	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("None.")))
-	must(t, err)
+	must.OK(t, err)
 	if !res.IsError || !strings.Contains(res.Text, "old-finding") || strings.Contains(res.Text, coding.ToolImplementWorkerName) || strings.Contains(res.Text, coding.PassReviewWaiting) {
 		t.Fatalf("done handoff = %+v, want a refusal with the prior finding, without the waiting notice or implement_worker", res)
 	}
 	if len(e.llmRequests) != 0 {
 		t.Fatalf("reviewer ran %d times, want none", len(e.llmRequests))
-	}
-}
-
-func TestAnsweredDeviationsWithIncompletePendingKeepBothFindingsAndIncomplete(t *testing.T) {
-	e, id := pendingReviewEnvWithSetting(t, func(key string) string {
-		if key == coding.VerifySetting {
-			return "false"
-		}
-		return ""
-	})
-	_, err := e.store.UpdateState(id, func(s *workflow.State) {
-		s.PassReviewPending = coding.PassReviewWaiting + "\nreviewer gave no verdict\n" +
-			fmt.Sprintf(coding.PassReviewChangesFmt, coding.ToolImplementWorkerName) + "\n## Findings\ncache.go:2 old-finding"
-	})
-	must(t, err)
-	before := len(e.fake.Notifies)
-	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
-	must(t, err)
-	if res.IsError || len(e.llmRequests) != 0 {
-		t.Fatalf("done handoff = %+v after %d reviews, want acceptance without a review", res, len(e.llmRequests))
-	}
-	saved := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
-	if !strings.Contains(saved, "## Verification") || !strings.Contains(saved, "old-finding") || !strings.Contains(saved, "reviewer gave no verdict") {
-		t.Fatalf("saved handoff = %q, want the open findings and incomplete review under Verification", saved)
-	}
-	if strings.Contains(saved, "Reviewer requested changes") {
-		t.Fatalf("saved handoff = %q, want the incomplete reason without the changes header", saved)
-	}
-	if st := e.readState(id); st.PassReviewPending != "" {
-		t.Fatalf("pending review = %q, want cleared", st.PassReviewPending)
-	}
-	incompleteWarn, openWarn := 0, 0
-	for _, n := range e.fake.Notifies[before:] {
-		if n.Level != "warning" {
-			continue
-		}
-		if strings.Contains(n.Message, "did not complete") {
-			incompleteWarn++
-		}
-		if strings.Contains(n.Message, "found work left") {
-			openWarn++
-		}
-	}
-	if incompleteWarn != 1 || openWarn != 1 {
-		t.Fatalf("notifies = %+v, want one warning for the incomplete review and one for the open findings", e.fake.Notifies[before:])
-	}
-}
-
-func TestAnExhaustedImplementerRecordsAnIncompletePassReview(t *testing.T) {
-	e, id := pendingReviewEnv(t)
-	_, err := e.store.UpdateState(id, func(s *workflow.State) {
-		s.Stalled = "the tree did not change"
-		s.PassReviewPending = coding.PassReviewWaiting + "\nreviewer unavailable"
-	})
-	must(t, err)
-	e.set(func() { e.llmStatus = 418 })
-	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
-	must(t, err)
-	if res.IsError {
-		t.Fatalf("done handoff = %+v, want acceptance with the incomplete review recorded", res)
-	}
-	saved := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
-	if !strings.Contains(saved, "## Verification") || !strings.Contains(saved, "did not complete") || !strings.Contains(saved, "reviewer unavailable") || strings.Contains(saved, "found work left") {
-		t.Fatalf("saved handoff = %q, want the incomplete pass review recorded without false findings", saved)
-	}
-	if st := e.readState(id); st.PassReviewPending != "" {
-		t.Fatalf("pending review = %q, want cleared", st.PassReviewPending)
-	}
-	if slices.ContainsFunc(e.fake.Notifies, func(n testkit.NotifyCall) bool { return strings.Contains(n.Message, "found work left") }) {
-		t.Fatalf("notifies = %+v, want no false review finding warning", e.fake.Notifies)
-	}
-	if !slices.ContainsFunc(e.fake.Notifies, func(n testkit.NotifyCall) bool {
-		return n.Level == "warning" && strings.Contains(n.Message, "did not complete")
-	}) {
-		t.Fatalf("notifies = %+v, want a warning that the pass review did not complete", e.fake.Notifies)
-	}
-}
-
-func TestAnIncompletePassReviewIsRecordedWithVerificationOff(t *testing.T) {
-	e, id := pendingReviewEnvWithSetting(t, func(key string) string {
-		if key == coding.VerifySetting {
-			return "false"
-		}
-		return ""
-	})
-	_, err := e.store.UpdateState(id, func(s *workflow.State) {
-		s.Stalled = "the tree did not change"
-		s.PassReviewPending = coding.PassReviewWaiting + "\nreviewer unavailable"
-	})
-	must(t, err)
-	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("None.")))
-	must(t, err)
-	if res.IsError || len(e.llmRequests) != 0 {
-		t.Fatalf("done handoff = %+v after %d reviews, want acceptance without a review", res, len(e.llmRequests))
-	}
-	saved := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
-	if !strings.Contains(saved, "## Verification") || !strings.Contains(saved, "did not complete") || !strings.Contains(saved, "reviewer unavailable") || strings.Contains(saved, "found work left") {
-		t.Fatalf("saved handoff = %q, want the incomplete pass review recorded without false findings", saved)
-	}
-	if st := e.readState(id); st.PassReviewPending != "" {
-		t.Fatalf("pending review = %q, want cleared", st.PassReviewPending)
-	}
-	if !slices.ContainsFunc(e.fake.Notifies, func(n testkit.NotifyCall) bool {
-		return n.Level == "warning" && strings.Contains(n.Message, "did not complete")
-	}) {
-		t.Fatalf("notifies = %+v, want a warning that the pass review did not complete", e.fake.Notifies)
-	}
-}
-
-func TestAnsweredDeviationsWithVerificationOffKeepFindingsInTheHandoff(t *testing.T) {
-	e, id := pendingReviewEnvWithSetting(t, func(key string) string {
-		if key == coding.VerifySetting {
-			return "false"
-		}
-		return ""
-	})
-	before := len(e.fake.Notifies)
-	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
-	must(t, err)
-	if res.IsError {
-		t.Fatalf("done handoff = %+v, want acceptance with the open findings recorded", res)
-	}
-	if len(e.llmRequests) != 0 {
-		t.Fatalf("reviewer ran %d times, want none with verification off", len(e.llmRequests))
-	}
-	saved := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
-	if !strings.Contains(saved, "## Verification") || !strings.Contains(saved, "old-finding") {
-		t.Fatalf("saved handoff = %q, want the prior findings under Verification", saved)
-	}
-	if st := e.readState(id); st.PassReviewPending != "" {
-		t.Fatalf("pending review = %q, want cleared", st.PassReviewPending)
-	}
-	warnings := 0
-	for _, n := range e.fake.Notifies[before:] {
-		if n.Level != "warning" {
-			continue
-		}
-		warnings++
-		if !strings.Contains(n.Message, "found work left") {
-			t.Fatalf("notifies = %+v, want the warning about the open findings", e.fake.Notifies[before:])
-		}
-	}
-	if warnings != 1 {
-		t.Fatalf("notifies = %+v, want exactly one warning", e.fake.Notifies[before:])
-	}
-}
-
-func TestAnsweredPendingFindingsWithRepeatedReviewAreAcceptedWithTheReportRecorded(t *testing.T) {
-	e, id := pendingReviewEnv(t)
-	e.set(func() {
-		e.llmMarkdown = "## Verdict\nchanges\n\n## Findings\ncache.go:2 open-finding"
-		e.llmOutcome = "changes"
-	})
-	for round := 1; round <= 2; round++ {
-		res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
-		must(t, err)
-		if round == 1 {
-			if !res.IsError {
-				t.Fatalf("first done handoff = %+v, want a refusal", res)
-			}
-			continue
-		}
-		if res.IsError {
-			t.Fatalf("repeated done handoff = %+v, want acceptance", res)
-		}
-	}
-	if len(e.llmRequests) != 2 {
-		t.Fatalf("reviews = %d, want two", len(e.llmRequests))
-	}
-	saved := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
-	if !strings.Contains(saved, "## Verification") || !strings.Contains(saved, "open-finding") {
-		t.Fatalf("saved handoff = %q, want the review report under Verification", saved)
-	}
-	if st := e.readState(id); st.PassReviewPending != "" {
-		t.Fatalf("state = pending %q, want cleared pending", st.PassReviewPending)
-	}
-	if !slices.ContainsFunc(e.fake.Notifies, func(n testkit.NotifyCall) bool {
-		return n.Level == "warning" && strings.Contains(n.Message, "still found work left")
-	}) {
-		t.Fatalf("notifies = %+v, want a warning that the review still found work left", e.fake.Notifies)
 	}
 }
 
@@ -2001,7 +1672,7 @@ func TestAReviewWithoutAVerdictIsDoneAgainByTheHarness(t *testing.T) {
 		}
 	})
 	_, err := e.execute("implement_worker", `{"prompt":"Implement step one"}`)
-	must(t, err)
+	must.OK(t, err)
 	if st := e.readState(id); st.PassReviewMissed != "Implement step one" || len(seen) != 0 {
 		t.Fatalf("no reviewer could run: missed %q, %d reviews", st.PassReviewMissed, len(seen))
 	}
@@ -2009,7 +1680,7 @@ func TestAReviewWithoutAVerdictIsDoneAgainByTheHarness(t *testing.T) {
 	firstPass := asked
 	cfg.Roles[spec.Reviewer] = []string{"zai/glm-5.3-flash"}
 	res, err := e.execute("implement_worker", `{"prompt":"Implement step two"}`)
-	must(t, err)
+	must.OK(t, err)
 	if !res.IsError || !strings.Contains(res.Text, "finding-one") || asked != firstPass {
 		t.Fatalf("step two ran over an open review (%d requests, %d before): %s", asked, firstPass, res.Text)
 	}
@@ -2019,7 +1690,7 @@ func TestAReviewWithoutAVerdictIsDoneAgainByTheHarness(t *testing.T) {
 
 	verdict = "approve"
 	_, err = e.execute("implement_worker", `{"prompt":"Fix step one"}`)
-	must(t, err)
+	must.OK(t, err)
 	if st := e.readState(id); asked == firstPass || st.PassReviewMissed != "" || st.PassReviewPending != "" {
 		t.Fatalf("after the fix: %d requests, %+v", asked, st)
 	}
@@ -2027,9 +1698,9 @@ func TestAReviewWithoutAVerdictIsDoneAgainByTheHarness(t *testing.T) {
 	_, err = e.store.UpdateState(id, func(s *workflow.State) {
 		s.PassReviewMissed, s.PassReviewPending, s.PassReviewFiles = "Implement step one", coding.PassReviewWaiting, []string{"one.go"}
 	})
-	must(t, err)
+	must.OK(t, err)
 	_, err = e.execute("workflow_handoff", `{"markdown":"done","outcome":"done"}`)
-	must(t, err)
+	must.OK(t, err)
 	if st := e.readState(id); st.PassReviewPending != "" || len(seen) < 3 {
 		t.Fatalf("the handoff did not settle the review: %d reviews, %+v", len(seen), st)
 	}
@@ -2042,7 +1713,7 @@ func TestPassReviewCannotFallBackToPrimary(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	e.advanceTo(workflow.StageExecute)
 	res, err := e.execute("implement_worker", `{"prompt":"Implement the cache step"}`)
-	must(t, err)
+	must.OK(t, err)
 	if !strings.Contains(res.Text, "distinct from the active primary") || e.readState(id).PassReviewPending == "" {
 		t.Fatalf("pass without independent reviewer: %+v", res)
 	}
@@ -2080,7 +1751,7 @@ func TestAPassReviewSeesOnlyFilesNoReviewApproved(t *testing.T) {
 			verdict = "approve"
 		}
 		_, err := e.execute("implement_worker", `{"prompt":"Implement step `+step+`"}`)
-		must(t, err)
+		must.OK(t, err)
 	}
 	prompts := seen
 	if len(prompts) != 3 {
@@ -2130,7 +1801,7 @@ func TestAPassResultNamesItsFilesAndCarriesOnlyTheLastRequestedChanges(t *testin
 	} {
 		step, verdict, findings = pass.step, pass.verdict, pass.findings
 		res, err := e.execute("implement_worker", `{"prompt":"Implement step `+step+`"}`)
-		must(t, err)
+		must.OK(t, err)
 		results = append(results, res.Text)
 	}
 	last := results[2]
@@ -2192,7 +1863,7 @@ func TestGuardrails_StartFromABrief(t *testing.T) {
 				expectError(t, err, fmt.Sprintf(tc.wantErrFmt, "Plan"))
 				return
 			}
-			must(t, err)
+			must.OK(t, err)
 			id := e.runID()
 			if marker := e.marker(); marker.ID != id || marker.Stage != tc.stage {
 				t.Fatalf("marker = %+v, want stage %d", marker, tc.stage)
@@ -2203,9 +1874,7 @@ func TestGuardrails_StartFromABrief(t *testing.T) {
 				}
 			}
 			_, err = e.store.Stat(filepath.Join(e.store.RunDir(id), workflow.EarlierRunNote))
-			if got := err == nil; got != tc.wantEarly {
-				t.Fatalf("earlier-run note present = %v, want %v", got, tc.wantEarly)
-			}
+			must.Equal(t, err == nil, tc.wantEarly)
 		})
 	}
 }
@@ -2253,7 +1922,7 @@ func TestGuardrails_RunHandsBackWhenItEnds(t *testing.T) {
 		e := newEnv(t)
 		id := e.startResearch(startPrompt)
 		_, err := e.execute("workflow_control", `{"action":"stop"}`)
-		must(t, err)
+		must.OK(t, err)
 		if len(e.finished) != 1 || e.finished[0].RunID != id || e.finished[0].Outcome != adapter.OutcomeStopped {
 			t.Fatalf("finished = %+v", e.finished)
 		}
@@ -2286,5 +1955,148 @@ func TestEscalatedStageRebindsWithoutDispatch(t *testing.T) {
 	e.engine.OnInput(e.ctx, adapter.InputEvent{Text: "continue", Source: coding.SourceInteractive})
 	if st := e.readState(id); st.Escalated {
 		t.Fatalf("operator could not continue: %+v", st)
+	}
+}
+
+func TestADoneHandoffRecordsTheReviewThatIsStillOpen(t *testing.T) {
+	const (
+		stalled    = "the tree did not change"
+		incomplete = coding.PassReviewWaiting + "\nreviewer unavailable"
+		undone     = "did not complete"
+		workLeft   = "found work left"
+	)
+	changes := "\n" + fmt.Sprintf(coding.PassReviewChangesFmt, coding.ToolImplementWorkerName) + "\n## Findings\ncache.go:2 old-finding"
+	for name, tc := range map[string]struct {
+		verify           string
+		stalled, pending string
+		reviewer         string
+		refusals         int
+		saved, unsaved   []string
+		warned, unwarned []string
+	}{
+		"open findings, verification off": {verify: "false", saved: []string{"old-finding"}, warned: []string{workLeft}},
+		"findings and an incomplete review, verification off": {verify: "false", pending: incomplete + changes,
+			saved: []string{"old-finding", "reviewer unavailable"}, unsaved: []string{"Reviewer requested changes"}, warned: []string{undone, workLeft}},
+		"an incomplete review, verification off": {verify: "false", stalled: stalled, pending: incomplete,
+			saved: []string{undone, "reviewer unavailable"}, unsaved: []string{workLeft}, warned: []string{undone}, unwarned: []string{workLeft}},
+		"an incomplete review, no reviewer, no passes left": {stalled: stalled, pending: incomplete, reviewer: "refuses",
+			saved: []string{undone, "reviewer unavailable"}, unsaved: []string{workLeft}, warned: []string{undone}, unwarned: []string{workLeft}},
+		"open findings, no passes left": {stalled: stalled, reviewer: "changes", saved: []string{"open-finding"}, warned: []string{workLeft}},
+		"a repeated review":             {reviewer: "changes", refusals: 1, saved: []string{"open-finding"}, warned: []string{"still found work left"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, id := pendingReviewEnvWithSetting(t, func(key string) string {
+				if key == coding.VerifySetting {
+					return tc.verify
+				}
+				return ""
+			})
+			_, err := e.store.UpdateState(id, func(s *workflow.State) {
+				s.Stalled = tc.stalled
+				if tc.pending != "" {
+					s.PassReviewPending = tc.pending
+				}
+			})
+			must.OK(t, err)
+			e.set(func() {
+				switch tc.reviewer {
+				case "refuses":
+					e.llmStatus = 418
+				case "changes":
+					e.llmMarkdown, e.llmOutcome = "## Verdict\nchanges\n\n## Findings\ncache.go:2 open-finding", "changes"
+				}
+			})
+			before := len(e.fake.Notifies)
+			for try := range tc.refusals + 1 {
+				res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
+				must.OK(t, err)
+				if res.IsError != (try < tc.refusals) {
+					t.Fatalf("done handoff %d = %+v, want %d refusals", try+1, res, tc.refusals)
+				}
+			}
+			if tc.verify == "false" && len(e.llmRequests) != 0 {
+				t.Fatalf("%d reviews with verification off", len(e.llmRequests))
+			}
+			if tc.reviewer == "changes" && !strings.Contains(fmt.Sprint(e.llmRequests), "old-finding") {
+				t.Fatalf("reviewer requests = %v, want the open pass finding", e.llmRequests)
+			}
+			saved := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
+			for _, want := range append(tc.saved, "## Verification") {
+				if !strings.Contains(saved, want) {
+					t.Errorf("saved handoff lacks %q:\n%s", want, saved)
+				}
+			}
+			for _, unwanted := range tc.unsaved {
+				if strings.Contains(saved, unwanted) {
+					t.Errorf("saved handoff says %q:\n%s", unwanted, saved)
+				}
+			}
+			if st := e.readState(id); st.PassReviewPending != "" {
+				t.Errorf("pending review = %q, want cleared", st.PassReviewPending)
+			}
+			warnings := map[string]int{}
+			for _, n := range e.fake.Notifies[before:] {
+				for _, text := range append(tc.warned, tc.unwarned...) {
+					if n.Level == "warning" && strings.Contains(n.Message, text) {
+						warnings[text]++
+					}
+				}
+			}
+			for _, text := range tc.warned {
+				if warnings[text] != 1 {
+					t.Errorf("%d warnings that say %q, want one: %+v", warnings[text], text, e.fake.Notifies[before:])
+				}
+			}
+			for _, text := range tc.unwarned {
+				if warnings[text] != 0 {
+					t.Errorf("a false warning that says %q: %+v", text, e.fake.Notifies[before:])
+				}
+			}
+		})
+	}
+}
+
+func TestTwoFailedPassesOnOneTreeStall(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	e.set(func() { e.llmStatus = 418; e.agyFailure = &adapter.Result{Code: 1, Stderr: "refused"} })
+	for range 2 {
+		allowedToolCall(t, e, "implement_worker", nil, id)
+		if res, err := e.execute("implement_worker", `{"prompt":"Implement the plan"}`); err == nil && !res.IsError {
+			t.Fatalf("failed pass = %+v, want an error", res)
+		}
+	}
+	want := fmt.Sprintf(workflow.ErrImplementCapFmt, "the tree did not change")
+	if blk, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "implement_worker"}); blk == nil || blk.Reason != want {
+		t.Fatalf("a third pass = %+v, want %q", blk, want)
+	}
+}
+
+func TestScoutsStopWhenTheirFailureOrReportRepeats(t *testing.T) {
+	for name, model := range map[string]string{"failure": `,"model":"missing-model"`, "report": ""} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			id := e.startResearch(startPrompt)
+			call := func(area string) *workflow.Block {
+				blk, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the " + area}})
+				return blk
+			}
+			for _, area := range []string{"scheduler", "router"} {
+				if blk := call(area); blk != nil {
+					t.Fatalf("scouting the %s = %+v", area, blk)
+				}
+				res, err := e.execute("discover_worker", fmt.Sprintf(`{"prompt":"Map the %s","stage":"discover","runId":%q%s}`, area, id, model))
+				if failed := err != nil || res.IsError; failed != (model != "") {
+					t.Fatalf("scouting the %s: %+v, %v", area, res, err)
+				}
+			}
+			if blk := call("cache"); blk == nil || blk.Reason != workflow.ErrScoutStalled {
+				t.Fatalf("a third scout = %+v, want %q", blk, workflow.ErrScoutStalled)
+			}
+			if res := e.handoff("# Blocked on scouting", "blocked"); res.IsError || !res.Terminate || e.readState(id).Outcome != workflow.OutcomeBlocked {
+				t.Fatalf("the blocked handoff = %+v", res)
+			}
+		})
 	}
 }

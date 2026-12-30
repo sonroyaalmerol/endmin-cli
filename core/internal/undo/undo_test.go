@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/undo"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -52,9 +54,7 @@ func newChangeLogHost(t *testing.T) (host, context.Context) {
 	root := testkit.GitRepo(t)
 	testkit.Git(t, root, "config", "user.name", "test")
 	testkit.Git(t, root, "config", "user.email", "test@example.com")
-	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("one\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte("one\n"), 0o600))
 	testkit.Git(t, root, "add", "a.txt")
 	testkit.Git(t, root, "commit", "-qm", "add a")
 	env := append(os.Environ(),
@@ -72,9 +72,7 @@ func TestRunScriptWriteFalseSkipsSnapshot(t *testing.T) {
 	h, ctx := newChangeLogHost(t)
 	changes := undo.NewChangeLog(h)
 	done := changes.Watch(ctx, toolloop.RunScriptToolName, json.RawMessage(`{"code":"package main","write":false}`))
-	if err := os.WriteFile(filepath.Join(h.cwd, "a.txt"), []byte("two\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(h.cwd, "a.txt"), []byte("two\n"), 0o600))
 	done()
 	if _, err := changes.Recorded(ctx).Undo(ctx); !errors.Is(err, snapshots.ErrNothing) {
 		t.Fatalf("run_script with write=false recorded an undoable change, err = %v, want ErrNothing", err)
@@ -85,9 +83,7 @@ func TestAListOfEditsIsUndoneWithoutWhatTheUserChangedBefore(t *testing.T) {
 	h, ctx := newChangeLogHost(t)
 	put := func(name, content string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(h.cwd, name), []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(h.cwd, name), []byte(content), 0o600))
 	}
 	changes := undo.NewChangeLog(h)
 	changes.Watch(ctx, toolloop.RunProgramToolName, nil)()
@@ -99,12 +95,8 @@ func TestAListOfEditsIsUndoneWithoutWhatTheUserChangedBefore(t *testing.T) {
 	done()
 	workspace := changes.Recorded(ctx)
 	plan, err := workspace.Undo(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := workspace.Apply(ctx, plan, false); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, workspace.Apply(ctx, plan, false))
 	for name, want := range map[string]string{"a.txt": "the user's a\n", "b.txt": "the user's b\n"} {
 		if got, err := os.ReadFile(filepath.Join(h.cwd, name)); err != nil || string(got) != want {
 			t.Errorf("%s after undo = %q, %v, want %q as before the edits", name, got, err, want)
@@ -116,9 +108,7 @@ func TestRunScriptWriteTrueRecordsSnapshot(t *testing.T) {
 	h, ctx := newChangeLogHost(t)
 	changes := undo.NewChangeLog(h)
 	done := changes.Watch(ctx, toolloop.RunScriptToolName, json.RawMessage(`{"code":"package main","write":true}`))
-	if err := os.WriteFile(filepath.Join(h.cwd, "a.txt"), []byte("two\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(h.cwd, "a.txt"), []byte("two\n"), 0o600))
 	done()
 	plan, err := changes.Recorded(ctx).Undo(ctx)
 	if err != nil {

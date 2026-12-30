@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 )
@@ -18,16 +20,10 @@ func TestAScriptIsAsRiskyAsItsRiskiestPart(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	root := filepath.Join(home, "work", "project")
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(root, 0o700))
 	outside := filepath.Join(home, "outside")
-	if err := os.MkdirAll(outside, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(outside, 0o700))
+	must.OK(t, os.Symlink(outside, filepath.Join(root, "link")))
 	for _, group := range []struct {
 		level    risk.Level
 		commands []string
@@ -285,9 +281,7 @@ func TestAProgramOfPathRunsLikeItsBareName(t *testing.T) {
 
 func TestPowerShellRunsAWorkspaceProgramByDotSlashPath(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "retryctl"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "retryctl"), nil, 0o600))
 	for _, command := range []string{"./retryctl --help", "./retryctl | Select-Object -First 1", "$out = ./retryctl", "Get-Date; ./retryctl"} {
 		script, err := shell.Parse(shell.PowerShell, command)
 		if err != nil {
@@ -308,9 +302,7 @@ func TestPowerShellRunsAWorkspaceProgramByDotSlashPath(t *testing.T) {
 
 func TestPowerShellProgramNameNormalizesABackslashPath(t *testing.T) {
 	script, err := shell.Parse(shell.PowerShell, `C:\Tools\git.exe status`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(script.Calls) != 1 {
 		t.Fatalf("parsed %d calls, want 1", len(script.Calls))
 	}

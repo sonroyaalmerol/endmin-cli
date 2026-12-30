@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -29,18 +31,10 @@ func TestSpawnTeesStderrIntoRingAndWriter(t *testing.T) {
 		return io.NopCloser(strings.NewReader("")), testkit.NopWriteCloser{}, cmd, nil
 	}
 	process, err := acp.Spawn(context.Background(), acp.Config{Starter: starter, Stderr: &user})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if user.String() != "boom" {
-		t.Fatalf("user stderr = %q", user.String())
-	}
-	if process.Stderr.String() != "boom" {
-		t.Fatalf("ring stderr = %q", process.Stderr.String())
-	}
-	if err := process.Close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.Equal(t, user.String(), "boom")
+	must.Equal(t, process.Stderr.String(), "boom")
+	must.OK(t, process.Close(t.Context()))
 }
 
 type fakeCommand struct {
@@ -60,9 +54,7 @@ func TestProcessCloseHonoursContext(t *testing.T) {
 		return io.NopCloser(strings.NewReader("")), testkit.NopWriteCloser{}, command, nil
 	}
 	process, err := acp.Spawn(t.Context(), acp.Config{Starter: starter})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	if err := process.Close(ctx); !errors.Is(err, context.DeadlineExceeded) {
@@ -258,9 +250,7 @@ func TestExecStarterEndToEndSubprocess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("initialize: %v (stderr %q)", err, process.Stderr.String())
 	}
-	if info.ProtocolVersion != 1 {
-		t.Fatalf("protocol version = %d, want 1", info.ProtocolVersion)
-	}
+	must.Equal(t, info.ProtocolVersion, 1)
 	if info.AgentInfo.Name != "subprocess-helper" || info.AgentInfo.Version != "1.0" {
 		t.Fatalf("agent info = %+v", info.AgentInfo)
 	}
@@ -269,15 +259,11 @@ func TestExecStarterEndToEndSubprocess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new session: %v (stderr %q)", err, process.Stderr.String())
 	}
-	if session.SessionID != acpHelperSession {
-		t.Fatalf("session id = %q, want %q", session.SessionID, acpHelperSession)
-	}
+	must.Equal(t, session.SessionID, acpHelperSession)
 	if session.Models == nil {
 		t.Fatal("new session did not advertise models")
 	}
-	if session.Models.CurrentModelID != "alpha" {
-		t.Fatalf("current model = %q, want alpha", session.Models.CurrentModelID)
-	}
+	must.Equal(t, session.Models.CurrentModelID, "alpha")
 	ids := make([]string, 0, len(session.Models.AvailableModels))
 	for _, model := range session.Models.AvailableModels {
 		ids = append(ids, model.ModelID)
@@ -297,9 +283,7 @@ func TestExecStarterEndToEndSubprocess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prompt: %v (stderr %q)", err, process.Stderr.String())
 	}
-	if result.StopReason != acp.StopEndTurn {
-		t.Fatalf("stop reason = %q, want %q", result.StopReason, acp.StopEndTurn)
-	}
+	must.Equal(t, result.StopReason, acp.StopEndTurn)
 	if text := handler.String(); !strings.Contains(text, acpHelperText) {
 		t.Fatalf("streamed text = %q, want it to contain %q", text, acpHelperText)
 	}

@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestOpenNamesTheRepositoryAsDockerDoes(t *testing.T) {
@@ -34,9 +36,7 @@ func serve(t *testing.T, answer http.HandlerFunc) *Repo {
 	srv := httptest.NewTLSServer(answer)
 	t.Cleanup(srv.Close)
 	repo, err := Open(strings.TrimPrefix(srv.URL, "https://") + "/me/app")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return repo.With(srv.Client())
 }
 

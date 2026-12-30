@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -57,18 +59,14 @@ func TestPermissionRequestAnswered(t *testing.T) {
 		t.Fatal(err)
 	}
 	session, err := agent.NewSession(ctx, acp.NewSessionParams{Cwd: "/tmp/work"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	fake.SetScript(testkit.Script{
 		Permission: &acp.PermissionRequest{ToolCall: acp.ToolCallUpdate{ToolCallID: "tc1", Kind: acp.ToolKindEdit}},
 	})
 	if _, err := agent.Prompt(ctx, acp.PromptParams{SessionID: session.SessionID, Prompt: []acp.ContentBlock{acp.TextBlock("edit")}}); err != nil {
 		t.Fatal(err)
 	}
-	if fake.PermissionCount() != 1 {
-		t.Fatalf("permission count = %d", fake.PermissionCount())
-	}
+	must.Equal(t, fake.PermissionCount(), 1)
 	outcomes := fake.Outcomes()
 	if len(outcomes) != 1 || outcomes[0].Outcome != acp.PermissionSelected || outcomes[0].OptionID != "allow-once" {
 		t.Fatalf("outcomes = %+v", outcomes)
@@ -83,9 +81,7 @@ func TestCancelResolvesPromptAsCancelled(t *testing.T) {
 		t.Fatal(err)
 	}
 	session, err := agent.NewSession(ctx, acp.NewSessionParams{Cwd: "/tmp/work"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	fake.SetScript(testkit.Script{Delay: 10 * time.Second, MessageChunks: []string{"working"}})
 	resultCh := make(chan acp.PromptResult, 1)
 	errCh := make(chan error, 1)
@@ -95,18 +91,12 @@ func TestCancelResolvesPromptAsCancelled(t *testing.T) {
 		errCh <- err
 	}()
 	testkit.WaitFor(t, 3*time.Second, func() bool { return fake.ActivePrompts() == 1 }, "active prompt")
-	if err := agent.Cancel(session.SessionID); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-errCh; err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, agent.Cancel(session.SessionID))
+	must.OK(t, <-errCh)
 	if result := <-resultCh; result.StopReason != acp.StopCancelled {
 		t.Fatalf("stop reason = %q", result.StopReason)
 	}
-	if fake.CancelCount() != 1 {
-		t.Fatalf("cancel count = %d", fake.CancelCount())
-	}
+	must.Equal(t, fake.CancelCount(), 1)
 }
 
 func TestUnknownAgentRequestGetsMethodNotFound(t *testing.T) {
@@ -117,9 +107,7 @@ func TestUnknownAgentRequestGetsMethodNotFound(t *testing.T) {
 	if !errors.As(err, &rpcErr) {
 		t.Fatalf("error = %v", err)
 	}
-	if rpcErr.Code != acp.CodeMethodNotFound {
-		t.Fatalf("code = %d", rpcErr.Code)
-	}
+	must.Equal(t, rpcErr.Code, acp.CodeMethodNotFound)
 }
 
 func TestAgentResumeSessionDisabled(t *testing.T) {
@@ -128,16 +116,12 @@ func TestAgentResumeSessionDisabled(t *testing.T) {
 	fake.DisableResume()
 	ctx := context.Background()
 	info, err := agent.Initialize(ctx, acp.InitializeParams{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if info.AgentCapabilities.CanResume() {
 		t.Fatal("resume must not be advertised when disabled")
 	}
 	session, err := agent.NewSession(ctx, acp.NewSessionParams{Cwd: "/tmp/work"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if _, err := agent.ResumeSession(ctx, acp.ResumeSessionParams{SessionID: session.SessionID}); err == nil {
 		t.Fatal("resume must fail when disabled")
 	}
@@ -152,9 +136,7 @@ func TestSteeringRequestUnsupportedWithoutHandler(t *testing.T) {
 	if !errors.As(err, &rpcErr) {
 		t.Fatalf("error = %v", err)
 	}
-	if rpcErr.Code != acp.CodeMethodNotFound {
-		t.Fatalf("code = %d", rpcErr.Code)
-	}
+	must.Equal(t, rpcErr.Code, acp.CodeMethodNotFound)
 }
 
 func TestSteeringRequestMapsRPCError(t *testing.T) {
@@ -214,9 +196,7 @@ func TestAgentCapabilitiesSystemPromptAppend(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			caps := acp.AgentCapabilities{Meta: json.RawMessage(tt.meta)}
-			if got := caps.SystemPromptAppend(); got != tt.want {
-				t.Fatalf("SystemPromptAppend() = %v, want %v", got, tt.want)
-			}
+			must.Equal(t, caps.SystemPromptAppend(), tt.want)
 		})
 	}
 }

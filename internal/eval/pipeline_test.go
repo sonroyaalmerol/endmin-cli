@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -83,26 +85,26 @@ func runPipeline(t *testing.T, p pipeline) (pipelineResult, error) {
 	t.Helper()
 	agentDir := t.TempDir()
 	store, err := settings.Open(agentDir)
-	testkit.Must(t, err)
-	defer func() { testkit.Must(t, store.Close()) }()
+	must.OK(t, err)
+	defer func() { must.OK(t, store.Close()) }()
 	doc, err := json.Marshal(p.variant.config(p.models))
-	testkit.Must(t, err)
-	testkit.Must(t, store.SetModelConfig(doc))
-	testkit.Must(t, store.Set("memory.learn", "false"))
+	must.OK(t, err)
+	must.OK(t, store.SetModelConfig(doc))
+	must.OK(t, store.Set("memory.learn", "false"))
 	for key, value := range p.variant.settings {
-		testkit.Must(t, store.Set(key, value))
+		must.OK(t, store.Set(key, value))
 	}
 	for provider, key := range p.keys {
-		testkit.Must(t, store.SetSecret(settings.ProviderSecretName(provider), key))
+		must.OK(t, store.SetSecret(settings.ProviderSecretName(provider), key))
 	}
 	collector := metrics.NewCollector(metrics.WithPricing(p.limit.pricing), metrics.WithMaxEvents(1<<20))
 	c, err := core.New(core.WithAgentDir(agentDir), core.WithSettings(store), core.WithEnv(p.env), core.WithMetrics(collector),
 		core.WithoutInstalls(), core.WithoutAntigravity(), core.WithoutACP(), core.WithLogger(slog.New(slog.NewTextHandler(testLog{t}, &slog.HandlerOptions{Level: slog.LevelWarn}))))
-	testkit.Must(t, err)
+	must.OK(t, err)
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), time.Minute)
 		defer cancel()
-		testkit.Must(t, c.Close(ctx))
+		must.OK(t, c.Close(ctx))
 	}()
 	started := time.Now()
 	run, err := c.StartRun(t.Context(), core.Task{WorkflowType: core.TypeCoding, Entry: p.variant.entry, Text: p.prompt, Cwd: p.dir})
@@ -235,7 +237,7 @@ func scriptedPipeline(t *testing.T, edit func() string) replyFunc {
 func handoffCall(t *testing.T, outcome string) string {
 	t.Helper()
 	arguments, err := json.Marshal(map[string]string{"markdown": leadHandoff, "outcome": outcome})
-	testkit.Must(t, err)
+	must.OK(t, err)
 	return call("workflow_handoff", string(arguments))
 }
 
@@ -247,7 +249,7 @@ func TestEveryVariantDrivesTheWorkflowToAScoredEnd(t *testing.T) {
 				return editCall(t, limitFile, clampBody, "\treturn max(lo, min(v, hi))\n")
 			}))
 			_, env, err := evaluationEnv(t.Context(), dir, false)
-			testkit.Must(t, err)
+			must.OK(t, err)
 			models := spec.ModelConfig{Providers: map[string]spec.Provider{}, Roles: map[spec.Role][]string{}}
 			for i, role := range spec.AllRoles {
 				provider := []string{"zai", "custom"}[i%2]
@@ -266,7 +268,7 @@ func TestEveryVariantDrivesTheWorkflowToAScoredEnd(t *testing.T) {
 				}
 				t.Fatalf("result = %+v, %v; want the run done", result, err)
 			}
-			testkit.Must(t, score(t, dir, regressionTask))
+			must.OK(t, score(t, dir, regressionTask))
 
 			asked := map[string]bool{}
 			stages := ""

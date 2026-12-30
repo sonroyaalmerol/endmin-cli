@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/stream"
 )
@@ -25,18 +27,12 @@ func writeStoredEvents(t *testing.T, agentDir, id string, events []storedEvent) 
 	var file bytes.Buffer
 	enc := cbor.NewEncoder(&file)
 	for _, event := range events {
-		if err := enc.Encode(event); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, enc.Encode(event))
 	}
 	meta, err := cbor.Marshal(map[string]string{"id": id})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	streams, err := stream.Open(agentDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	run := stream.ID{Family: "runs", Key: id}
 	if err := streams.Update(func(w stream.Writer) error {
 		if _, err := w.Append(run, file.Bytes(), time.Time{}); err != nil {
@@ -46,17 +42,13 @@ func writeStoredEvents(t *testing.T, agentDir, id string, events []storedEvent) 
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := streams.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, streams.Close())
 }
 
 func rawString(t *testing.T, value string) cbor.Raw {
 	t.Helper()
 	data, err := cbor.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return data
 }
 
@@ -77,9 +69,7 @@ func TestHistoryEventsFilterByTypeGrepOffsetAndLimit(t *testing.T) {
 		t.Fatalf("history events: %v", err)
 	}
 	want := "3 2026-12-17T20:00:02Z note \"beta\"\nnext offset: 2\n"
-	if out != want {
-		t.Fatalf("events output = %q, want %q", out, want)
-	}
+	must.Equal(t, out, want)
 }
 
 func TestHistoryEventsTypeFlagRepeats(t *testing.T) {
@@ -134,9 +124,7 @@ func TestHistorySessionsDefaultsToCurrentProject(t *testing.T) {
 	project := t.TempDir()
 	t.Chdir(project)
 	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	out, err := captureWorkflowStdout(t, func() error {
 		return History([]string{"sessions", "--agent-dir", agentDir})
 	})
@@ -144,9 +132,7 @@ func TestHistorySessionsDefaultsToCurrentProject(t *testing.T) {
 		t.Fatalf("history sessions: %v", err)
 	}
 	want := "No sessions in " + cwd + "; pass all for every project.\n"
-	if out != want {
-		t.Fatalf("sessions output = %q, want %q", out, want)
-	}
+	must.Equal(t, out, want)
 	other := t.TempDir()
 	out, err = captureWorkflowStdout(t, func() error {
 		return History([]string{"sessions", "--agent-dir", agentDir, "--cwd", other})
@@ -163,9 +149,7 @@ func TestHistorySessionsDefaultsToCurrentProject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("history sessions --all: %v", err)
 	}
-	if out != "No sessions.\n" {
-		t.Fatalf("sessions --all output = %q, want %q", out, "No sessions.\n")
-	}
+	must.Equal(t, out, "No sessions.\n")
 }
 
 func TestHistoryRunsAndReadUseTheWorkflowStore(t *testing.T) {
@@ -176,18 +160,14 @@ func TestHistoryRunsAndReadUseTheWorkflowStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("history runs: %v", err)
 	}
-	if out != "run-abc123\n" {
-		t.Fatalf("runs output = %q, want %q", out, "run-abc123\n")
-	}
+	must.Equal(t, out, "run-abc123\n")
 	out, err = captureWorkflowStdout(t, func() error {
 		return History([]string{"read", "--agent-dir", agentDir, "runs/run-abc123/task.md"})
 	})
 	if err != nil {
 		t.Fatalf("history read file: %v", err)
 	}
-	if out != "Keep retries bounded\n" {
-		t.Fatalf("read file output = %q, want %q", out, "Keep retries bounded\n")
-	}
+	must.Equal(t, out, "Keep retries bounded\n")
 	out, err = captureWorkflowStdout(t, func() error {
 		return History([]string{"read", "--agent-dir", agentDir, "runs/run-abc123"})
 	})

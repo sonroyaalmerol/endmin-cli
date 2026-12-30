@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 // TestCorpus parses every RFC text in $RFC_CORPUS and checks that each entry
@@ -15,14 +17,10 @@ func TestCorpus(t *testing.T) {
 		t.Skip("RFC_CORPUS is not set")
 	}
 	files, err := filepath.Glob(filepath.Join(dir, "rfc*.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, file := range files {
 		raw, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		n, _ := Number(strings.TrimSuffix(filepath.Base(file), ".txt"))
 		d := Parse(n, raw)
 		entries, _ := d.contents()

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -51,13 +53,9 @@ func verifying(t *testing.T, outcomes ...spec.Outcome) (*Engine, spec.Marker, *[
 func handOff(t *testing.T, e *Engine, markdown string) adapter.ToolResult {
 	t.Helper()
 	raw, err := json.Marshal(map[string]string{"markdown": markdown, "outcome": string(workflow.OutcomeDone)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	res, err := e.Execute(t.Context(), ToolWorkflowHandoff, "", raw, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return res
 }
 
@@ -76,9 +74,7 @@ func TestVerificationSendsAChangeWithWorkLeftBackToExecute(t *testing.T) {
 	if !res.IsError || !strings.Contains(res.Text, "found work left") || !strings.Contains(res.Text, "Get ignores the key") {
 		t.Fatalf("a change with work left should come back with the findings, got %+v", res)
 	}
-	if saved := savedHandoff(t, e, marker); saved != "" {
-		t.Fatalf("a refused handoff was saved: %q", saved)
-	}
+	must.Equal(t, savedHandoff(t, e, marker), "")
 	if !strings.Contains((*calls)[0].prompt, "before/after samples") {
 		t.Fatal("the verifier did not receive the performance evidence rule")
 	}
@@ -91,51 +87,31 @@ func TestVerificationSendsAChangeWithWorkLeftBackToExecute(t *testing.T) {
 	}
 }
 
-func TestVerificationRecordsWhatIsStillOpenAfterRepeatedFindings(t *testing.T) {
-	e, marker, _ := verifying(t, spec.OutcomeChanges, spec.OutcomeChanges)
-	if res := handOff(t, e, doneHandoff); !res.IsError {
-		t.Fatalf("the first return should refuse the handoff, got %+v", res)
-	}
-	if res := handOff(t, e, doneHandoff); res.IsError {
-		t.Fatalf("repeated findings on the same tree should be saved, got %q", res.Text)
-	}
-	saved := savedHandoff(t, e, marker)
-	if !strings.Contains(saved, "## Verification\n") || !strings.Contains(saved, "### Findings\n") || strings.Contains(saved, "\n## Findings") {
-		t.Fatalf("the open findings should be recorded in the handoff, got:\n%s", saved)
-	}
-}
-
-func TestVerificationRecordsARepeatedReportOverANewTree(t *testing.T) {
-	e, marker, _ := verifying(t, spec.OutcomeChanges, spec.OutcomeChanges)
-	if res := handOff(t, e, doneHandoff); !res.IsError {
-		t.Fatalf("the first return should refuse the handoff, got %+v", res)
-	}
-	writeFile(t, e.host.Cwd(), "README", "x\nz\n")
-	if res := handOff(t, e, doneHandoff); res.IsError {
-		t.Fatalf("repeated findings on a new tree should be saved, got %q", res.Text)
-	}
-	if saved := savedHandoff(t, e, marker); !strings.Contains(saved, "same findings or tree repeated") {
-		t.Fatalf("the handoff should record the repeated findings, got:\n%s", saved)
-	}
-}
-
-func TestVerificationRecordsANewReportOnTheSameTree(t *testing.T) {
-	e, marker, _ := verifying(t)
-	reports := []string{"## Findings\ncache/cache.go:3: first finding.", "## Findings\ncache/cache.go:3: second finding."}
-	next := 0
-	e.verify = func(context.Context, string, string, VerifyInput, adapter.Update) (spec.Outcome, string, error) {
-		report := reports[next]
-		next++
-		return spec.OutcomeChanges, report, nil
-	}
-	if res := handOff(t, e, doneHandoff); !res.IsError {
-		t.Fatalf("the first return should refuse the handoff, got %+v", res)
-	}
-	if res := handOff(t, e, doneHandoff); res.IsError {
-		t.Fatalf("new findings on the same tree should be saved, got %q", res.Text)
-	}
-	if saved := savedHandoff(t, e, marker); !strings.Contains(saved, "same findings or tree repeated") {
-		t.Fatalf("the handoff should record the repeated tree, got:\n%s", saved)
+func TestVerificationRecordsWhatIsStillOpenWhenTheReportOrTheTreeRepeats(t *testing.T) {
+	for name, tc := range map[string]struct{ report, readme string }{
+		"both":       {"first", "x\ny\n"},
+		"the tree":   {"second", "x\ny\n"},
+		"the report": {"first", "x\nz\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, marker, _ := verifying(t)
+			report := "first"
+			e.verify = func(context.Context, string, string, VerifyInput, adapter.Update) (spec.Outcome, string, error) {
+				return spec.OutcomeChanges, "## Findings\ncache/cache.go:3: " + report + " finding.", nil
+			}
+			if res := handOff(t, e, doneHandoff); !res.IsError {
+				t.Fatalf("the first return should refuse the handoff, got %+v", res)
+			}
+			report = tc.report
+			writeFile(t, e.host.Cwd(), "README", tc.readme)
+			if res := handOff(t, e, doneHandoff); res.IsError {
+				t.Fatalf("the repeat should be saved, got %q", res.Text)
+			}
+			saved := savedHandoff(t, e, marker)
+			if !strings.Contains(saved, "same findings or tree repeated") || !strings.Contains(saved, "## Verification\n") || !strings.Contains(saved, "### Findings\n") || strings.Contains(saved, "\n## Findings") {
+				t.Fatalf("the open findings should be recorded in the handoff, got:\n%s", saved)
+			}
+		})
 	}
 }
 
@@ -230,12 +206,8 @@ func TestTheSecondReturnAsksToTestThePremise(t *testing.T) {
 func writeFile(t *testing.T, dir, name, text string) {
 	t.Helper()
 	path := filepath.Join(dir, filepath.FromSlash(name))
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	must.OK(t, os.WriteFile(path, []byte(text), 0o600))
 }
 
 func TestFinalReviewRejectsEditDuringInspection(t *testing.T) {
@@ -280,9 +252,7 @@ func TestAnUnverifiedChangeIsCommittedOnlyWhenTheUserAgrees(t *testing.T) {
 			if res := handOff(t, e, handoff); res.IsError {
 				t.Fatal(res.Text)
 			}
-			if err := e.RunCommand(t.Context(), CmdWorkflowNext, "--auto"); err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, e.RunCommand(t.Context(), CmdWorkflowNext, "--auto"))
 			status := uncommitted(t, e.host.Cwd())
 			if committed := !strings.Contains(status, "cache"); asked != tc.asked || committed != tc.committed {
 				t.Fatalf("asked %v, committed %v, want %v, %v; status:\n%s", asked, committed, tc.asked, tc.committed, status)

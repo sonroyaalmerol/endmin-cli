@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings/agy"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -321,9 +323,7 @@ func TestMigrateLegacyDefaultModelPrependsHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MigrateLegacyDefaultModel: %v", err)
 	}
-	if model != "foo/bar" {
-		t.Fatalf("migrated model = %q", model)
-	}
+	must.Equal(t, model, "foo/bar")
 	cfg, err := store.ModelConfig()
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
@@ -335,9 +335,7 @@ func TestMigrateLegacyDefaultModelPrependsHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second MigrateLegacyDefaultModel: %v", err)
 	}
-	if second != "" {
-		t.Fatalf("second migration returned %q", second)
-	}
+	must.Equal(t, second, "")
 	after, err := store.ModelConfig()
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)

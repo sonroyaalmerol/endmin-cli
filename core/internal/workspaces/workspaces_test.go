@@ -8,10 +8,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 type run struct {
@@ -30,7 +31,7 @@ func table(t *testing.T) (*Table, *run, string) {
 	t.Helper()
 	top := fspath.ResolveLenient(t.TempDir())
 	for _, dir := range []string{"project", "extra", "agent", "elsewhere"} {
-		testkit.Must(t, os.Mkdir(filepath.Join(top, dir), 0o700))
+		must.OK(t, os.Mkdir(filepath.Join(top, dir), 0o700))
 	}
 	host := &run{}
 	refuse := func(context.Context, string, guard.Access) error { return errors.New("refused by the test") }
@@ -42,16 +43,14 @@ func TestANewDirectoryAppliesToTheNextCall(t *testing.T) {
 	extra := filepath.Join(top, "extra")
 	input := map[string]any{"path": filepath.Join(extra, "a.txt")}
 	set, err := w.For(toolloop.ReadToolName, input)
-	testkit.Must(t, err)
+	must.OK(t, err)
 	if set.Root != filepath.Join(top, "project") {
 		t.Fatalf("root = %s, want the working directory while the other is not added", set.Root)
 	}
 	host.dirs = []string{extra}
 	set, err = w.For(toolloop.ReadToolName, input)
-	testkit.Must(t, err)
-	if set.Root != extra {
-		t.Fatalf("root = %s, want %s", set.Root, extra)
-	}
+	must.OK(t, err)
+	must.Equal(t, set.Root, extra)
 }
 
 func TestTheAgentDirectoryIsNoWorkspace(t *testing.T) {
@@ -68,7 +67,7 @@ func TestTheAgentDirectoryIsNoWorkspace(t *testing.T) {
 func TestAnAttachedFileCanBeReadButNotWritten(t *testing.T) {
 	w, host, top := table(t)
 	host.attached = filepath.Join(top, "elsewhere", "notes.md")
-	testkit.Must(t, w.Allowed(t.Context(), host.attached, guard.ReadAccess))
+	must.OK(t, w.Allowed(t.Context(), host.attached, guard.ReadAccess))
 	if err := w.Allowed(t.Context(), host.attached, guard.WriteAccess); err == nil {
 		t.Fatal("a file outside the run's directories may be written without asking")
 	}

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 )
 
@@ -20,13 +22,9 @@ func TestACommandLeavesNothingRunningAfterItExits(t *testing.T) {
 	}
 	for _, name := range []string{"grouped", "detached"} {
 		data, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		deadline := time.Now().Add(30 * time.Second)
 		for process.Alive(pid) && !zombie(pid) && time.Now().Before(deadline) {
 			time.Sleep(20 * time.Millisecond)

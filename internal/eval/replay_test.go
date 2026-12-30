@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -94,7 +96,7 @@ func prepareReplay(t *testing.T, r replay) (replayed, error) {
 		return out, err
 	}
 	parent = strings.TrimSpace(parent)
-	testkit.Must(t, os.MkdirAll(out.dir, 0o700))
+	must.OK(t, os.MkdirAll(out.dir, 0o700))
 	for _, step := range [][]string{
 		{"init", "--quiet", "--initial-branch=main"},
 		{"fetch", "--quiet", "--no-tags", fmt.Sprintf("--depth=%d", replayHistory), "file://" + source, parent},
@@ -144,7 +146,7 @@ func prepareReplay(t *testing.T, r replay) (replayed, error) {
 		return out, errProvesNothing
 	}
 	solved := filepath.Join(t.TempDir(), "solved")
-	testkit.Must(t, os.MkdirAll(solved, 0o700))
+	must.OK(t, os.MkdirAll(solved, 0o700))
 	for _, step := range [][]string{{"init", "--quiet"}, {"fetch", "--quiet", "--no-tags", "--depth=1", "file://" + source, r.Commit}, {"reset", "--quiet", "--hard", "FETCH_HEAD"}} {
 		if _, err := gitText(ctx, solved, step...); err != nil {
 			return out, err
@@ -161,7 +163,7 @@ func prepareReplay(t *testing.T, r replay) (replayed, error) {
 func (r replayed) score(t *testing.T, dir string) error {
 	t.Helper()
 	clean := filepath.Join(t.TempDir(), "score")
-	testkit.Must(t, os.CopyFS(clean, os.DirFS(dir)))
+	must.OK(t, os.CopyFS(clean, os.DirFS(dir)))
 	for _, name := range r.gone {
 		if err := os.Remove(filepath.Join(clean, filepath.FromSlash(name))); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -192,7 +194,7 @@ func replayEnv(t *testing.T) []string {
 		}
 	}
 	result, err := process.RunCommand(t.Context(), home, []string{"go", "env", "GOCACHE", "GOMODCACHE"}, nil, time.Minute, 4096)
-	testkit.Must(t, err)
+	must.OK(t, err)
 	if caches := strings.Fields(result.Stdout); len(caches) == 2 {
 		env = append(env, "GOCACHE="+caches[0], "GOMODCACHE="+caches[1])
 	}
@@ -225,7 +227,7 @@ func clampHistory(t *testing.T) string {
 
 func TestAReplayHidesTheCommitItAsksFor(t *testing.T) {
 	r, err := prepareReplay(t, replay{Repo: clampHistory(t), Commit: "HEAD~2"})
-	testkit.Must(t, err)
+	must.OK(t, err)
 	if !strings.Contains(r.prompt, "Add limit.Percent") {
 		t.Errorf("prompt = %q, want the commit's message", r.prompt)
 	}
@@ -233,7 +235,7 @@ func TestAReplayHidesTheCommitItAsksFor(t *testing.T) {
 		t.Errorf("limit.go = %q, want it as it was before the commit", text)
 	}
 	log, err := gitText(t.Context(), r.dir, "log", "--all", "--format=%s")
-	testkit.Must(t, err)
+	must.OK(t, err)
 	if strings.TrimSpace(log) != "init" {
 		t.Errorf("history = %q, want nothing of the commit or later ones", log)
 	}

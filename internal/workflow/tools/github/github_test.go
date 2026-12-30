@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -61,13 +63,9 @@ func (h *hubSite) changed() []string {
 func run(t *testing.T, host *user, site *hubSite, params string) string {
 	t.Helper()
 	result, err := Tool(adapter.Deps{Host: host, GitHub: site}).Run(t.Context(), json.RawMessage(params), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	raw, err := json.Marshal(result)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return string(raw)
 }
 
@@ -94,9 +92,7 @@ func TestAPullRequestIsOpenedFromTheBranchWithTheUsersYes(t *testing.T) {
 		t.Errorf("the user was asked %q", host.asked[0])
 	}
 	host.yes = true
-	if got := run(t, host, site, ask); !strings.Contains(got, "Opened #12: https://github.com/acme/app/pull/12") {
-		t.Fatalf("told %s", got)
-	}
+	must.Contain(t, run(t, host, site, ask), "Opened #12: https://github.com/acme/app/pull/12")
 	if sent := site.changed(); len(sent) != 1 || !strings.Contains(sent[0], `"base":"main"`) || !strings.Contains(sent[0], `"head":"fix"`) {
 		t.Fatalf("sent %q", sent)
 	}

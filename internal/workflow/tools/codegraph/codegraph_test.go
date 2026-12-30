@@ -4,9 +4,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -22,12 +23,8 @@ const (
 func newCodeRepo(t *testing.T, file, source string) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module retrymod\n\ngo 1.22\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, file), []byte(source), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module retrymod\n\ngo 1.22\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(dir, file), []byte(source), 0o600))
 	return dir
 }
 
@@ -72,9 +69,7 @@ func TestToolsOfferEveryCodeGraphToolInParallel(t *testing.T) {
 			t.Fatalf("%s execution mode = %q, want %q", tool.Spec.Name, tool.Spec.ExecutionMode, adapter.ExecutionParallel)
 		}
 	}
-	if !slices.Equal(names, want) {
-		t.Fatalf("Tools names = %v, want %v", names, want)
-	}
+	must.EqualSlices(t, names, want)
 }
 
 func TestLoopToolsOfferEveryCodeGraphToolInParallel(t *testing.T) {
@@ -96,9 +91,7 @@ func TestLoopToolsOfferEveryCodeGraphToolInParallel(t *testing.T) {
 			t.Fatalf("%s Parallel = false, want true", tool.Name)
 		}
 	}
-	if !slices.Equal(names, want) {
-		t.Fatalf("LoopTools names = %v, want %v", names, want)
-	}
+	must.EqualSlices(t, names, want)
 }
 
 func TestToolsAndLoopToolsReturnTheSameResults(t *testing.T) {
@@ -206,9 +199,7 @@ func TestSymbolSliceAndPackageDependencies(t *testing.T) {
 	root := newCodeRepo(t, "retry.go", "package retry\nimport \"strings\"\nfunc Start(){ Retry() }\nfunc Retry(){ work(strings.TrimSpace(\" x \")) }\nfunc work(string){}\n")
 	tools := codegraph.LoopTools(root, nil)
 	got, err := loopTool(t, tools, codegraph.CodeDefinitionTool).Run(t.Context(), json.RawMessage(`{"symbol":"Retry","slice":true}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, want := range []string{".Start", ".work", "func Retry()", "File imports: strings"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in %q", want, got)

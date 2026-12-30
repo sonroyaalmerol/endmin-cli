@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -79,16 +81,12 @@ func TestFilterGitPatchKeepsAllowedPathsWithSpacesAndQuotes(t *testing.T) {
 		paths = append(paths, `weird "quote".go`)
 	}
 	for _, name := range paths {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("one\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(dir, name), []byte("one\n"), 0o600))
 	}
 	testkit.Git(t, dir, "add", "-A")
 	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
 	for _, name := range paths {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("two\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(dir, name), []byte("two\n"), 0o600))
 	}
 	allow := func(path string) bool { return slices.Contains(paths, path) }
 	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff"}, allow, nil)
@@ -142,12 +140,8 @@ func TestFilteredGitInspectShowKeepsDeepPath(t *testing.T) {
 	dir := t.TempDir()
 	testkit.Git(t, dir, "init", "-q")
 	deep := "internal/very/deeply/nested/package/that/will/definitely/exceed/the/stat/summary/width/limit/file.go"
-	if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, deep)), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, deep), []byte("package deep\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, deep)), 0o755))
+	must.OK(t, os.WriteFile(filepath.Join(dir, deep), []byte("package deep\n"), 0o600))
 	testkit.Git(t, dir, "add", "-A")
 	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "deep")
 	allow := func(path string) bool { return path == deep }
@@ -162,9 +156,7 @@ func TestFilteredGitInspectShowOnAnnotatedTagKeepsAllowedFiles(t *testing.T) {
 	dir := t.TempDir()
 	testkit.Git(t, dir, "init", "-q")
 	for name, text := range map[string]string{"keep.go": "package keep\n", "secret.json": "{}\n"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600))
 	}
 	testkit.Git(t, dir, "add", "-A")
 	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
@@ -180,9 +172,7 @@ func TestFilteredGitInspectDiffStagedBeforeFirstCommit(t *testing.T) {
 	testkit.RequireGit(t)
 	dir := t.TempDir()
 	testkit.Git(t, dir, "init", "-q")
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o600))
 	testkit.Git(t, dir, "add", "-A")
 	allow := func(path string) bool { return path == "main.go" }
 	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff", Staged: true}, allow, nil)
@@ -203,16 +193,12 @@ func TestFilteredGitInspectDiffIgnoresRepositoryDiffPrefixConfig(t *testing.T) {
 			dir := t.TempDir()
 			testkit.Git(t, dir, "init", "-q")
 			for _, name := range []string{"keep.go", "secret.json"} {
-				if err := os.WriteFile(filepath.Join(dir, name), []byte("one\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				must.OK(t, os.WriteFile(filepath.Join(dir, name), []byte("one\n"), 0o600))
 			}
 			testkit.Git(t, dir, "add", "-A")
 			testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
 			for _, name := range []string{"keep.go", "secret.json"} {
-				if err := os.WriteFile(filepath.Join(dir, name), []byte("two\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				must.OK(t, os.WriteFile(filepath.Join(dir, name), []byte("two\n"), 0o600))
 			}
 			testkit.Git(t, dir, "config", cfg.key, cfg.value)
 			allow := func(path string) bool { return path == "keep.go" }
@@ -229,14 +215,10 @@ func TestFilteredGitInspectDiffChecksBothEndsOfARange(t *testing.T) {
 	dir := t.TempDir()
 	testkit.Git(t, dir, "init", "-q")
 	file := filepath.Join(dir, "main.go")
-	if err := os.WriteFile(file, []byte("package one\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(file, []byte("package one\n"), 0o600))
 	testkit.Git(t, dir, "add", "-A")
 	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
-	if err := os.WriteFile(file, []byte("package two\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(file, []byte("package two\n"), 0o600))
 	testkit.Git(t, dir, "add", "-A")
 	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "second")
 	allow := func(path string) bool { return path == "main.go" }

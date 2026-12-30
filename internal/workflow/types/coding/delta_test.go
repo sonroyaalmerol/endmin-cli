@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
@@ -19,12 +21,12 @@ func TestWorkflowDeltaShowsWhatTheLastCheckDidNotSee(t *testing.T) {
 	e.advanceTo(workflow.StageExecute)
 	write := func(name, text string) {
 		t.Helper()
-		must(t, os.WriteFile(filepath.Join(e.project, name), []byte(text), 0o600))
+		must.OK(t, os.WriteFile(filepath.Join(e.project, name), []byte(text), 0o600))
 	}
 	delta := func(args string, want ...string) string {
 		t.Helper()
 		res, err := e.execute(coding.ToolWorkflowDelta, args)
-		must(t, err)
+		must.OK(t, err)
 		for _, text := range want {
 			if !strings.Contains(res.Text, text) {
 				t.Errorf("delta %s lacks %q:\n%s", args, text, res.Text)
@@ -35,7 +37,7 @@ func TestWorkflowDeltaShowsWhatTheLastCheckDidNotSee(t *testing.T) {
 	write("seen.go", "package retry\n\nconst Seen = 1\n")
 	delta(`{}`, "1 files changed since the last check", "seen.go +3 -0", "no recorded check covers these", "no check recorded yet")
 	res, err := e.execute("workflow_check", `{}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError {
 		t.Fatal(res.Text)
 	}
@@ -52,7 +54,7 @@ func TestWorkflowDeltaShowsWhatTheLastCheckDidNotSee(t *testing.T) {
 	if _, err := e.execute(coding.ToolWorkflowDelta, `{"since":"yesterday"}`); err == nil {
 		t.Error("an unknown starting point was accepted")
 	}
-	must(t, os.Remove(filepath.Join(e.project, "later.go")))
+	must.OK(t, os.Remove(filepath.Join(e.project, "later.go")))
 	write("seen.go", "package retry\n\nconst Seen = 1\n")
 	delta(`{}`, "Nothing changed since the last check.")
 }

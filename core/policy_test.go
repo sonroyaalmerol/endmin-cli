@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
@@ -38,9 +40,7 @@ func TestStagePolicyBridgeCallsAreAllowed(t *testing.T) {
 			SessionID: host.SessionID(),
 			Request:   acp.PermissionRequest{SessionID: host.SessionID(), ToolCall: call},
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if decision.Verdict != agent.VerdictAllow {
 			t.Fatalf("bridge call %+v = %d (%s), want allow", call, decision.Verdict, decision.Reason)
 		}
@@ -52,18 +52,14 @@ func TestStagePolicyDesignAllowsReadOnlyWorkspaceTools(t *testing.T) {
 	host := f.host
 	inRun(t, host, workflow.StagePlan)
 	host.SetActive([]string{"read", "read_file", "grep_search", "glob_files", "ls", "edit", "write"})
-	if err := os.WriteFile(filepath.Join(host.Cwd(), "main.go"), []byte("package main\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(host.Cwd(), "main.go"), []byte("package main\n"), 0o600))
 	decide := func(call acp.ToolCallUpdate) agent.Decision {
 		t.Helper()
 		decision, err := host.policy().Decide(context.Background(), agent.PermissionRequest{
 			SessionID: host.SessionID(),
 			Request:   acp.PermissionRequest{SessionID: host.SessionID(), ToolCall: call},
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return decision
 	}
 	for _, call := range []acp.ToolCallUpdate{
@@ -116,9 +112,7 @@ func TestStagePolicyUnknownTools(t *testing.T) {
 				SessionID: host.SessionID(),
 				Request:   acp.PermissionRequest{SessionID: host.SessionID(), ToolCall: call},
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			if decision.Verdict != tc.want {
 				t.Fatalf("verdict = %d (%s), want %d", decision.Verdict, decision.Reason, tc.want)
 			}
@@ -181,9 +175,7 @@ func TestGuardRecovery(t *testing.T) {
 			{ToolCallID: "call-edit", Kind: acp.ToolKindEdit, Status: acp.ToolStatusInProgress, Locations: []acp.ToolCallLocation{{Path: "main.go"}}},
 		},
 	})
-	if err := host.Start("Ship the parser rewrite"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, host.Start("Ship the parser rewrite"))
 	testkit.WaitFor(t, 10*time.Second, func() bool {
 		return len(host.governanceNotices()) >= 1 && host.IsIdle()
 	}, "the governance notice and a settled run")
@@ -197,9 +189,7 @@ func TestGuardRecovery(t *testing.T) {
 		t.Fatalf("governance notices = %d, want 1 before the repeated blocked call stops re-prompting", len(notices))
 	}
 	for _, notice := range notices {
-		if !strings.Contains(notice, "blocked by the coding workflow") {
-			t.Fatalf("notice = %q", notice)
-		}
+		must.Contain(t, notice, "blocked by the coding workflow")
 	}
 	prompts := testkit.PromptTexts(f.fake.Prompts())
 	if len(prompts) != 2 {
@@ -217,9 +207,7 @@ func TestGuardRecovery(t *testing.T) {
 func TestAbortWithoutPromptKeepsFlagClear(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	if err := host.Abort(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, host.Abort(context.Background()))
 	if host.queue.Aborted() {
 		t.Fatal("abort without an active prompt set the aborted flag")
 	}
@@ -228,14 +216,11 @@ func TestAbortWithoutPromptKeepsFlagClear(t *testing.T) {
 func newProfileFixture(t *testing.T, events *eventLog) *hostFixture {
 	t.Helper()
 	logFile := filepath.Join(t.TempDir(), "acp.log")
-	if err := os.WriteFile(logFile, []byte("started\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(logFile, []byte("started\n"), 0o600))
 	f := newFixture(t, func(opts *Options) {
 		opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName, LogFile: logFile}
 		opts.Events = events.sink
 	})
-	f.host.fallbackWait = time.Millisecond
 	return f
 }
 
@@ -318,9 +303,7 @@ func TestStagePolicyBareBridgeChecks(t *testing.T) {
 			SessionID: f.host.SessionID(),
 			Request:   acp.PermissionRequest{SessionID: f.host.SessionID(), ToolCall: call},
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return decision
 	}
 	edit := acp.ToolCallUpdate{ToolCallID: "call-bare-edit", Name: toolloop.EditFileToolName, RawInput: []byte(`{"path":"main.go","old":"a","new":"b"}`)}
@@ -354,18 +337,12 @@ func TestStagePolicyBareEditFileHonorsEngineBlock(t *testing.T) {
 	host := f.host
 	marker := spec.Marker{ID: "run-AbCdEf", Stage: workflow.StageExecute}
 	raw, err := json.Marshal(marker)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	host.setEntries([]spec.Entry{{Type: workflow.MarkerType, Data: raw}})
 	store, err := workflow.Open(host.opts.AgentDir, coding.Contracts())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	if err := store.SaveState(marker.ID, workflow.State{SessionID: host.SessionID(), Stage: workflow.StageExecute}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SaveState(marker.ID, workflow.State{SessionID: host.SessionID(), Stage: workflow.StageExecute}))
 	block, _ := host.driver.OnToolCall(context.Background(), adapter.ToolCallEvent{ToolName: toolloop.EditToolName, Input: map[string]any{"path": "main.go"}})
 	if block == nil || !block.Block || !strings.Contains(block.Reason, workflow.ErrExecuteDirectWrite) {
 		t.Fatalf("engine edit = %+v, want the direct-write block", block)
@@ -375,9 +352,7 @@ func TestStagePolicyBareEditFileHonorsEngineBlock(t *testing.T) {
 		SessionID: host.SessionID(),
 		Request:   acp.PermissionRequest{SessionID: host.SessionID(), ToolCall: call},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, workflow.ErrExecuteDirectWrite) {
 		t.Fatalf("bare edit_file = %d (%s), want the engine block", decision.Verdict, decision.Reason)
 	}
@@ -385,13 +360,9 @@ func TestStagePolicyBareEditFileHonorsEngineBlock(t *testing.T) {
 
 func TestStagePolicyDecidesRunToolAsItDecidesADirectCall(t *testing.T) {
 	saved, err := spill.Keep("saved output")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	savedPath, err := json.Marshal(saved)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for name, tc := range map[string]struct {
 		stage       int
 		tool, input string

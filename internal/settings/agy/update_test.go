@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 )
 
 func installedAgy(t *testing.T, h *testHost) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "agy")
-	if err := os.WriteFile(path, []byte("x"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, []byte("x"), 0o700))
 	h.find("agy", path)
 	return path
 }

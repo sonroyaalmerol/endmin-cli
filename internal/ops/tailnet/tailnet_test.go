@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
@@ -93,9 +95,7 @@ func TestWaitDoesNotMarkTheNodeUpBeforeItHasAddresses(t *testing.T) {
 	if !up || name != "endmin.tail-scale.ts.net" || loginURL != "" {
 		t.Fatalf("status = (up=%v, name=%q, loginURL=%q), want the node up with its name and no login URL", up, name, loginURL)
 	}
-	if n.owner != "me@example.com" {
-		t.Fatalf("owner = %q, want %q", n.owner, "me@example.com")
-	}
+	must.Equal(t, n.owner, "me@example.com")
 	if statusCalls != 2 {
 		t.Fatalf("status calls = %d, want 2: one per notification while running, until the addresses arrive", statusCalls)
 	}

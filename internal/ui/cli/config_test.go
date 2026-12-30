@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -45,9 +47,7 @@ func TestConfigSetGetUnset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config set: %v", err)
 	}
-	if !strings.Contains(out, "log.level = debug (db)") {
-		t.Fatalf("config set output = %q", out)
-	}
+	must.Contain(t, out, "log.level = debug (db)")
 	if strings.Contains(out, "restart required") {
 		t.Fatalf("config set asks for a restart: %q", out)
 	}
@@ -85,9 +85,7 @@ func TestConfigRejectsInvalidValues(t *testing.T) {
 				t.Fatalf("config set %s = %q succeeded", tc.key, tc.value)
 			}
 			store, err := settings.Open(agentDir)
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			defer func() { _ = store.Close() }()
 			entry, err := store.Get(tc.key)
 			if tc.key == "nope" {
@@ -96,9 +94,7 @@ func TestConfigRejectsInvalidValues(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			if entry.Source != settings.SourceDefault {
 				t.Fatalf("%s source = %s, want default", tc.key, entry.Source)
 			}
@@ -116,9 +112,7 @@ func TestConfigSecretNeverPrintsTheValue(t *testing.T) {
 	if strings.Contains(out, secret) {
 		t.Fatalf("secret set printed the value: %q", out)
 	}
-	if !strings.Contains(out, "…1234") {
-		t.Fatalf("secret set output = %q", out)
-	}
+	must.Contain(t, out, "…1234")
 	out, err = configRun(t, "", "secret", "ls", "--agent-dir", agentDir)
 	if err != nil {
 		t.Fatalf("secret ls: %v", err)
@@ -159,9 +153,7 @@ func TestConfigModelsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("models import: %v", err)
 	}
-	if !strings.Contains(out, "imported") {
-		t.Fatalf("models import output = %q", out)
-	}
+	must.Contain(t, out, "imported")
 	out, err = configRun(t, "", "models", "export", "--agent-dir", agentDir, "-")
 	if err != nil {
 		t.Fatalf("models export: %v", err)
@@ -174,9 +166,7 @@ func TestConfigModelsRoundTrip(t *testing.T) {
 		t.Fatalf("models export file: %v", err)
 	}
 	data, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if strings.TrimSpace(string(data)) != doc {
 		t.Fatalf("exported file = %q", data)
 	}
@@ -203,16 +193,10 @@ func TestConfigImportMigratesLegacyFiles(t *testing.T) {
 	t.Setenv("ENDMIN_SKILLS", "")
 	t.Setenv("BRAVE_API_KEY", "")
 	agentDir := t.TempDir()
-	if err := os.WriteFile(spec.ModelConfigPath(agentDir), []byte(`{"driver":"acp"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(spec.ModelConfigPath(agentDir), []byte(`{"driver":"acp"}`), 0o600))
 	keysDir := filepath.Join(agentDir, "keys")
-	if err := os.MkdirAll(keysDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(keysDir, "openai"), []byte("sk-legacy-value\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(keysDir, 0o700))
+	must.OK(t, os.WriteFile(filepath.Join(keysDir, "openai"), []byte("sk-legacy-value\n"), 0o600))
 	out, err := configRun(t, "", "import", "--agent-dir", agentDir)
 	if err != nil {
 		t.Fatalf("config import: %v", err)
@@ -224,9 +208,7 @@ func TestConfigImportMigratesLegacyFiles(t *testing.T) {
 		t.Fatalf("config import leaked the secret: %q", out)
 	}
 	store, err := settings.Open(agentDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	defer func() { _ = store.Close() }()
 	if _, ok, err := store.Secret("provider/openai"); err != nil || !ok {
 		t.Fatalf("the legacy key was not imported: %v, %v", ok, err)
@@ -268,22 +250,16 @@ func TestConfigAccountAddListsSlugsAndHints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config account add work: %v", err)
 	}
-	if !strings.Contains(out, "added openai work") {
-		t.Fatalf("config account add output = %q", out)
-	}
+	must.Contain(t, out, "added openai work")
 	if _, err := configRun(t, "sk-me-5678\n", "account", "add", "--agent-dir", agentDir, "openai", "me"); err != nil {
 		t.Fatalf("config account add me: %v", err)
 	}
 	store, err := settings.Open(agentDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if err := store.UpdateAccount("openai", "work", "work@example.test", "", ""); err != nil {
 		t.Fatalf("update account name: %v", err)
 	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.Close())
 	out, err = configRun(t, "", "account", "ls", "--agent-dir", agentDir)
 	if err != nil {
 		t.Fatalf("config account ls: %v", err)
@@ -341,9 +317,7 @@ func TestConfigAccountDefaultAndUseSelectTheAccount(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config account default: %v", err)
 	}
-	if !strings.Contains(out, "openai default account is me") {
-		t.Fatalf("config account default output = %q", out)
-	}
+	must.Contain(t, out, "openai default account is me")
 	out, err = configRun(t, "", "account", "ls", "--agent-dir", agentDir)
 	if err != nil {
 		t.Fatalf("config account ls: %v", err)
@@ -360,9 +334,7 @@ func TestConfigAccountDefaultAndUseSelectTheAccount(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config account use: %v", err)
 	}
-	if !strings.Contains(out, "openai default account is work") {
-		t.Fatalf("config account use output = %q", out)
-	}
+	must.Contain(t, out, "openai default account is work")
 	out, err = configRun(t, "", "account", "ls", "--agent-dir", agentDir)
 	if err != nil {
 		t.Fatalf("config account ls: %v", err)
@@ -399,9 +371,7 @@ func TestConfigAccountRemoveMovesTheDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config account rm: %v", err)
 	}
-	if !strings.Contains(out, "removed openai work") {
-		t.Fatalf("config account rm output = %q", out)
-	}
+	must.Contain(t, out, "removed openai work")
 	out, err = configRun(t, "", "account", "ls", "--agent-dir", agentDir)
 	if err != nil {
 		t.Fatalf("config account ls: %v", err)
@@ -475,15 +445,11 @@ func TestConfigAccountAddRejectsBadSlug(t *testing.T) {
 func TestConfigAccountListMarksAMissingKeyNotConfigured(t *testing.T) {
 	agentDir := t.TempDir()
 	store, err := settings.Open(agentDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if err := store.UpdateAccount("openai", "ghost", "", settings.AccountKindKey, ""); err != nil {
 		t.Fatalf("update account: %v", err)
 	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.Close())
 	out, err := configRun(t, "", "account", "ls", "--agent-dir", agentDir)
 	if err != nil {
 		t.Fatalf("config account ls: %v", err)
@@ -497,15 +463,11 @@ func TestConfigAccountListMarksAMissingKeyNotConfigured(t *testing.T) {
 func TestConfigAccountListReportsAgyConnection(t *testing.T) {
 	agentDir := t.TempDir()
 	store, err := settings.Open(agentDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if err := store.UpdateAccount(spec.ProviderAntigravity, "work", "", settings.AccountKindGrant, ""); err != nil {
 		t.Fatalf("update account: %v", err)
 	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.Close())
 	out, err := configRun(t, "", "account", "ls", "--agent-dir", agentDir)
 	if err != nil {
 		t.Fatalf("config account ls: %v", err)
@@ -515,12 +477,8 @@ func TestConfigAccountListReportsAgyConnection(t *testing.T) {
 		t.Fatalf("antigravity row before sign-in = %v, want [antigravity work * not connected]", row)
 	}
 	path := agent.AgyAccountTokenPath(agentDir, "work")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	must.OK(t, os.WriteFile(path, []byte("{}"), 0o600))
 	out, err = configRun(t, "", "account", "ls", "--agent-dir", agentDir)
 	if err != nil {
 		t.Fatalf("config account ls: %v", err)

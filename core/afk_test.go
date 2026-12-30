@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/away"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
@@ -103,9 +105,7 @@ func TestAwayAnswersOutsideReadsWithinTheRiskLimitOnly(t *testing.T) {
 	f := newAwayFixture(t, "medium")
 	outside := testkit.OutsideTempDir(t)
 	notes := filepath.Join(outside, "notes.md")
-	if err := os.WriteFile(notes, []byte("notes\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(notes, []byte("notes\n"), 0o600))
 	f.host.requestAway("medium")
 	if err := f.host.workspaces.Allowed(t.Context(), notes, guard.ReadAccess); err != nil {
 		t.Fatalf("a read within the limit was declined: %v", err)
@@ -179,18 +179,12 @@ func TestAwayTakesOverInTheMiddleOfATurn(t *testing.T) {
 			told <- f.host.takeSteering(f.host.SessionID())
 		}
 	}})
-	if err := f.host.Input(t.Context(), "work", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "work", DeliverAsFollowUp))
 	f.desk.last(t, &f.desk.shown, "Apply the plan?")
-	if err := f.host.Input(t.Context(), "/afk", DeliverAsSteer); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/afk", DeliverAsSteer))
 	select {
 	case answer := <-answers:
-		if answer != "Apply it" {
-			t.Fatalf("answer = %q", answer)
-		}
+		must.Equal(t, answer, "Apply it")
 	case <-time.After(10 * time.Second):
 		t.Fatal("the question on screen was not taken over")
 	}
@@ -208,9 +202,7 @@ func TestAwayATurnThatEndsWithAQuestionGoesOn(t *testing.T) {
 	f := newAwayFixture(t, "high")
 	f.fake.SetScript(testkit.Script{MessageChunks: []string{"I can also fix the tests. **Shall I?**"}})
 	f.host.requestAway("on")
-	if err := f.host.Input(t.Context(), "look at it", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "look at it", DeliverAsFollowUp))
 	nudges := func() int {
 		n := 0
 		for _, prompt := range f.prompts() {
@@ -323,13 +315,9 @@ func TestAwayComingBackBeforeTheModelChoseGivesTheQuestionBack(t *testing.T) {
 			answers <- answer
 		}
 	}})
-	if err := f.host.Input(t.Context(), "work", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "work", DeliverAsFollowUp))
 	desk.last(t, &desk.shown, "Apply the plan?")
-	if err := f.host.Input(t.Context(), "/afk on", DeliverAsSteer); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/afk on", DeliverAsSteer))
 	select {
 	case <-asking:
 	case <-time.After(10 * time.Second):
@@ -338,9 +326,7 @@ func TestAwayComingBackBeforeTheModelChoseGivesTheQuestionBack(t *testing.T) {
 	desk.mu.Lock()
 	desk.silent = false
 	desk.mu.Unlock()
-	if err := f.host.Input(t.Context(), "/afk off", DeliverAsSteer); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "/afk off", DeliverAsSteer))
 	select {
 	case answer := <-answers:
 		if answer != "Reject it" {
@@ -394,17 +380,13 @@ func TestAwayNewsAfterTheLastToolResultWaitsForTheNextPrompt(t *testing.T) {
 			f.host.requestAway("on")
 		}
 	}})
-	if err := f.host.Input(t.Context(), "work", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "work", DeliverAsFollowUp))
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.prompts()) == 1 && !f.host.queue.Busy() }, "the turn to end")
 	time.Sleep(50 * time.Millisecond)
 	if prompts := f.prompts(); len(prompts) != 1 {
 		t.Fatalf("prompts = %q, want no turn started only to tell the model", prompts)
 	}
-	if err := f.host.Input(t.Context(), "go on", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Input(t.Context(), "go on", DeliverAsFollowUp))
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.prompts()) == 2 }, "the next prompt")
 	if prompt := f.prompts()[1]; !strings.Contains(prompt, "The user went away") || strings.Count(prompt, "The user went away") != 1 {
 		t.Fatalf("next prompt = %q, want the news once", prompt)

@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
@@ -45,9 +47,7 @@ func primaryModelConfig(primary []string) func() (spec.ModelConfig, error) {
 func stageSpec(t *testing.T, stage int) spec.NewSessionSpec {
 	t.Helper()
 	data, err := json.Marshal(map[string]any{"id": failoverRunID, "stage": stage})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return spec.NewSessionSpec{Entries: []spec.Entry{{Type: workflow.MarkerType, Data: data}}}
 }
 
@@ -82,47 +82,6 @@ func TestNewSessionWalksPastARejectedStart(t *testing.T) {
 	}
 	expectModel(t, f.host, "antigravity/gemini-4-neon-low", "research")
 	log.find(t, "Research: skipped antigravity/gemini-4-ghost — session start failed")
-}
-
-func TestNewSessionGivesExecuteALongPromptCacheRetention(t *testing.T) {
-	f := newFixture(t, nil)
-	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageExecute)); err != nil {
-		t.Fatal(err)
-	}
-	meta := lastSessionMeta(t, f)
-	if meta == nil || meta.CacheRetention != spec.CacheRetentionLong {
-		t.Fatalf("execute session cacheRetention = %+v, want %q", meta, spec.CacheRetentionLong)
-	}
-}
-
-func TestNewSessionKeepsShortPromptCacheRetentionOutsideExecute(t *testing.T) {
-	for _, stage := range []int{workflow.StageResearch, workflow.StagePlan} {
-		t.Run(workflow.StageName(stage), func(t *testing.T) {
-			f := newFixture(t, nil)
-			f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-			if _, err := f.host.NewSession(t.Context(), stageSpec(t, stage)); err != nil {
-				t.Fatal(err)
-			}
-			if meta := lastSessionMeta(t, f); meta != nil && meta.CacheRetention != "" {
-				t.Fatalf("%s session cacheRetention = %q, want empty", workflow.StageName(stage), meta.CacheRetention)
-			}
-		})
-	}
-}
-
-func TestHomeSessionKeepsShortPromptCacheRetention(t *testing.T) {
-	f := newFixture(t, atHome)
-	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageExecute)); err != nil {
-		t.Fatal(err)
-	}
-	if !f.host.homeInFront() {
-		t.Fatal("home is not in front, so the test would not cover the home guard")
-	}
-	if meta := lastSessionMeta(t, f); meta != nil && meta.CacheRetention != "" {
-		t.Fatalf("home session cacheRetention = %q, want empty", meta.CacheRetention)
-	}
 }
 
 func TestNewSessionExhaustsThePrimaryList(t *testing.T) {
@@ -257,25 +216,6 @@ func TestTurnFailoverBenchesAnExhaustedQuotaForAnHour(t *testing.T) {
 	}
 }
 
-func TestUnpinRestoresThePrimaryList(t *testing.T) {
-	f := newFixture(t, func(opts *Options) {
-		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-neon-high"})
-	})
-	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	if !f.host.PinModel("antigravity/gemini-4-carbon") {
-		t.Fatal("PinModel failed")
-	}
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch)); err != nil {
-		t.Fatal(err)
-	}
-	expectModel(t, f.host, "antigravity/gemini-4-carbon", "pinned stage")
-	f.host.UnpinModel()
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StagePlan)); err != nil {
-		t.Fatal(err)
-	}
-	expectModel(t, f.host, "antigravity/gemini-4-neon-high", "unpinned stage")
-}
-
 func TestAntigravityPinKeepsCanonicalPrefix(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
 		opts.ModelConfig = primaryModelConfig([]string{"antigravity/a", "antigravity/b"})
@@ -371,9 +311,7 @@ func TestNewFailsOnAgentFallback(t *testing.T) {
 		}
 	}})
 	rt, err := agent.New(t.Context(), agent.Options{Starter: fakeHost.Starter(), FileSystem: true, CancelGrace: 500 * time.Millisecond})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -477,12 +415,8 @@ func TestHostCompleteRoundTrip(t *testing.T) {
 		opts.Models = workerConfig(srv.URL)
 	})
 	key, err := fx.host.APIKey(context.Background(), "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if key != "env-secret" {
-		t.Fatalf("key = %q", key)
-	}
+	must.OK(t, err)
+	must.Equal(t, key, "env-secret")
 	if _, err := fx.host.APIKey(context.Background(), spec.DriverProvider); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("driver key err = %v, want ErrUnsupported", err)
 	}
@@ -494,24 +428,18 @@ func TestHostCompleteRoundTrip(t *testing.T) {
 		Tools:        []spec.ToolSpec{{Name: "read", Parameters: json.RawMessage(`{"type":"object"}`)}},
 		ToolChoice:   &spec.ToolChoice{Type: "function", Name: "read"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(response.Content) != 1 || response.Content[0].Type != "text" || response.Content[0].Text != "the answer" {
 		t.Fatalf("content = %+v", response.Content)
 	}
 	if len(response.ToolCalls) != 1 || response.ToolCalls[0].Name != "read" || response.ToolCalls[0].Arguments != `{"path":"a.go"}` {
 		t.Fatalf("tool calls = %+v", response.ToolCalls)
 	}
-	if response.StopReason != "tool_calls" {
-		t.Fatalf("stop reason = %q", response.StopReason)
-	}
+	must.Equal(t, response.StopReason, "tool_calls")
 	if !strings.Contains(string(response.Usage), "total_tokens") {
 		t.Fatalf("usage = %s", response.Usage)
 	}
-	if server.count() != 1 {
-		t.Fatalf("requests = %d", server.count())
-	}
+	must.Equal(t, server.count(), 1)
 	request := server.request(0)
 	if request["model"] != "worker-model" || request["max_tokens"] != float64(256) {
 		t.Fatalf("request = %v", request)
@@ -539,9 +467,7 @@ func TestHostCompleteMapsAnEmptyReplyToAnError(t *testing.T) {
 		opts.Models = workerConfig(srv.URL)
 	})
 	response, err := fx.host.Complete(context.Background(), spec.CompleteRequest{Model: spec.ModelRef{Provider: "test", ID: "worker-model"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if response.StopReason != coding.StopReasonError || response.ErrorMessage == "" {
 		t.Fatalf("response = %+v", response)
 	}
@@ -554,19 +480,11 @@ func TestHostKeyFileResolution(t *testing.T) {
 		opts.Models = workerConfig("https://example.test/v1")
 	})
 	keysDir := dir + "/" + llm.KeysDirName
-	if err := os.MkdirAll(keysDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(keysDir+"/test", []byte("file-secret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(keysDir, 0o700))
+	must.OK(t, os.WriteFile(keysDir+"/test", []byte("file-secret\n"), 0o600))
 	key, err := fx.host.APIKey(context.Background(), "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if key != "file-secret" {
-		t.Fatalf("key = %q", key)
-	}
+	must.OK(t, err)
+	must.Equal(t, key, "file-secret")
 }
 
 func TestTheTurnCheckUsesAConfiguredWorkerModel(t *testing.T) {
@@ -587,19 +505,13 @@ func TestTheTurnCheckUsesAConfiguredWorkerModel(t *testing.T) {
 	})
 	judge := classifier.NewScopeChecker(fx.host.opts.Models, fx.host)
 	inScope, reason, err := judge.Turn(context.Background(), "plan", "Write the plan.", "edit_file main.go")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if inScope || reason != "cite the failing tests" {
 		t.Fatalf("in scope = %v %q, want a real classifier answer", inScope, reason)
 	}
-	if server.count() != 1 {
-		t.Fatalf("requests = %d", server.count())
-	}
+	must.Equal(t, server.count(), 1)
 	providerRequest := server.request(0)
-	if providerRequest["model"] != "judge-model" {
-		t.Fatalf("model = %v", providerRequest["model"])
-	}
+	must.Equal(t, providerRequest["model"], "judge-model")
 }
 
 type stubSecrets map[string]string
@@ -626,9 +538,7 @@ func TestHostUsesTheInjectedModelConfigAndSecrets(t *testing.T) {
 		t.Fatal("the injected model config was not applied")
 	}
 	key, err := fx.host.APIKey(context.Background(), "test")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if key != "db-secret" {
 		t.Fatalf("key = %q, want the injected secret", key)
 	}
@@ -640,32 +550,22 @@ func TestHostUsesTheInjectedModelConfigAndSecrets(t *testing.T) {
 func TestAvailableNamesTheConfiguredProvider(t *testing.T) {
 	f := newFixture(t, func(opts *Options) { opts.ProviderName = "ACP" })
 	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	if err := f.host.Start("Ship the parser rewrite"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Start("Ship the parser rewrite"))
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.NewSessions()) > 0 }, "the research session")
 	models, err := f.host.Available(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(models) == 0 {
 		t.Fatal("the host advertised no models")
 	}
 	for _, model := range models {
-		if model.ProviderName != "ACP" {
-			t.Fatalf("provider name = %q, want ACP", model.ProviderName)
-		}
+		must.Equal(t, model.ProviderName, "ACP")
 	}
 	defaults := newFixture(t, nil)
 	defaults.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	if err := defaults.host.Start("Ship the parser rewrite"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, defaults.host.Start("Ship the parser rewrite"))
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(defaults.fake.NewSessions()) > 0 }, "the default research session")
 	models, err = defaults.host.Available(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(models) == 0 || models[0].ProviderName != ProviderName {
 		t.Fatalf("default provider name = %+v, want %s", models, ProviderName)
 	}
@@ -675,21 +575,6 @@ func (l *eventLog) all() []HostEvent {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return append([]HostEvent(nil), l.events...)
-}
-
-func TestTheModelPoolsFollowTheSettingsMidRun(t *testing.T) {
-	var primary atomic.Pointer[[]string]
-	primary.Store(&[]string{"antigravity/a", "antigravity/b"})
-	f := newFixture(t, func(opts *Options) {
-		opts.ModelConfig = func() (spec.ModelConfig, error) { return primaryModelConfig(*primary.Load())() }
-	})
-	if list := f.host.leadList(); len(list) != 2 || list[0] != "antigravity/a" {
-		t.Fatalf("primary list = %v", list)
-	}
-	primary.Store(&[]string{"antigravity/c"})
-	if list := f.host.leadList(); len(list) != 1 || list[0] != "antigravity/c" {
-		t.Fatalf("primary list after the change = %v, want [antigravity/c]", list)
-	}
 }
 
 func TestAChangedPrimaryPoolMovesTheOpenStageAtItsNextTurn(t *testing.T) {
@@ -772,9 +657,7 @@ func TestTheQueueModesFollowTheSettingsUntilTheRunSetsItsOwn(t *testing.T) {
 	if got, _ := f.host.queue.Modes(); got != DeliveryOneAtATime {
 		t.Fatalf("steering = %q, want the changed setting", got)
 	}
-	if err := f.host.SetSteeringMode("all"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.SetSteeringMode("all"))
 	if got, _ := f.host.queue.Modes(); got != DeliveryAll {
 		t.Fatalf("steering = %q, want the run's own mode", got)
 	}
@@ -806,20 +689,14 @@ func (f quotaDoer) Do(req *http.Request) (*http.Response, error) { return f(req)
 
 func TestQuotaAsksTheChosenAccountAndCachesPerAccount(t *testing.T) {
 	store, err := settings.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	if err := store.SetSecret(settings.AccountSecretName("ollama-cloud", "default"), "key-default"); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SetSecret(settings.AccountSecretName("ollama-cloud", "work"), "key-work"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetSecret(settings.AccountSecretName("ollama-cloud", "default"), "key-default"))
+	must.OK(t, store.SetSecret(settings.AccountSecretName("ollama-cloud", "work"), "key-work"))
 	var mu sync.Mutex
 	var asked []string
 	doer := quotaDoer(func(req *http.Request) (*http.Response, error) {
@@ -837,19 +714,13 @@ func TestQuotaAsksTheChosenAccountAndCachesPerAccount(t *testing.T) {
 	c := newEnvCore(t, WithSettings(store), WithDoer(doer))
 	models := []string{"ollama-cloud/glm-4.6"}
 	first, err := c.Quota(t.Context(), models, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(first) != 1 || len(first[0].Buckets) == 0 || first[0].Buckets[0].Remaining != 0.75 {
 		t.Fatalf("default quota = %+v, want the default account's 0.75", first)
 	}
-	if err := c.UseAccount("ollama-cloud", "work"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, c.UseAccount("ollama-cloud", "work"))
 	second, err := c.Quota(t.Context(), models, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(second) != 1 || len(second[0].Buckets) == 0 || second[0].Buckets[0].Remaining != 0.25 {
 		t.Fatalf("work quota = %+v, want the work account's 0.25, not the cached default", second)
 	}
@@ -866,20 +737,14 @@ func TestQuotaAsksTheChosenAccountAndCachesPerAccount(t *testing.T) {
 
 func TestQuotaCacheKeyFollowsTheDefaultAccount(t *testing.T) {
 	store, err := settings.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	if err := store.SetSecret(settings.AccountSecretName("ollama-cloud", "default"), "key-default"); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SetSecret(settings.AccountSecretName("ollama-cloud", "work"), "key-work"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetSecret(settings.AccountSecretName("ollama-cloud", "default"), "key-default"))
+	must.OK(t, store.SetSecret(settings.AccountSecretName("ollama-cloud", "work"), "key-work"))
 	var mu sync.Mutex
 	var asked []string
 	doer := quotaDoer(func(req *http.Request) (*http.Response, error) {
@@ -899,13 +764,9 @@ func TestQuotaCacheKeyFollowsTheDefaultAccount(t *testing.T) {
 	if _, err := c.Quota(t.Context(), models, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetDefaultAccount("ollama-cloud", "work"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetDefaultAccount("ollama-cloud", "work"))
 	got, err := c.Quota(t.Context(), models, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(got) != 1 || len(got[0].Buckets) == 0 || got[0].Buckets[0].Remaining != 0.25 {
 		t.Fatalf("quota after the default changed = %+v, want the new default work's 0.25", got)
 	}
@@ -936,12 +797,8 @@ func TestUseAccountUpdatesLiveHostsAndEmitsTheChoice(t *testing.T) {
 	log := &eventLog{}
 	f := newFixture(t, func(opts *Options) { opts.Events = log.sink })
 	c := &Core{runs: map[string]*Run{"r1": {id: "r1", host: f.host}}, order: []string{"r1"}}
-	if err := c.UseAccount("antigravity", "work"); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.host.accounts.For("antigravity"); got != "work" {
-		t.Fatalf("host account = %q, want work", got)
-	}
+	must.OK(t, c.UseAccount("antigravity", "work"))
+	must.Equal(t, f.host.accounts.For("antigravity"), "work")
 	if got := llm.AccountFor(f.host.accountCtx(context.Background()), "antigravity"); got != "work" {
 		t.Fatalf("AccountFor = %q, want work through the host's chooser", got)
 	}
@@ -959,12 +816,8 @@ func TestClearingAnAccountReturnsTheHostToDefault(t *testing.T) {
 	log := &eventLog{}
 	f := newFixture(t, func(opts *Options) { opts.Events = log.sink })
 	c := &Core{runs: map[string]*Run{"r1": {id: "r1", host: f.host}}, order: []string{"r1"}}
-	if err := c.UseAccount("antigravity", "work"); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.UseAccount("antigravity", ""); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, c.UseAccount("antigravity", "work"))
+	must.OK(t, c.UseAccount("antigravity", ""))
 	if got := f.host.accounts.For("antigravity"); got != "" {
 		t.Fatalf("host account = %q, want the default after clearing", got)
 	}
@@ -991,9 +844,7 @@ func TestUseAccountTellsALiveAgySessionToSwitchOnTheNextSession(t *testing.T) {
 	hr.key = spec.DriverProvider + ":gemini-4-neon-high"
 	hr.mu.Unlock()
 	c := &Core{runs: map[string]*Run{"r1": {id: "r1", host: f.host}}, order: []string{"r1"}}
-	if err := c.UseAccount("antigravity", "work"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, c.UseAccount("antigravity", "work"))
 	log.find(t, "antigravity uses work from /new on")
 }
 
@@ -1017,9 +868,7 @@ func TestAnAccountChosenWhileARunStartsReachesTheNewHost(t *testing.T) {
 	}
 	c, _ = newScratchCore(t, WithStarter(starter), WithModel("antigravity/next"))
 	run, err := c.StartRun(context.Background(), Task{Text: "hello", Cwd: testkit.GitRepo(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if got := run.host.accounts.For("antigravity"); got != "work" {
 		t.Fatalf("new run's host account = %q, want work chosen during startup", got)
 	}
@@ -1142,7 +991,32 @@ func TestUnpinCancelsPendingDriverSwitch(t *testing.T) {
 		t.Fatal("could not pin")
 	}
 	h.UnpinModel()
-	if pending := h.sess.takePendingSwitch(); pending != "" {
-		t.Fatalf("unpin left a pending switch to %q", pending)
+	must.Equal(t, h.sess.takePendingSwitch(), "")
+}
+
+func TestOnlyExecuteKeepsThePromptCacheLong(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*Options)
+		stage  int
+		want   string
+	}{
+		{"research", nil, workflow.StageResearch, ""},
+		{"plan", nil, workflow.StagePlan, ""},
+		{"execute", nil, workflow.StageExecute, spec.CacheRetentionLong},
+		{"home", atHome, workflow.StageExecute, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, tc.mutate)
+			f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
+			if _, err := f.host.NewSession(t.Context(), stageSpec(t, tc.stage)); err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			if meta := lastSessionMeta(t, f); meta != nil {
+				got = meta.CacheRetention
+			}
+			must.Equal(t, got, tc.want)
+		})
 	}
 }

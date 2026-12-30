@@ -6,22 +6,18 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func powershellInstall(t *testing.T, name string, modules bool) (exe, root string) {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	exe = filepath.Join(root, name)
-	if err := os.WriteFile(exe, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(exe, nil, 0600))
 	if modules {
-		if err := os.Mkdir(filepath.Join(root, "Modules"), 0700); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.Mkdir(filepath.Join(root, "Modules"), 0700))
 	}
 	return exe, root
 }
@@ -30,9 +26,7 @@ func legacyModules(t *testing.T) string {
 	t.Helper()
 	systemRoot := t.TempDir()
 	dir := filepath.Join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "Modules")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(dir, 0700))
 	return systemRoot
 }
 

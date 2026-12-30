@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
@@ -57,7 +59,7 @@ func TestTheImplementerLooksAtTheUIItChanged(t *testing.T) {
 	look := &frontend.Look{}
 	cfg := coding.WorkerConfig{Browser: browser.New(browser.Deps{}), Look: look}
 	result, err := coding.RunImplementer(t.Context(), e.runner, cfg, e.client(), coding.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo, Feed: quietFeed("zai/glm-5.4")})
-	workerMust(t, err)
+	must.OK(t, err)
 	if !result.OK || !strings.Contains(sentBack, "have not looked at it") || !strings.Contains(sentBack, "App.tsx") {
 		t.Fatalf("sent back %q, result %+v", sentBack, result)
 	}

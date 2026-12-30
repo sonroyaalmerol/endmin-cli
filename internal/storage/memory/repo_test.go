@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -28,16 +30,12 @@ func TestResolveRepoIDSharedByWorktreesAndSubdirs(t *testing.T) {
 	if !root.IsGit {
 		t.Fatalf("identity = %+v, want git", root)
 	}
-	if root.ID != fromSub.ID {
-		t.Fatalf("subdirectory id = %q, want %q", fromSub.ID, root.ID)
-	}
+	must.Equal(t, root.ID, fromSub.ID)
 	worktree := filepath.Join(t.TempDir(), "wt")
 	testkit.RequireGit(t)
 	testkit.Git(t, repo, "worktree", "add", worktree)
 	fromWorktree := mustResolve(t, worktree)
-	if fromWorktree.ID != root.ID {
-		t.Fatalf("worktree id = %q, want %q", fromWorktree.ID, root.ID)
-	}
+	must.Equal(t, fromWorktree.ID, root.ID)
 	if fromWorktree.CanonicalRoot != resolveLinks(worktree) {
 		t.Fatalf("worktree root = %q, want %q", fromWorktree.CanonicalRoot, worktree)
 	}

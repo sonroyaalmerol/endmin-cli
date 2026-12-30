@@ -4,15 +4,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/overlay"
 )
 
 func TestSettingItemTagsAndDoc(t *testing.T) {
 	cfg := newFakeConfig().seedDefault("fs.advertise").seedFlag("web.addr", "0.0.0.0:1", "flag")
 	entries, err := cfg.Settings()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	seen := map[string]overlay.DialogItem{}
 	for _, entry := range entries {
 		seen[entry.Key] = settingItem(entry)

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
@@ -16,9 +18,7 @@ import (
 func call(t *testing.T, params string) (string, bool) {
 	t.Helper()
 	res, err := Tool(adapter.Deps{AgentDir: agentDir(t)}).Run(t.Context(), json.RawMessage(params), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return res.Text, res.IsError
 }
 

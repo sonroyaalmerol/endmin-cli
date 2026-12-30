@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 )
 
@@ -45,13 +47,9 @@ func recordRun(path string) int {
 func seenByBreakCheck(t *testing.T, runner, manifest string) map[string]string {
 	t.Helper()
 	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	binary, err := os.ReadFile(self)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	program := runner
 	if runtime.GOOS == "windows" {
 		program += ".exe"
@@ -63,9 +61,7 @@ func seenByBreakCheck(t *testing.T, runner, manifest string) map[string]string {
 		filepath.Join(root, manifest): []byte("module calc\n"),
 		source:                        []byte("a + b"),
 	} {
-		if err := os.WriteFile(path, body, 0o700); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(path, body, 0o700))
 	}
 	record := filepath.Join(t.TempDir(), "seen")
 	t.Setenv("PATH", bin)
@@ -76,17 +72,13 @@ func seenByBreakCheck(t *testing.T, runner, manifest string) map[string]string {
 		Resolve: func(context.Context, string) (string, error) { return source, nil },
 	})
 	args, err := json.Marshal(breakCheckArgs{Runner: runner, Path: "calc.txt", Old: "a + b", New: "a - b"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	out, err := tool.Run(t.Context(), args)
 	if err != nil || !strings.HasPrefix(out, "NOT caught") {
 		t.Fatalf("break_check = %q, %v; want both runs of the fake %s to pass", out, err, runner)
 	}
 	data, err := os.ReadFile(record)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	seen := map[string]string{}
 	for line := range strings.Lines(string(data)) {
 		for _, prefix := range []string{argsSeen, tmpSeen, jobsSeen} {
@@ -108,9 +100,7 @@ func TestBreakCheckGivesTestsATemporaryDirectoryInTheUserCacheThatIsRemovedAfter
 		t.Setenv(name, home)
 	}
 	cacheDir, err := os.UserCacheDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	checkTmp := seenByBreakCheck(t, projectcheck.RunnerGo, "go.mod")[tmpSeen]
 	if under := filepath.Join(cacheDir, "endmin", "checktmp") + string(filepath.Separator); !strings.HasPrefix(checkTmp, under) {
 		t.Fatalf("temporary directory = %q, want one existing directory under %q in all four variables", checkTmp, under)

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/ipn/store/mem"
 	"tailscale.com/net/netns"
@@ -46,9 +48,7 @@ func greeting(t *testing.T, oneUser bool) string {
 	defer cancel()
 	control := newTailnet(t, oneUser)
 	node, err := Start(ctx, Options{Dir: t.TempDir(), Hostname: "endmin", ControlURL: control, Logger: slog.New(slog.DiscardHandler)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = node.Close() })
 	select {
 	case <-node.Ready():
@@ -59,9 +59,7 @@ func greeting(t *testing.T, oneUser bool) string {
 		t.Fatalf("status = (up=%v, loginURL=%q), want the node up with no sign-in link left", up, loginURL)
 	}
 	ln, err := node.Listen(":7879")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -88,9 +86,7 @@ func greeting(t *testing.T, oneUser bool) string {
 		}
 	}
 	defer func() { _ = conn.Close() }()
-	if err := conn.SetReadDeadline(time.Now().Add(20 * time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, conn.SetReadDeadline(time.Now().Add(20*time.Second)))
 	heard, _ := io.ReadAll(conn)
 	return string(heard)
 }
@@ -136,9 +132,7 @@ func TestCloseReturnsWhileUnauthenticated(t *testing.T) {
 	t.Cleanup(control.Close)
 	t.Cleanup(func() { close(stop) })
 	node, err := Start(t.Context(), Options{Dir: t.TempDir(), Hostname: "endmin", ControlURL: control.URL, Logger: slog.New(slog.DiscardHandler)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	done := make(chan error, 1)
 	go func() { done <- node.Close() }()
 	select {

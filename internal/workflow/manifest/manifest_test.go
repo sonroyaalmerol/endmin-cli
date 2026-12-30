@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -36,21 +38,15 @@ stages:
 func write(t *testing.T, text string) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "collect.md"), []byte("Collect the changes since {{last}}."), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "collect.md"), []byte("Collect the changes since {{last}}."), 0o600))
 	file := filepath.Join(dir, "notes.workflow.yaml")
-	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(file, []byte(text), 0o600))
 	return file
 }
 
 func TestAUsersWorkflowReachesTheModelAsWritten(t *testing.T) {
 	m, err := LoadFile(write(t, staged))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if got := m.System().Text().String(); got != "Work through the {{stages}}." {
 		t.Fatalf("prompt = %q, want the text with its braces", got)
 	}
@@ -84,9 +80,7 @@ func TestAWorkflowThatCannotRunIsRefused(t *testing.T) {
 		"artifact":      {"builds: true", "artifact: a/b.md", "name of a Markdown file"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if !strings.Contains(staged, tc.old) {
-				t.Fatalf("the manifest has no %q", tc.old)
-			}
+			must.Contain(t, staged, tc.old)
 			_, err := LoadFile(write(t, strings.Replace(staged, tc.old, tc.new, 1)))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want it to hold %q", err, tc.want)
@@ -97,30 +91,20 @@ func TestAWorkflowThatCannotRunIsRefused(t *testing.T) {
 
 func TestTheSchemaTakesWhatTheLoaderTakes(t *testing.T) {
 	schema, err := contract.Parse(SchemaJSON)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	files, err := filepath.Glob("../builtin/*/*.workflow.yaml")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("built-in workflows = %v, %v", files, err)
 	}
 	examples, err := filepath.Glob("../../../docs/extending/examples/*.workflow.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, file := range append(files, examples...) {
 		data, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		var document any
-		if err := yaml.Unmarshal(data, &document); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, yaml.Unmarshal(data, &document))
 		raw, err := json.Marshal(document)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if err := schema.Validate(raw); err != nil {
 			t.Errorf("%s: %v", file, err)
 		}

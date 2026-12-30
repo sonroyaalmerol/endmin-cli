@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -16,6 +18,7 @@ const (
 )
 
 func TestCacheLearnerStartsAtTheFloor(t *testing.T) {
+	t.Parallel()
 	learner := agent.CacheLearnerFor("")
 	if got := learner.TTL(learnModel, spec.CacheRetentionShort, floorTTL); got != floorTTL {
 		t.Fatalf("TTL = %s, want the floor %s", got, floorTTL)
@@ -27,6 +30,7 @@ func TestCacheLearnerStartsAtTheFloor(t *testing.T) {
 }
 
 func TestCacheLearnerRaisesTheTTLToTheLongestHit(t *testing.T) {
+	t.Parallel()
 	learner := agent.CacheLearnerFor("")
 	learner.Observe(learnModel, spec.CacheRetentionShort, floorTTL, 12*time.Minute, true)
 	learner.Observe(learnModel, spec.CacheRetentionShort, floorTTL, 20*time.Minute, true)
@@ -39,6 +43,7 @@ func TestCacheLearnerRaisesTheTTLToTheLongestHit(t *testing.T) {
 }
 
 func TestCacheLearnerCapsTheTTLBelowAMiss(t *testing.T) {
+	t.Parallel()
 	learner := agent.CacheLearnerFor("")
 	learner.Observe(learnModel, spec.CacheRetentionShort, floorTTL, 12*time.Minute, true)
 	learner.Observe(learnModel, spec.CacheRetentionShort, floorTTL, 30*time.Minute, true)
@@ -49,6 +54,7 @@ func TestCacheLearnerCapsTheTTLBelowAMiss(t *testing.T) {
 }
 
 func TestCacheLearnerForgetsAMissOutsideItsWindow(t *testing.T) {
+	t.Parallel()
 	learner := agent.CacheLearnerFor("")
 	learner.Observe(learnModel, spec.CacheRetentionShort, floorTTL, 6*time.Minute, false)
 	for range 16 {
@@ -60,6 +66,7 @@ func TestCacheLearnerForgetsAMissOutsideItsWindow(t *testing.T) {
 }
 
 func TestCacheLearnerIgnoresGapsUnderTheFloor(t *testing.T) {
+	t.Parallel()
 	learner := agent.CacheLearnerFor("")
 	learner.Observe(learnModel, spec.CacheRetentionShort, floorTTL, 30*time.Minute, true)
 	learner.Observe(learnModel, spec.CacheRetentionShort, floorTTL, time.Minute, false)
@@ -69,6 +76,7 @@ func TestCacheLearnerIgnoresGapsUnderTheFloor(t *testing.T) {
 }
 
 func TestCacheLearnerCapsAtADay(t *testing.T) {
+	t.Parallel()
 	learner := agent.CacheLearnerFor("")
 	learner.Observe(learnModel, spec.CacheRetentionShort, floorTTL, 30*time.Hour, true)
 	if got := learner.TTL(learnModel, spec.CacheRetentionShort, floorTTL); got != 24*time.Hour {
@@ -77,6 +85,7 @@ func TestCacheLearnerCapsAtADay(t *testing.T) {
 }
 
 func TestCacheLearnerKeepsLongAndShortRetentionsApart(t *testing.T) {
+	t.Parallel()
 	learner := agent.CacheLearnerFor("")
 	learner.Observe(learnModel, spec.CacheRetentionLong, time.Hour, 2*time.Hour, true)
 	if got := learner.TTL(learnModel, spec.CacheRetentionShort, floorTTL); got != floorTTL {
@@ -88,23 +97,21 @@ func TestCacheLearnerKeepsLongAndShortRetentionsApart(t *testing.T) {
 }
 
 func TestCacheLearnerPersistsAcrossRuns(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	agent.CacheLearnerFor(dir).Observe(learnModel, spec.CacheRetentionShort, floorTTL, 18*time.Minute, true)
 	data, err := os.ReadFile(filepath.Join(dir, "prompt-cache-ttl.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	// A new process finds the file in a fresh agent directory.
 	next := t.TempDir()
-	if err := os.WriteFile(filepath.Join(next, "prompt-cache-ttl.json"), data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(next, "prompt-cache-ttl.json"), data, 0o600))
 	if got := agent.CacheLearnerFor(next).TTL(learnModel, spec.CacheRetentionShort, floorTTL); got != 18*time.Minute {
 		t.Fatalf("TTL after reload = %s, want 18m", got)
 	}
 }
 
 func TestLearnedCacheTTLKeepsALongerIdleWarm(t *testing.T) {
+	t.Parallel()
 	learner := agent.CacheLearnerFor("")
 	learner.Observe(learnModel, spec.CacheRetentionShort, floorTTL, 20*time.Minute, true)
 	comp, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow, learner: learner})
@@ -116,6 +123,7 @@ func TestLearnedCacheTTLKeepsALongerIdleWarm(t *testing.T) {
 }
 
 func TestAnIdleGapThatStillHitsIsLearned(t *testing.T) {
+	t.Parallel()
 	learner := agent.CacheLearnerFor("")
 	_, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow, learner: learner})
 	clock.advance(20 * time.Minute)
@@ -126,6 +134,7 @@ func TestAnIdleGapThatStillHitsIsLearned(t *testing.T) {
 }
 
 func TestAMissOnAnUnchangedPrefixIsLearned(t *testing.T) {
+	t.Parallel()
 	learner := agent.CacheLearnerFor("")
 	learner.Observe(learnModel, spec.CacheRetentionShort, floorTTL, 30*time.Minute, true)
 	missAfterFirst := func(n int) string {
@@ -144,6 +153,7 @@ func TestAMissOnAnUnchangedPrefixIsLearned(t *testing.T) {
 }
 
 func TestAMissAfterOurOwnCompactionIsNotLearned(t *testing.T) {
+	t.Parallel()
 	learner := agent.CacheLearnerFor("")
 	missAfterFirst := func(n int) string {
 		if n <= toolTurns+1 {

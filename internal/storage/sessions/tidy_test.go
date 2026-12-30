@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
 )
@@ -19,18 +21,10 @@ const week = 7 * 24 * time.Hour
 func savedSession(t *testing.T, store *sessions.Store, title string) string {
 	t.Helper()
 	journal, err := store.Create("/work", nil, "first title")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.AppendBlock(json.RawMessage(`{"text":"` + strings.Repeat("hello ", 500) + `"}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.SetName(title); err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.Close(true); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, journal.AppendBlock(json.RawMessage(`{"text":"`+strings.Repeat("hello ", 500)+`"}`)))
+	must.OK(t, journal.SetName(title))
+	must.OK(t, journal.Close(true))
 	return journal.Path()
 }
 
@@ -63,12 +57,8 @@ func TestACompressedSessionListsAndResumes(t *testing.T) {
 	if freed, err := store.Tidy(t.Context(), later, week, week); err != nil || freed != (storage.Freed{}) {
 		t.Fatalf("an open session was tidied: %+v, %v", freed, err)
 	}
-	if err := journal.AppendBlock(json.RawMessage(`{"text":"more"}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.Close(true); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, journal.AppendBlock(json.RawMessage(`{"text":"more"}`)))
+	must.OK(t, journal.Close(true))
 	if log, err := sessions.Read(path); err != nil || len(log.Blocks) != 2 {
 		t.Fatalf("after resuming: %+v, %v", log, err)
 	}
@@ -95,9 +85,7 @@ func TestSessionsAreDeletedOnlyWithALimit(t *testing.T) {
 func TestSheddingASessionSparesTheOpenOne(t *testing.T) {
 	store := newStore(t)
 	journal, err := store.Create("/work", nil, "open")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	kept, err := store.Rotatable()
 	if err != nil || len(kept) != 1 {
 		t.Fatalf("rotatable = %+v, %v", kept, err)
@@ -105,12 +93,8 @@ func TestSheddingASessionSparesTheOpenOne(t *testing.T) {
 	if err := kept[0].Remove(); !errors.Is(err, storage.ErrInUse) {
 		t.Fatalf("remove = %v, want ErrInUse while it is open", err)
 	}
-	if err := journal.Close(true); err != nil {
-		t.Fatal(err)
-	}
-	if err := kept[0].Remove(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, journal.Close(true))
+	must.OK(t, kept[0].Remove())
 	if _, err := os.Stat(journal.Path() + ".lock"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("lock stat = %v, want it removed", err)
 	}

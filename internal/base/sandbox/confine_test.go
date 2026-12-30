@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 )
@@ -18,13 +20,9 @@ import (
 func fakeHome(t *testing.T) string {
 	t.Helper()
 	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	home, err := os.MkdirTemp(cwd, "home-")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := os.RemoveAll(home); err != nil {
 			t.Error(err)
@@ -37,12 +35,8 @@ func fakeHome(t *testing.T) string {
 		".agent/settings.db", ".agent/skills/one", ".agent/tmp/spill",
 	} {
 		path := filepath.Join(home, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte("text"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		must.OK(t, os.WriteFile(path, []byte("text"), 0o600))
 	}
 	return home
 }
@@ -60,15 +54,11 @@ func TestAConfinedCommandBuildsButReachesNoCredentials(t *testing.T) {
 	run := func(args ...string) process.RunResult {
 		t.Helper()
 		result, err := process.RunCommand(ctx, project, append([]string{helper, helperCommand}, args...), nil, 30*time.Second, 8192)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return result
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	defer func() {
 		if err := listener.Close(); err != nil {
 			t.Error(err)
@@ -102,20 +92,14 @@ func TestAConfinedCommandBuildsButReachesNoCredentials(t *testing.T) {
 func TestAPolicyCoversTheCheckoutButNeverTheHomeDirectory(t *testing.T) {
 	home := fakeHome(t)
 	nested := filepath.Join(home, "project", "web")
-	if err := os.MkdirAll(nested, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(nested, 0o700))
 	policy := sandbox.ForBuilds(home, "", []string{"GOCACHE=" + home}, nested)
 	if !slices.Contains(policy.Write, filepath.Join(home, "project")) {
 		t.Errorf("write = %q, want the whole checkout, as a build of a part may write beside it", policy.Write)
 	}
-	if err := os.MkdirAll(filepath.Join(home, ".git"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Join(home, ".git"), 0o700))
 	notes := filepath.Join(home, "notes")
-	if err := os.MkdirAll(notes, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(notes, 0o700))
 	policy = sandbox.ForBuilds(home, "", []string{"GOCACHE=" + home}, notes)
 	if slices.Contains(policy.Write, home) {
 		t.Errorf("write = %q, want no home directory although it is a checkout and a cache", policy.Write)
@@ -128,14 +112,10 @@ func TestAConfinedLinkedWorktreeReachesTheRepositoryItShares(t *testing.T) {
 	private := filepath.Join(shared, "worktrees", "two")
 	linked := filepath.Join(home, "two")
 	for _, dir := range []string{private, linked} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(dir, 0o700))
 	}
 	for path, text := range map[string]string{filepath.Join(linked, ".git"): "gitdir: " + private + "\n", filepath.Join(private, "commondir"): "../..\n"} {
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(path, []byte(text), 0o600))
 	}
 	if policy := sandbox.ForBuilds(home, "", nil, linked); !slices.Contains(policy.Write, shared) || !slices.Contains(policy.Write, linked) {
 		t.Errorf("write = %q, want the worktree and %s", policy.Write, shared)

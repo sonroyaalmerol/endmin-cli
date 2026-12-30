@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -16,52 +18,37 @@ import (
 func newStoringCore(t *testing.T, dir string, starter *testkit.ACPHost) *core.Core {
 	t.Helper()
 	c, err := core.New(core.WithAgentDir(dir), core.WithStarter(starter.Starter()), core.WithRunStore(),
-		core.WithLogger(slog.New(slog.DiscardHandler)), core.WithCancelGrace(500*time.Millisecond))
-	if err != nil {
-		t.Fatal(err)
-	}
+		core.WithLogger(slog.New(slog.DiscardHandler)), core.WithCancelGrace(100*time.Millisecond))
+	must.OK(t, err)
 	return c
 }
 
 func TestARunGoesOnInTheNextProcess(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	repo := testkit.GitRepo(t)
 	starter := testkit.NewACPHost()
 	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"Look", "ing"}})
 	first := newStoringCore(t, dir, starter)
 	run, err := first.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: repo})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	waitEvent(t, run, 10*time.Second, "turn_end", eventType("turn_end"))
 	run.SetTitle("parser")
 	closed, err := first.StartRun(context.Background(), core.Task{Text: "Closed on purpose", Cwd: repo})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	waitEvent(t, closed, 10*time.Second, "turn_end", eventType("turn_end"))
-	if err := closed.Close(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, closed.Close(context.Background()))
 	before, sub := run.Attach()
 	sub.Unsubscribe()
-	if err := first.Close(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, first.Close(context.Background()))
 
 	second := newStoringCore(t, dir, starter)
 	t.Cleanup(func() { _ = second.Close(context.Background()) })
 	stored, err := second.StoredRuns()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(stored) != 2 {
-		t.Fatalf("stored runs = %d, want 2", len(stored))
-	}
+	must.OK(t, err)
+	must.Equal(t, len(stored), 2)
 	restored, err := second.RestoreLive(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(restored) != 1 || restored[0].ID() != run.ID() {
 		t.Fatalf("restored = %v, want only the run that was going on", restored)
 	}
@@ -70,9 +57,7 @@ func TestARunGoesOnInTheNextProcess(t *testing.T) {
 	if gap := info.Started.Sub(run.Info().Started).Abs(); info.Text != "Ship the parser rewrite" || gap > time.Millisecond {
 		t.Fatalf("info = %+v, want the run's own", info)
 	}
-	if again.Title() != "parser" {
-		t.Fatalf("title = %q, want parser", again.Title())
-	}
+	must.Equal(t, again.Title(), "parser")
 	after, sub := again.Attach()
 	sub.Unsubscribe()
 	if len(after) < len(before) {
@@ -89,6 +74,7 @@ func TestARunGoesOnInTheNextProcess(t *testing.T) {
 }
 
 func TestARestoredRunThatCannotReattachCarriesTheLostSessionOn(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	repo := testkit.GitRepo(t)
 	starter := testkit.NewACPHost()
@@ -96,21 +82,15 @@ func TestARestoredRunThatCannotReattachCarriesTheLostSessionOn(t *testing.T) {
 	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"Reading the ", "parser now."}})
 	first := newStoringCore(t, dir, starter)
 	run, err := first.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: repo})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	waitEvent(t, run, 10*time.Second, "turn_end", eventType("turn_end"))
-	if err := first.Close(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, first.Close(context.Background()))
 
 	second := newStoringCore(t, dir, starter)
 	t.Cleanup(func() { _ = second.Close(context.Background()) })
 	before := starter.Fake()
 	restored, err := second.RestoreLive(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(restored) != 1 {
 		t.Fatalf("restored %d runs, want 1", len(restored))
 	}
@@ -130,22 +110,17 @@ func TestARestoredRunThatCannotReattachCarriesTheLostSessionOn(t *testing.T) {
 // A user who went away stays away across a daemon restart, at the limit they
 // chose, or the restored run would wait on them for every question.
 func TestARestoredRunKeepsTheUserAway(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	repo := testkit.GitRepo(t)
 	starter := testkit.NewACPHost()
 	first := newStoringCore(t, dir, starter)
 	run, err := first.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: repo})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	waitEvent(t, run, 10*time.Second, "turn_end", eventType("turn_end"))
-	if err := run.FollowUp(context.Background(), "/afk medium"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, run.FollowUp(context.Background(), "/afk medium"))
 	waitEvent(t, run, 10*time.Second, "the away status", awayStatus("medium"))
-	if err := first.Close(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, first.Close(context.Background()))
 
 	second := newStoringCore(t, dir, starter)
 	t.Cleanup(func() { _ = second.Close(context.Background()) })

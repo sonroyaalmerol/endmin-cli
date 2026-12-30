@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -51,9 +53,7 @@ func TestAuthCodeURL(t *testing.T) {
 		}
 	}
 	challenge := sha256.Sum256([]byte(pending.Verifier))
-	if got := query.Get("code_challenge"); got != base64.RawURLEncoding.EncodeToString(challenge[:]) {
-		t.Fatalf("code challenge = %q", got)
-	}
+	must.Equal(t, query.Get("code_challenge"), base64.RawURLEncoding.EncodeToString(challenge[:]))
 }
 
 func TestNormalizeCode(t *testing.T) {
@@ -95,9 +95,7 @@ func TestNormalizeCode(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if code != tc.want {
-				t.Fatalf("code = %q, want %q", code, tc.want)
-			}
+			must.Equal(t, code, tc.want)
 		})
 	}
 }
@@ -153,9 +151,7 @@ func TestTokenFileMarshal(t *testing.T) {
 	if decoded.AuthMethod != AuthMethod || decoded.IDToken != "id" {
 		t.Fatalf("decoded = %+v", decoded)
 	}
-	if !strings.Contains(text, expiry.Format(time.RFC3339Nano)) {
-		t.Fatalf("expiry is not RFC3339Nano: %s", text)
-	}
+	must.Contain(t, text, expiry.Format(time.RFC3339Nano))
 }
 
 func TestExchangeRetriesNextSecret(t *testing.T) {
@@ -195,9 +191,7 @@ func TestExchangeDoesNotRetryOtherErrors(t *testing.T) {
 	if _, err := Exchange(context.Background(), server.Client(), creds, "code", "verifier"); err == nil {
 		t.Fatal("expected an error")
 	}
-	if calls != 1 {
-		t.Fatalf("calls = %d", calls)
-	}
+	must.Equal(t, calls, 1)
 }
 
 func TestExchangeCodeRejected(t *testing.T) {
@@ -265,9 +259,7 @@ func TestExchangeEmptySecrets(t *testing.T) {
 
 func TestEmail(t *testing.T) {
 	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"email":"user@example.test"}`))
-	if got := Email("header." + payload + ".signature"); got != "user@example.test" {
-		t.Fatalf("email = %q", got)
-	}
+	must.Equal(t, Email("header."+payload+".signature"), "user@example.test")
 	for _, value := range []string{"", "header", "header.%%%.signature", "header." + base64.RawURLEncoding.EncodeToString([]byte("not json")) + ".sig"} {
 		if got := Email(value); got != "" {
 			t.Fatalf("Email(%q) = %q", value, got)
@@ -325,9 +317,7 @@ func TestDiscoverFindsClientIDAndSecret(t *testing.T) {
 	if err != nil {
 		t.Fatalf("credentials: %v", err)
 	}
-	if creds.ClientID != ConsumerClientID {
-		t.Fatalf("client id = %q", creds.ClientID)
-	}
+	must.Equal(t, creds.ClientID, ConsumerClientID)
 	if len(creds.Secrets) != 1 || creds.Secrets[0] != testkit.AgySecret {
 		t.Fatalf("secrets = %v", creds.Secrets)
 	}
@@ -409,9 +399,7 @@ func TestDiscoverFollowsPowerShellShim(t *testing.T) {
 
 func TestWrapperTargetRejectsVariables(t *testing.T) {
 	path := writeFile(t, []byte("#!/bin/sh\nexec \"$HOME/agy\" \"$@\"\n"))
-	if got := wrapperTarget(path); got != "" {
-		t.Fatalf("target = %q", got)
-	}
+	must.Equal(t, wrapperTarget(path), "")
 }
 
 func TestDiscoverFindsSecretAcrossChunkBoundary(t *testing.T) {

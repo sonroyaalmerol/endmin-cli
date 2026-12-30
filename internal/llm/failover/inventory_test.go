@@ -1,8 +1,9 @@
 package failover_test
 
 import (
-	"slices"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -23,9 +24,7 @@ func TestStalePreferencesAreTheOnesNoListedModelMatches(t *testing.T) {
 		{"bare glob", []string{"gemini-*"}, nil, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := inv.Stale(tt.prefs, tt.bare); !slices.Equal(got, tt.want) {
-				t.Fatalf("Stale = %v, want %v", got, tt.want)
-			}
+			must.EqualSlices(t, inv.Stale(tt.prefs, tt.bare), tt.want)
 		})
 	}
 }

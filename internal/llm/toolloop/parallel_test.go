@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -110,12 +112,7 @@ func TestLoopRunsReadsOfOneTurnTogether(t *testing.T) {
 			return "changed", nil
 		},
 	}
-	s, srv := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return toolsReply([2]string{"look", `{"n":1}`}, [2]string{"look", `{"n":2}`}, [2]string{"look", `{"n":3}`}, [2]string{"change", `{}`})
-		}
-		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
-	})
+	s, srv := newScript(t, inOrder(toolsReply([2]string{"look", `{"n":1}`}, [2]string{"look", `{"n":2}`}, [2]string{"look", `{"n":3}`}, [2]string{"change", `{}`}), discoverDone))
 	loop := testLoop(t, srv.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
 		l.Tools = []toolloop.Tool{look, change}
 		l.Builtins = []string{}
@@ -130,7 +127,5 @@ func TestLoopRunsReadsOfOneTurnTogether(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{`saw {"n":1}`, `saw {"n":2}`, `saw {"n":3}`, "changed"}
-	if got := s.request(1).toolResults(); !slices.Equal(got, want) {
-		t.Fatalf("results = %q, want %q", got, want)
-	}
+	must.EqualSlices(t, s.request(1).toolResults(), want)
 }

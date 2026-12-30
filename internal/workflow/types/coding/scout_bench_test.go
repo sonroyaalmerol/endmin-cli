@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -14,18 +16,12 @@ func BenchmarkScoutSource(b *testing.B) {
 	root := b.TempDir()
 	for i := range 50 {
 		dir := filepath.Join(root, fmt.Sprintf("pkg%d", i))
-		if err := os.Mkdir(dir, 0700); err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, os.Mkdir(dir, 0700))
 		for j := range 20 {
-			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("file%d.go", j)), []byte("package example"), 0600); err != nil {
-				b.Fatal(err)
-			}
+			must.OK(b, os.WriteFile(filepath.Join(dir, fmt.Sprintf("file%d.go", j)), []byte("package example"), 0600))
 		}
 	}
-	if err := os.WriteFile(filepath.Join(root, "large.go"), []byte(strings.Repeat("// a line\n", 40000)), 0600); err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, os.WriteFile(filepath.Join(root, "large.go"), []byte(strings.Repeat("// a line\n", 40000)), 0600))
 	b.Run("ScopedSearch", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {

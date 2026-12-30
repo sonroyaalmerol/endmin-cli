@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -22,12 +24,8 @@ func inRepository(t *testing.T) (*Engine, spec.Marker, func(name, text string)) 
 	agent, cwd := t.TempDir(), t.TempDir()
 	write := func(name, text string) {
 		path := filepath.Join(cwd, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		must.OK(t, os.WriteFile(path, []byte(text), 0o600))
 	}
 	testkit.GitInitEmpty(t, cwd)
 	write("README", "x\n")
@@ -40,21 +38,13 @@ func inRepository(t *testing.T) (*Engine, spec.Marker, func(name, text string)) 
 	e := New(host, runner, nil, Config{AgentDir: agent, Env: env})
 	closeAtCleanup(t, e)
 	id, _, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: cwd, Task: "add a cache"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := e.store.SaveState(id, workflow.State{Stage: workflow.StageExecute, SessionID: host.SessionID()}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, e.store.SaveState(id, workflow.State{Stage: workflow.StageExecute, SessionID: host.SessionID()}))
 	marker := spec.Marker{ID: id, Stage: workflow.StageExecute}
 	raw, err := json.Marshal(marker)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	host.AppendEntry(workflow.MarkerType, json.RawMessage(raw))
-	if err := e.recordBaseline(t.Context(), id); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.recordBaseline(t.Context(), id))
 	return e, marker, write
 }
 
@@ -71,25 +61,15 @@ func TestADoneRunIsCommittedInTheCommitsItLists(t *testing.T) {
 	if got := problem("## Changes\nx\n"); !strings.Contains(got, "cache/cache.go") || strings.Contains(got, "mine.txt") {
 		t.Fatalf("a done run without commits: %q", got)
 	}
-	if got := problem("## Commits\n- Add a cache | cache/cache.go, cache/cache_test.go, docs/cache.md\n"); !strings.Contains(got, "type and a colon") {
-		t.Fatalf("a message in another style: %q", got)
-	}
-	if got := problem("## Commits\n- feat(cache): add a cache, generated with Claude | cache/cache.go, cache/cache_test.go, docs/cache.md\n"); !strings.Contains(got, "names no model") {
-		t.Fatalf("an attribution: %q", got)
-	}
-	if got := problem("## Commits\n- feat(cache): add a cache | cache/cache.go, cache/cache_test.go\n"); !strings.Contains(got, "docs/cache.md") {
-		t.Fatalf("a file in no commit: %q", got)
-	}
-	if got := problem("## Commits\n- feat(cache): add a cache | cache/cache.go, mine.txt, cache/cache_test.go, docs/cache.md\n"); !strings.Contains(got, "mine.txt") {
-		t.Fatalf("a file from before the run: %q", got)
-	}
+	must.Contain(t, problem("## Commits\n- Add a cache | cache/cache.go, cache/cache_test.go, docs/cache.md\n"), "type and a colon")
+	must.Contain(t, problem("## Commits\n- feat(cache): add a cache, generated with Claude | cache/cache.go, cache/cache_test.go, docs/cache.md\n"), "names no model")
+	must.Contain(t, problem("## Commits\n- feat(cache): add a cache | cache/cache.go, cache/cache_test.go\n"), "docs/cache.md")
+	must.Contain(t, problem("## Commits\n- feat(cache): add a cache | cache/cache.go, mine.txt, cache/cache_test.go, docs/cache.md\n"), "mine.txt")
 	handoff := "## Changes\nx\n\n## Commits\n- feat(cache): add a cache | cache/cache.go, cache/cache_test.go\n- docs: describe the cache | docs/cache.md\n"
 	if got := problem(handoff); got != "" {
 		t.Fatal(got)
 	}
-	if err := e.store.WriteFile(e.store.ArtifactPath(marker.ID, workflow.StageExecute), []byte(handoff), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.store.WriteFile(e.store.ArtifactPath(marker.ID, workflow.StageExecute), []byte(handoff), 0o600))
 	e.commitRun(ctx, marker)
 	log := lastCommits(t, e.host.Cwd(), 2)
 	if want := []string{"docs: describe the cache", "docs/cache.md", "feat(cache): add a cache", "cache/cache.go", "cache/cache_test.go"}; !slices.Equal(log, want) {
@@ -122,9 +102,7 @@ func TestADoneRunCommitsWhatADirectoryEntryCovers(t *testing.T) {
 	if problem, _ := e.commitProblem(ctx, marker, workflow.OutcomeDone, handoff); problem != "" {
 		t.Fatal(problem)
 	}
-	if err := e.store.WriteFile(e.store.ArtifactPath(marker.ID, workflow.StageExecute), []byte(handoff), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.store.WriteFile(e.store.ArtifactPath(marker.ID, workflow.StageExecute), []byte(handoff), 0o600))
 	e.commitRun(ctx, marker)
 	if log := lastCommits(t, e.host.Cwd(), 1); !slices.Equal(log, []string{"feat(cache): add a cache", "cache/cache.go", "cache/cache_test.go"}) {
 		t.Fatalf("log = %q", log)
@@ -138,9 +116,7 @@ func TestFilesOthersChangeBetweenPassesAreNotTheRuns(t *testing.T) {
 		t.Fatalf("a run noted before its touched note began keeps none: %v, %v", err, e.touched(marker.ID))
 	}
 	fresh, _, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: e.host.Cwd(), Task: "add a cache"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if err := e.beginRun(ctx, fresh); err != nil || e.touched(fresh) == nil {
 		t.Fatalf("a new run begins its touched note: %v", err)
 	}
@@ -152,9 +128,7 @@ func TestFilesOthersChangeBetweenPassesAreNotTheRuns(t *testing.T) {
 	write("cache/cache_test.go", "package cache\n")
 	pass.Done(ctx)
 	files, err := e.ownFiles(ctx, fresh)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if want := []string{"cache/cache.go", "cache/cache_test.go"}; !slices.Equal(files, want) {
 		t.Fatalf("run files = %v, want %v", files, want)
 	}
@@ -167,12 +141,8 @@ func TestAProgramAPassBuiltIsToldOfAndNotCommitted(t *testing.T) {
 	e, marker, write := inRepository(t)
 	ctx := t.Context()
 	run, _, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: e.host.Cwd(), Task: "add a cache"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := e.beginRun(ctx, run); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, e.beginRun(ctx, run))
 	pass := e.watchPass(ctx, run)
 	write("cache/cache.go", "package cache\n")
 	write("sgl", "\x7fELF\x02\x01\x01")
@@ -187,38 +157,28 @@ func TestAProgramAPassBuiltIsToldOfAndNotCommitted(t *testing.T) {
 	if _, err := testkit.GitWorktree(t, e.host.Cwd()).Add("sgl"); err != nil {
 		t.Fatal(err)
 	}
-	if left := e.builtLeft(ctx, changed); left != "" {
-		t.Fatalf("told of a program the user tracks: %q", left)
-	}
+	must.Equal(t, e.builtLeft(ctx, changed), "")
 }
 
 func uncommitted(t *testing.T, dir string) string {
 	t.Helper()
 	status, err := testkit.GitWorktree(t, dir).Status()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return strings.TrimSpace(status.String())
 }
 
 func lastCommits(t *testing.T, dir string, count int) []string {
 	t.Helper()
 	log, err := testkit.GitOpen(t, dir).Log(&gogit.LogOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var lines []string
 	for range count {
 		c, err := log.Next()
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		subject, _, _ := strings.Cut(c.Message, "\n")
 		lines = append(lines, subject)
 		stats, err := c.Stats()
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		for _, file := range stats {
 			lines = append(lines, file.Name)
 		}
@@ -231,31 +191,17 @@ func TestARecoveryPassCannotEndARunWithUncommittedChanges(t *testing.T) {
 	ctx := t.Context()
 	research := spec.Marker{ID: marker.ID, Stage: workflow.StageResearch}
 	recovering := workflow.State{Stage: workflow.StageResearch, Recoveries: 1}
-	if got := e.unfinishedRecovery(ctx, research, recovering, workflow.OutcomeDone); got != "" {
-		t.Fatalf("nothing changed yet: %q", got)
-	}
+	must.Equal(t, e.unfinishedRecovery(ctx, research, recovering, workflow.OutcomeDone), "")
 	write("cache/cache.go", "package cache\n")
-	if got := e.unfinishedRecovery(ctx, research, recovering, workflow.OutcomeDone); !strings.Contains(got, "1 changed files") {
-		t.Fatalf("a recovery that ends uncommitted work: %q", got)
-	}
-	if got := e.unfinishedRecovery(ctx, research, recovering, workflow.OutcomeAdvance); got != "" {
-		t.Fatalf("advance goes on to Execute: %q", got)
-	}
-	if got := e.unfinishedRecovery(ctx, research, workflow.State{Stage: workflow.StageResearch}, workflow.OutcomeDone); got != "" {
-		t.Fatalf("a first Research may end the run: %q", got)
-	}
+	must.Contain(t, e.unfinishedRecovery(ctx, research, recovering, workflow.OutcomeDone), "1 changed files")
+	must.Equal(t, e.unfinishedRecovery(ctx, research, recovering, workflow.OutcomeAdvance), "")
+	must.Equal(t, e.unfinishedRecovery(ctx, research, workflow.State{Stage: workflow.StageResearch}, workflow.OutcomeDone), "")
 }
 
 func TestABlockedExecuteCannotListCommits(t *testing.T) {
 	execute := spec.Marker{ID: "run-x", Stage: workflow.StageExecute}
 	listed := "## Changes\nAll steps done.\n\n## Commits\n- refactor: nest packages | internal/\n"
-	if got := blockedWithCommits(execute, workflow.OutcomeBlocked, listed); got != ErrBlockedWithCommits {
-		t.Fatalf("blocked with commits = %q", got)
-	}
-	if got := blockedWithCommits(execute, workflow.OutcomeDone, listed); got != "" {
-		t.Fatalf("done with commits = %q", got)
-	}
-	if got := blockedWithCommits(execute, workflow.OutcomeBlocked, "## Changes\nStuck.\n"); got != "" {
-		t.Fatalf("blocked without commits = %q", got)
-	}
+	must.Equal(t, blockedWithCommits(execute, workflow.OutcomeBlocked, listed), ErrBlockedWithCommits)
+	must.Equal(t, blockedWithCommits(execute, workflow.OutcomeDone, listed), "")
+	must.Equal(t, blockedWithCommits(execute, workflow.OutcomeBlocked, "## Changes\nStuck.\n"), "")
 }

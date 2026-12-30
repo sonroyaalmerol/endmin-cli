@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
@@ -38,9 +40,7 @@ func BenchmarkAnthropicEncoding(b *testing.B) {
 	compat := resolveCompat("anthropic", spec.Provider{BaseURL: "https://api.anthropic.com/v1", API: spec.DialectAnthropicMessages}, req.Model)
 	for b.Loop() {
 		out, err := anthropicRequestFrom(req, compat, false, "")
-		if err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, err)
 		if _, err := encodeRequest(out, req); err != nil {
 			b.Fatal(err)
 		}

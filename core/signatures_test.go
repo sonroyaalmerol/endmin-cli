@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/policy"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
@@ -23,9 +25,7 @@ import (
 
 func TestOnlyAgySessionsGetToolSignatures(t *testing.T) {
 	f := newFixture(t, nil)
-	if got := f.host.agyNotesFor(&hostRuntime{key: "api"}, "zai/glm-5", -1).String(); got != "" {
-		t.Fatalf("an API model got signatures: %q", got)
-	}
+	must.Equal(t, f.host.agyNotesFor(&hostRuntime{key: "api"}, "zai/glm-5", -1).String(), "")
 	if got := f.host.agyNotesFor(nil, "antigravity/gemini-4-neon-high", -1).String(); !strings.Contains(got, "## Tool arguments") || strings.Contains(got, "## Overrides") {
 		t.Fatalf("an antigravity model key got incorrect guidance: %q", got)
 	}
@@ -91,14 +91,10 @@ func TestAFailedAgyAttemptDoesNotLeakToolSignaturesToTheApiAttempt(t *testing.T)
 func TestOnlyHomesSessionHasTheTranscript(t *testing.T) {
 	f := newFixture(t, nil)
 	f.host.stack.log.Add(transcript.Item{Kind: transcript.Asked, Text: "what the user said before"})
-	if got := f.host.conversationFor(); got != "" {
-		t.Fatalf("a workflow session got %q", got)
-	}
+	must.Equal(t, f.host.conversationFor(), "")
 	f = newFixture(t, atHome)
 	f.host.stack.log.Add(transcript.Item{Kind: transcript.Asked, Text: "what the user said before"})
-	if got := f.host.conversationFor(); !strings.Contains(got, "what the user said before") {
-		t.Fatalf("home's session got %q", got)
-	}
+	must.Contain(t, f.host.conversationFor(), "what the user said before")
 }
 
 // Session creation precedes the stage swap. List through the actual socket
@@ -126,9 +122,7 @@ func TestBridgeDiscoveryFollowsIncomingStageAcrossProviders(t *testing.T) {
 			}
 			var dialer net.Dialer
 			conn, err := dialer.DialContext(t.Context(), base.BridgeNetwork(h.bridge.Path), h.bridge.Path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			client := mcp.NewConn(conn, conn, mcp.ServerInfo{Name: "test", Version: "1"})
 			defer client.Close()
 			if _, err = fmt.Fprintln(conn, server.Env[0].Value); err != nil {
@@ -138,9 +132,7 @@ func TestBridgeDiscoveryFollowsIncomingStageAcrossProviders(t *testing.T) {
 				t.Fatal(err)
 			}
 			tools, err := client.ListTools(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			offered := map[string]bool{}
 			for _, tool := range tools {
 				offered[tool.Name] = true

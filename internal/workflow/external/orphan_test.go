@@ -13,6 +13,7 @@ import (
 )
 
 func TestDriverCloseReturnsWhenOrphanHoldsStdout(t *testing.T) {
+	t.Parallel()
 	pidPath := filepath.Join(t.TempDir(), "orphan.pid")
 	drv := newHelperDriver(t, map[string]string{helperOrphanSpawn: pidPath}, "", adapter.Deps{})
 	var orphanPid int

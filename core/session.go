@@ -372,10 +372,9 @@ func (h *Host) cancelTurn() {
 	}
 }
 
-const (
-	defaultFallbackWait = 50 * time.Millisecond
-	fallbackPolls       = 10
-)
+var fallbackWait = 50 * time.Millisecond
+
+const fallbackPolls = 10
 
 func (h *Host) logSize(path string) int64 {
 	info, err := os.Stat(path)
@@ -409,10 +408,6 @@ func (h *Host) checkFallback(ctx context.Context, profile *agent.AgyProfile, off
 }
 
 func (h *Host) pollFallback(ctx context.Context, profile *agent.AgyProfile, offset int64) (bool, error) {
-	wait := h.fallbackWait
-	if wait <= 0 {
-		wait = defaultFallbackWait
-	}
 	var lastErr error
 	for attempt := range fallbackPolls {
 		fell, _, err := agent.AgyFallbackSince(profile.LogFile, profile.Name, offset)
@@ -427,7 +422,7 @@ func (h *Host) pollFallback(ctx context.Context, profile *agent.AgyProfile, offs
 		if attempt == fallbackPolls-1 {
 			break
 		}
-		timer := time.NewTimer(wait)
+		timer := time.NewTimer(fallbackWait)
 		select {
 		case <-timer.C:
 		case <-ctx.Done():

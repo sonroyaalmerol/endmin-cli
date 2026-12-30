@@ -13,12 +13,13 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 var (
@@ -46,7 +47,7 @@ func TestLiveComparison(t *testing.T) {
 		t.Skip("give -replays=<file> to compare variants of the workflow")
 	}
 	replays, err := readReplays(*liveReplays)
-	testkit.Must(t, err)
+	must.OK(t, err)
 	chosen := variants
 	if *liveVariants != "" {
 		names := strings.Split(*liveVariants, ",")
@@ -86,7 +87,7 @@ func TestLiveComparison(t *testing.T) {
 				name := fmt.Sprintf("%s/%s/%d", ready[i].name, variant.name, sample+1)
 				t.Run(name, func(t *testing.T) {
 					fresh, err := prepareReplay(t, r)
-					testkit.Must(t, err)
+					must.OK(t, err)
 					result, runErr := runPipeline(t, pipeline{
 						variant: variant, models: models, keys: keys, env: fresh.env, dir: fresh.dir, prompt: fresh.prompt, elapsed: *liveTimeCap,
 						limit: caps{turns: *liveTurnCap, dollars: min(*liveCostCap, *liveBudget-spent), pricing: modelsdev.Live{}},
@@ -128,7 +129,7 @@ func TestFindReplays(t *testing.T) {
 		t.Skip("give -find=<repository> to look for commits to replay")
 	}
 	log, err := gitText(t.Context(), *liveFind, "log", "--no-merges", "-n", strconv.Itoa(*liveFindMax*20), "--format=%x00%H", "--numstat")
-	testkit.Must(t, err)
+	must.OK(t, err)
 	var found []replay
 	for entry := range strings.SplitSeq(log, "\x00") {
 		commit, files, _ := strings.Cut(strings.TrimSpace(entry), "\n")
@@ -165,19 +166,19 @@ func TestFindReplays(t *testing.T) {
 		found = append(found, candidate)
 	}
 	out, err := json.MarshalIndent(found, "", "  ")
-	testkit.Must(t, err)
+	must.OK(t, err)
 	t.Logf("%d commits\n%s", len(found), out)
 }
 
 func savedModels(t *testing.T, agentDir string) (spec.ModelConfig, map[string]string) {
 	t.Helper()
 	saved, err := settings.Open(agentDir)
-	testkit.Must(t, err)
-	defer func() { testkit.Must(t, saved.Close()) }()
+	must.OK(t, err)
+	defer func() { must.OK(t, saved.Close()) }()
 	doc, err := saved.ModelConfigDoc()
-	testkit.Must(t, err)
+	must.OK(t, err)
 	var models spec.ModelConfig
-	testkit.Must(t, json.Unmarshal(doc, &models))
+	must.OK(t, json.Unmarshal(doc, &models))
 	resolver := llm.KeyResolver{AgentDir: agentDir, Secrets: saved}
 	keys := map[string]string{}
 	for role, pool := range models.Roles {
@@ -206,7 +207,7 @@ func report(t *testing.T, chosen []variant, rows []scoreRow) {
 	table := tabwriter.NewWriter(&out, 0, 0, 2, ' ', 0)
 	line := func(format string, args ...any) {
 		_, err := fmt.Fprintf(table, format, args...)
-		testkit.Must(t, err)
+		must.OK(t, err)
 	}
 	line("variant\tpassed\tfinished\tdollars\tper pass\ttime\tcalls\tpasses sent back\tfixed\twithdrawn\n")
 	for i, v := range chosen {
@@ -217,6 +218,6 @@ func report(t *testing.T, chosen []variant, rows []scoreRow) {
 		}
 		line("%s\t%d/%d\t%d\t%.2f\t%s\t%v\t%d\t%d\t%d\t%d\n", v.name, r.passed, r.runs, r.verified, r.dollars, each, r.elapsed.Round(time.Second), r.calls, r.passChanges, r.fixed, r.withdrawn)
 	}
-	testkit.Must(t, table.Flush())
+	must.OK(t, table.Flush())
 	t.Logf("\n%s", out.String())
 }

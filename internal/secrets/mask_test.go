@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 )
 
@@ -62,18 +64,14 @@ func TestMaskingUndoesWithoutLoss(t *testing.T) {
 		var values []string
 		for n := range 1 + r.IntN(3) {
 			value := randomSecret(r)
-			if err := v.store(fmt.Sprintf("given%d", n), value); err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, v.store(fmt.Sprintf("given%d", n), value))
 			values = append(values, value)
 		}
 		var text strings.Builder
 		text.WriteString("DB_PASSWORD=Zx81-Quartz\nplain {{ .Values.x }} {{secret:documented}} ${HOME}\n")
 		for _, value := range values {
 			raw, err := json.Marshal(map[string]string{"v": value})
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			b64 := base64.StdEncoding.EncodeToString([]byte(value))
 			for _, part := range []string{value, value + value, string(raw), b64, strings.TrimRight(b64, "="), base64.URLEncoding.EncodeToString([]byte(value)), "http://h/?q=" + url.QueryEscape(value), "http://h/" + url.PathEscape(value)} {
 				text.WriteString(part + "\nend\n")
@@ -98,9 +96,7 @@ func TestMaskingUndoesWithoutLoss(t *testing.T) {
 func TestASecretThatIsAWordDoesNotGarblePlaceholders(t *testing.T) {
 	v, _ := testKeeper("")
 	for name, value := range map[string]string{"one": "secret", "two": "pass", "three": "ghp-7Kq2Lm9Xw4"} {
-		if err := v.store(name, value); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, v.store(name, value))
 	}
 	const text = "secret pass ghp-7Kq2Lm9Xw4 secret"
 	masked := mask(v, mask(v, text))
@@ -233,9 +229,7 @@ func TestNamesNeverMeanTwoThings(t *testing.T) {
 	v, _ := testKeeper("")
 	long := "n" + strings.Repeat("a", 63)
 	for name, value := range map[string]string{"api": "a b/c&d-1234", "api_url": "other-value-55", long: "third value/77"} {
-		if err := v.store(name, value); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, v.store(name, value))
 	}
 	if err := v.store("api__url", "whatever-1"); err == nil {
 		t.Fatal("a name that reads as a form of another was taken")
@@ -250,9 +244,7 @@ func TestNamesNeverMeanTwoThings(t *testing.T) {
 func TestANewValueOfANameDoesNotChangeTheOldOne(t *testing.T) {
 	v, _ := testKeeper("")
 	for _, value := range []string{"old-value-1", "new-value-2"} {
-		if err := v.store("pw", value); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, v.store("pw", value))
 	}
 	const text = "old-value-1 new-value-2"
 	masked := mask(v, text)
@@ -267,9 +259,7 @@ func TestANewValueOfANameDoesNotChangeTheOldOne(t *testing.T) {
 func TestAnEnteredSecretOfAnEarlierSessionIsAskedForAgain(t *testing.T) {
 	dir := t.TempDir()
 	before, _ := testKeeper(dir)
-	if err := before.store("db_pw", "tr0ub4dor-3x"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, before.store("db_pw", "tr0ub4dor-3x"))
 	after, _ := testKeeper(dir)
 	if out, err := after.FromModel(modelio.Output{Text: "pw={{secret:db_pw}}", File: "x"}); err == nil {
 		t.Fatalf("written: %q", out)

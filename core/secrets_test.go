@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -81,9 +83,7 @@ func vaultFixture(t *testing.T, value string) (*secrets.Keeper, *secretAnswerer)
 func TestVaultAsksOnceAndRedactsTheValue(t *testing.T) {
 	vault, answers := vaultFixture(t, "s3cr3t-pass")
 	for range 2 {
-		if err := vault.Ask(t.Context(), "db_password", "log in to the replica"); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, vault.Ask(t.Context(), "db_password", "log in to the replica"))
 	}
 	if answers.asked != 1 {
 		t.Fatalf("asked %d times, want once per session", answers.asked)
@@ -97,9 +97,7 @@ func TestVaultAsksOnceAndRedactsTheValue(t *testing.T) {
 func TestVaultTakesASecretFromTheEnvironmentWithoutAsking(t *testing.T) {
 	t.Setenv("ENDMIN_SECRET_API_TOKEN", "token-from-env")
 	vault, answers := vaultFixture(t, "unused")
-	if err := vault.Ask(t.Context(), "api_token", "call the API"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, vault.Ask(t.Context(), "api_token", "call the API"))
 	if value, ok := vault.Value("api_token"); !ok || value != "token-from-env" || answers.asked != 0 {
 		t.Fatalf("Value = %q %v, asked %d", value, ok, answers.asked)
 	}

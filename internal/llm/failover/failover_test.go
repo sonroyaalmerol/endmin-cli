@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
@@ -177,9 +179,7 @@ func TestWithForcesTheKind(t *testing.T) {
 	if got := failover.Classify(err); got != failover.StartFailed {
 		t.Fatalf("Classify = %v, want StartFailed", got)
 	}
-	if err.Error() != "spawn failed" {
-		t.Fatalf("Error = %q", err.Error())
-	}
+	must.Equal(t, err.Error(), "spawn failed")
 	if failover.With(failover.Rejected, nil) != nil {
 		t.Fatal("With(nil) must be nil")
 	}
@@ -214,9 +214,7 @@ func TestWalkAdvancesPastRequestRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Walk: %v", err)
 	}
-	if model != "openai/b" {
-		t.Fatalf("model = %q, want openai/b", model)
-	}
+	must.Equal(t, model, "openai/b")
 	if ok, reason := ledger.Usable("openai/a"); !ok {
 		t.Fatalf("openai/a usable = %v %q, want usable", ok, reason)
 	}
@@ -338,9 +336,7 @@ func TestWalkSkipsLedgerDeadModels(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Walk: %v", err)
 	}
-	if model != "openai/b" {
-		t.Fatalf("model = %q, want openai/b", model)
-	}
+	must.Equal(t, model, "openai/b")
 	if len(skipped) != 1 || skipped[0] != "openai/a|no API key" {
 		t.Fatalf("skipped = %v, want one dead skip", skipped)
 	}
@@ -367,9 +363,7 @@ func TestWalkFailsOverOnClassifiedErrors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Walk: %v", err)
 	}
-	if model != "openai/c" {
-		t.Fatalf("model = %q, want openai/c", model)
-	}
+	must.Equal(t, model, "openai/c")
 	want := []string{"openai/a|rate limited", "openai/b|no API key"}
 	if fmt.Sprint(skipped) != fmt.Sprint(want) {
 		t.Fatalf("skipped = %v, want %v", skipped, want)
@@ -392,13 +386,9 @@ func TestWalkRecordsFailoverToTheNextCandidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Walk: %v", err)
 	}
-	if model != "anthropic/claude" {
-		t.Fatalf("model = %q, want anthropic/claude", model)
-	}
+	must.Equal(t, model, "anthropic/claude")
 	records := rec.FailoverRecords()
-	if len(records) != 1 {
-		t.Fatalf("failover records = %d, want 1", len(records))
-	}
+	must.Equal(t, len(records), 1)
 	want := metrics.FailoverRecord{
 		FromProvider: "openai",
 		FromModel:    "a",
@@ -406,9 +396,7 @@ func TestWalkRecordsFailoverToTheNextCandidate(t *testing.T) {
 		ToModel:      "claude",
 		Reason:       "rate limited",
 	}
-	if records[0] != want {
-		t.Fatalf("failover record = %+v, want %+v", records[0], want)
-	}
+	must.Equal(t, records[0], want)
 }
 
 func TestWalkDoesNotRecordFailoverWithoutANextCandidate(t *testing.T) {
@@ -443,13 +431,9 @@ func TestWalkRecordsSkippedModelFailover(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Walk: %v", err)
 	}
-	if model != "openai/b" {
-		t.Fatalf("model = %q, want openai/b", model)
-	}
+	must.Equal(t, model, "openai/b")
 	records := rec.FailoverRecords()
-	if len(records) != 1 {
-		t.Fatalf("failover records = %d, want 1", len(records))
-	}
+	must.Equal(t, len(records), 1)
 	if records[0].FromModel != "a" || records[0].ToModel != "b" || records[0].Reason != "no API key" {
 		t.Fatalf("failover record = %+v, want the skip reason and both models", records[0])
 	}
@@ -472,9 +456,7 @@ func TestWalkStopsOnOtherErrors(t *testing.T) {
 	if model != "" {
 		t.Fatalf("model = %q, want empty", model)
 	}
-	if calls != 1 {
-		t.Fatalf("calls = %d, want 1", calls)
-	}
+	must.Equal(t, calls, 1)
 	var exhausted *failover.ExhaustedError
 	if errors.As(err, &exhausted) {
 		t.Fatalf("unclassified error was wrapped as exhaustion")
@@ -540,9 +522,7 @@ func TestWalkExhaustionListsEveryAttempt(t *testing.T) {
 	if !errors.As(err, &exhausted) {
 		t.Fatalf("err = %v, want ExhaustedError", err)
 	}
-	if exhausted.Slot != "design" {
-		t.Fatalf("Slot = %q, want design", exhausted.Slot)
-	}
+	must.Equal(t, exhausted.Slot, "design")
 	want := []failover.Attempt{
 		{Model: "ollama-cloud/a", Reason: "no API key (Settings -> Providers -> Ollama Cloud)"},
 		{Model: "openai/b", Reason: "provider unavailable"},
@@ -607,9 +587,7 @@ func TestWalkKeepsTheMetricReasonForExhaustedAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Walk: %v", err)
 	}
-	if model != "openai/b" {
-		t.Fatalf("model = %q, want openai/b", model)
-	}
+	must.Equal(t, model, "openai/b")
 	records := rec.FailoverRecords()
 	if len(records) != 1 || records[0].Reason != "rate limited" {
 		t.Fatalf("failover records = %+v, want one with the rate limited reason", records)
@@ -787,9 +765,7 @@ func TestTheWalkBenchesAModelUntilItsLimitResets(t *testing.T) {
 			return nil
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	now = now.Add(time.Hour)
 	if !ledger.Dead("a") {
 		t.Fatal("a is usable an hour into a two-hour limit")
@@ -819,9 +795,7 @@ func TestWeeklyLimitSkipsFurtherAttemptsUntilProbe(t *testing.T) {
 			}
 			now = now.Add(10 * time.Minute)
 		}
-		if attempts != 1 {
-			t.Fatalf("attempts=%d", attempts)
-		}
+		must.Equal(t, attempts, 1)
 		now = time.Unix(0, 0).Add(max(time.Hour, delay))
 		if ledger.Dead("limited") {
 			t.Fatal("model still unavailable at probe time")

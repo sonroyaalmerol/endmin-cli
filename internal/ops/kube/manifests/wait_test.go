@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -20,12 +22,8 @@ func object(t *testing.T, text string) *unstructured.Unstructured {
 	t.Helper()
 	var u unstructured.Unstructured
 	data, err := yaml.YAMLToJSON([]byte(text))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := u.UnmarshalJSON(data); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, u.UnmarshalJSON(data))
 	return &u
 }
 
@@ -56,9 +54,7 @@ func TestWaitReturnsTheMomentTheObjectIsReady(t *testing.T) {
 	ctx := t.Context()
 	c := fakeCluster(object(t, rolling))
 	resource, err := c.named("deployment", "shop")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var said []string
 	started := time.Now()
 	_, err = c.Wait(ctx, Wanted{Kind: "Deployment", Namespace: "shop", Name: "web"}, func(text string) {
@@ -152,9 +148,7 @@ func TestSyncAsksTheControllerTheWayItWantsToBeAsked(t *testing.T) {
 			t.Fatalf("%s: %v", s.Owner, err)
 		}
 		got, err := c.get(t.Context(), s.kind, s.OwnerNamespace, s.OwnerName)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		_, operated := mapAt(got.Object, "operation", "sync")
 		switch s.OwnerName {
 		case "flux":

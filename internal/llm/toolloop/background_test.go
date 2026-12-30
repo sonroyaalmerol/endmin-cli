@@ -12,23 +12,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 )
 
 func call(t *testing.T, tool toolloop.Tool, args map[string]any) (string, error) {
 	t.Helper()
 	raw, err := json.Marshal(args)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return tool.Run(t.Context(), raw)
 }
 
 func script(t *testing.T, root, name, body string) []string {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(root, name), []byte(body+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, name), []byte(body+"\n"), 0o600))
 	return []string{"sh", "./" + name}
 }
 
@@ -103,9 +101,7 @@ func TestABackgroundJobThatExitsSaysSoAndTheSessionEndStopsTheRest(t *testing.T)
 		t.Fatal(err)
 	}
 	server := pidIn(t, filepath.Join(root, "server"))
-	if err := jobs.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, jobs.Close())
 	if !gone(server) {
 		t.Fatalf("the job %d outlived its session", server)
 	}
@@ -156,12 +152,8 @@ func TestDetachedContainersAreRefusedForALease(t *testing.T) {
 func TestWorkspaceProgramsStayOutOfAgentSettingsAndUseHarnessWorkers(t *testing.T) {
 	root, agent := t.TempDir(), t.TempDir()
 	db := filepath.Join(agent, "settings.db")
-	if err := os.WriteFile(db, []byte("private"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(db, filepath.Join(root, "link")); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(db, []byte("private"), 0600))
+	must.OK(t, os.Symlink(db, filepath.Join(root, "link")))
 	jobs := toolloop.NewBackground()
 	t.Cleanup(func() {
 		if err := jobs.Close(); err != nil {

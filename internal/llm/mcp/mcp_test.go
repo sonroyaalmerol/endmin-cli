@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 )
@@ -521,9 +523,7 @@ func TestCancelledNotificationCancelsCallContext(t *testing.T) {
 	}}
 	p := startPipes(t, h)
 	p.send(line(7, "tools/call", map[string]any{"name": "running"}))
-	if name := <-started; name != "running" {
-		t.Fatalf("started %q, want running", name)
-	}
+	must.Equal(t, <-started, "running")
 	p.send(
 		line("call-9", "tools/call", map[string]any{"name": "queued"}),
 		line(nil, "notifications/cancelled", map[string]any{"requestId": 404}),
@@ -671,9 +671,7 @@ func newConn(t *testing.T, h mcp.Handler) *mcp.Conn {
 		serveDone <- mcp.Serve(ctx, clientToServerR, serverToClientW, h, mcp.ServerInfo{Name: "fake", Version: "1"})
 	}()
 	conn := mcp.NewConn(serverToClientR, clientToServerW, mcp.ServerInfo{Name: "fake", Version: "1"})
-	if err := conn.Initialize(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, conn.Initialize(t.Context()))
 	return conn
 }
 
@@ -708,9 +706,7 @@ func scripted(t testing.TB, seen chan<- reply, results map[string]string, before
 			}
 		}
 	}()
-	if err := conn.Initialize(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, conn.Initialize(context.Background()))
 	return conn
 }
 
@@ -718,9 +714,7 @@ func TestConnKeepsTheOrderOfSchemaProperties(t *testing.T) {
 	const schema = `{"type":"object","properties":{"path":{},"old":{},"new":{}}}`
 	conn := scripted(t, nil, map[string]string{"tools/list": `{"tools":[{"name":"edit","inputSchema":` + schema + `,"_meta":{"antigravity/alwaysLoad":true}}]}`})
 	tools, err := conn.ListTools(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(tools) != 1 || string(tools[0].InputSchema) != schema || !tools[0].Meta.AlwaysLoad {
 		t.Fatalf("tools = %+v", tools)
 	}
@@ -730,9 +724,7 @@ func TestConnReadsEveryPageOfTools(t *testing.T) {
 	seen := make(chan reply, 8)
 	conn := scripted(t, seen, map[string]string{"tools/list": `{"tools":[{"name":"a","inputSchema":{}}],"nextCursor":"more"}`})
 	tools, err := conn.ListTools(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	// This server never ends its list, so asking stops at a repeated cursor.
 	if len(tools) != 2 {
 		t.Fatalf("tools = %+v, want both pages", tools)
@@ -760,9 +752,7 @@ func TestConnCallErrorResult(t *testing.T) {
 		}
 	})
 	result, err := conn.CallTool(t.Context(), "read", json.RawMessage(`{}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !result.IsError || result.Text != "the tool failed" {
 		t.Fatalf("result = %+v", result)
 	}
@@ -901,9 +891,7 @@ func TestServerReportsReadOnlySeparatelyFromOverlap(t *testing.T) {
 	handler := overlappingWriterHandler{&fakeHandler{tools: []mcp.Tool{{Name: "read"}, {Name: "ops_task"}}}}
 	conn := newConn(t, handler)
 	tools, err := conn.ListTools(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !tools[0].Annotations.ReadOnly || tools[1].Annotations.ReadOnly {
 		t.Fatalf("annotations = %+v; want read read-only and ops_task not read-only", tools)
 	}
@@ -928,9 +916,7 @@ func TestServerOverlapsReadsOnly(t *testing.T) {
 	}}
 	conn := newConn(t, handler)
 	tools, err := conn.ListTools(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !tools[0].Annotations.ReadOnly || tools[1].Annotations.ReadOnly {
 		t.Fatalf("annotations = %+v", tools)
 	}
@@ -952,9 +938,7 @@ func TestServerOverlapsReadsOnly(t *testing.T) {
 
 func TestConnCallToolCarriesImages(t *testing.T) {
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1, 1))))
 	handler := &clientHandler{
 		call: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
 			return mcp.Result{Text: "shot", Images: []llm.Image{{MediaType: "image/png", Data: buf.Bytes()}}}, nil
@@ -967,9 +951,7 @@ func TestConnCallToolCarriesImages(t *testing.T) {
 		}
 	})
 	result, err := conn.CallTool(t.Context(), "shot", json.RawMessage(`{}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(result.Images) != 1 || result.Images[0].MediaType != "image/png" || !bytes.Equal(result.Images[0].Data, buf.Bytes()) {
 		t.Fatalf("images = %+v, want the one image back with its media type and data", result.Images)
 	}

@@ -7,15 +7,15 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 )
 
 func hashOf(t *testing.T, file string) string {
 	t.Helper()
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, glossary.File), []byte(file), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, glossary.File), []byte(file), 0o600))
 	hash, err := glossary.Hash(root)
 	if err != nil {
 		t.Fatalf("hash %q: %v", file, err)
@@ -44,9 +44,7 @@ func TestTheHashFollowsTheTermsAndNotTheirLayout(t *testing.T) {
 
 func TestAGlossaryThatCannotBeReadHasNoHashButAnError(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, glossary.File), []byte("[[term"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, glossary.File), []byte("[[term"), 0o600))
 	if hash, err := glossary.Hash(root); err == nil || hash != "" {
 		t.Fatalf("Hash = %q, %v; want no hash and the parse error", hash, err)
 	}
@@ -55,17 +53,11 @@ func TestAGlossaryThatCannotBeReadHasNoHashButAnError(t *testing.T) {
 func TestTheHashIsTheLowercaseHexSHA256OfTheGlossaryAsWritten(t *testing.T) {
 	root := t.TempDir()
 	file := "# note\n[[term]]\nid = \"a\"\ncanonical = \"apple\"\n"
-	if err := os.WriteFile(filepath.Join(root, glossary.File), []byte(file), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, glossary.File), []byte(file), 0o600))
 	loaded, err := glossary.Load(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	written, err := loaded.Bytes()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	hash, err := glossary.Hash(root)
 	if want := fmt.Sprintf("%x", sha256.Sum256(written)); err != nil || hash != want {
 		t.Fatalf("Hash = %q, %v; want %q", hash, err, want)

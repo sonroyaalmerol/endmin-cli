@@ -11,12 +11,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -133,9 +134,7 @@ func TestCompleteRetriesAfterRateLimit(t *testing.T) {
 	if _, err := client.Complete(context.Background(), llm.ChatRequest{Provider: "test", Model: "m"}); err != nil {
 		t.Fatal(err)
 	}
-	if srv.count() != 2 {
-		t.Fatalf("calls = %d, want 2", srv.count())
-	}
+	must.Equal(t, srv.count(), 2)
 	if len(*delays) != 1 || (*delays)[0] != 3*time.Second {
 		t.Fatalf("delays = %v, want the Retry-After value", *delays)
 	}
@@ -150,12 +149,8 @@ func TestCompleteRetriesExhaustedOnServerError(t *testing.T) {
 	if !errors.As(err, &httpError) || httpError.Status != 500 {
 		t.Fatalf("err = %v, want an HTTPError 500", err)
 	}
-	if httpError.HTTPStatusCode() != 500 {
-		t.Fatalf("HTTPStatusCode = %d", httpError.HTTPStatusCode())
-	}
-	if srv.count() != 4 {
-		t.Fatalf("calls = %d, want 4", srv.count())
-	}
+	must.Equal(t, httpError.HTTPStatusCode(), 500)
+	must.Equal(t, srv.count(), 4)
 	if len(*delays) != 3 {
 		t.Fatalf("delays = %v, want 3 backoffs", *delays)
 	}
@@ -172,9 +167,7 @@ func TestCompleteDoesNotRetryAuthErrors(t *testing.T) {
 	if !errors.Is(err, llm.ErrAuth) {
 		t.Fatalf("err = %v, want ErrAuth", err)
 	}
-	if srv.count() != 1 {
-		t.Fatalf("calls = %d, want 1", srv.count())
-	}
+	must.Equal(t, srv.count(), 1)
 	if len(*delays) != 0 {
 		t.Fatalf("delays = %v, want none", *delays)
 	}
@@ -320,9 +313,7 @@ func TestCompleteStopsWhenTheContextEndsDuringBackoff(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
-	if srv.count() != 1 {
-		t.Fatalf("calls = %d, want 1", srv.count())
-	}
+	must.Equal(t, srv.count(), 1)
 }
 
 func TestCompleteRejectsUnknownProvidersAndMissingConfiguration(t *testing.T) {
@@ -582,15 +573,9 @@ func TestDefaultDoerHasNoBackstopTimeout(t *testing.T) {
 func writeKey(t *testing.T, dir, provider, key string, perm os.FileMode) {
 	t.Helper()
 	keysDir := filepath.Join(dir, llm.KeysDirName)
-	if err := os.MkdirAll(keysDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(keysDir, provider), []byte(key), perm); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(filepath.Join(keysDir, provider), perm); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(keysDir, 0o700))
+	must.OK(t, os.WriteFile(filepath.Join(keysDir, provider), []byte(key), perm))
+	must.OK(t, os.Chmod(filepath.Join(keysDir, provider), perm))
 }
 
 func TestKeyFileMustBePrivate(t *testing.T) {
@@ -662,9 +647,7 @@ func TestKeyResolutionPrefersTheSecret(t *testing.T) {
 		Secrets:   secretSource{"provider/zai": "  secret-key\n"},
 	}
 	key, err := resolver.APIKey(context.Background(), "zai")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if key != "secret-key" {
 		t.Fatalf("key = %q, want the trimmed secret", key)
 	}
@@ -708,9 +691,7 @@ func TestParseUsage(t *testing.T) {
 			t.Fatal("ParseUsage reported an empty usage")
 		}
 		want := llm.Usage{PromptTokens: 1200, CompletionTokens: 80, TotalTokens: 1280, CacheReadTokens: 1024}
-		if usage != want {
-			t.Fatalf("usage = %+v, want %+v", usage, want)
-		}
+		must.Equal(t, usage, want)
 	})
 
 	t.Run("openrouter and gemini and groq share the openai shape", func(t *testing.T) {
@@ -740,9 +721,7 @@ func TestParseUsage(t *testing.T) {
 		if !ok {
 			t.Fatal("ParseUsage reported an empty usage")
 		}
-		if usage.CacheReadTokens != 640 {
-			t.Fatalf("CacheReadTokens = %d, want 640", usage.CacheReadTokens)
-		}
+		must.Equal(t, usage.CacheReadTokens, 640)
 		if usage.CacheWriteTokens != 0 {
 			t.Fatalf("CacheWriteTokens = %d, want a miss to stay a miss", usage.CacheWriteTokens)
 		}
@@ -762,9 +741,7 @@ func TestParseUsage(t *testing.T) {
 			t.Fatal("ParseUsage reported an empty usage")
 		}
 		want := llm.Usage{PromptTokens: 2400, CompletionTokens: 40, TotalTokens: 2440, CacheReadTokens: 2000, CacheWriteTokens: 300}
-		if usage != want {
-			t.Fatalf("usage = %+v, want %+v", usage, want)
-		}
+		must.Equal(t, usage, want)
 	})
 
 	t.Run("anthropic without cache counts", func(t *testing.T) {
@@ -773,9 +750,7 @@ func TestParseUsage(t *testing.T) {
 			t.Fatal("ParseUsage reported an empty usage")
 		}
 		want := llm.Usage{PromptTokens: 70, CompletionTokens: 7, TotalTokens: 77}
-		if usage != want {
-			t.Fatalf("usage = %+v, want %+v", usage, want)
-		}
+		must.Equal(t, usage, want)
 	})
 
 	t.Run("anthropic cache creation tiers and service tier", func(t *testing.T) {
@@ -803,9 +778,7 @@ func TestParseUsage(t *testing.T) {
 			CacheWrite1hTokens: 50,
 			ServiceTier:        "standard",
 		}
-		if usage != want {
-			t.Fatalf("usage = %+v, want %+v", usage, want)
-		}
+		must.Equal(t, usage, want)
 	})
 
 	t.Run("anthropic cache creation tiers sum into cache writes when the total is omitted", func(t *testing.T) {
@@ -830,9 +803,7 @@ func TestParseUsage(t *testing.T) {
 			CacheWrite5mTokens: 250,
 			CacheWrite1hTokens: 50,
 		}
-		if usage != want {
-			t.Fatalf("usage = %+v, want %+v", usage, want)
-		}
+		must.Equal(t, usage, want)
 	})
 
 	t.Run("openai service tier", func(t *testing.T) {
@@ -845,9 +816,7 @@ func TestParseUsage(t *testing.T) {
 		if !ok {
 			t.Fatal("ParseUsage reported an empty usage")
 		}
-		if usage.ServiceTier != "priority" {
-			t.Fatalf("ServiceTier = %q, want priority", usage.ServiceTier)
-		}
+		must.Equal(t, usage.ServiceTier, "priority")
 		if usage.CacheWriteTokens != 0 || usage.CacheWrite5mTokens != 0 || usage.CacheWrite1hTokens != 0 {
 			t.Fatalf("usage = %+v, want no cache writes without cache_creation", usage)
 		}
@@ -1049,12 +1018,8 @@ func TestAnthropicOAuthTokenIsShapedAsClaudeCode(t *testing.T) {
 	if call.Authorization != "Bearer sk-ant-oat01-abc" || call.APIKey != "" {
 		t.Fatalf("auth = %q / x-api-key %q, want Bearer with no x-api-key", call.Authorization, call.APIKey)
 	}
-	if got := call.RequestHeaders.Get("User-Agent"); got != "claude-cli/2.1.323" {
-		t.Fatalf("User-Agent = %q, want claude-cli/2.1.323", got)
-	}
-	if got := call.RequestHeaders.Get("x-app"); got != "cli" {
-		t.Fatalf("x-app = %q, want cli", got)
-	}
+	must.Equal(t, call.RequestHeaders.Get("User-Agent"), "claude-cli/2.1.323")
+	must.Equal(t, call.RequestHeaders.Get("x-app"), "cli")
 	if got := call.RequestHeaders.Get("anthropic-beta"); got != "claude-code-20250219,oauth-2025-04-20" {
 		t.Fatalf("anthropic-beta = %q, want base OAuth betas without a long cache request", got)
 	}
@@ -1091,9 +1056,7 @@ func TestAnthropicOAuthTokenWithLongCacheJoinsBeta(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "claude-code-20250219,oauth-2025-04-20,extended-cache-ttl-2025-04-11"
-	if got := srv.call(0).RequestHeaders.Get("anthropic-beta"); got != want {
-		t.Fatalf("anthropic-beta = %q, want %q", got, want)
-	}
+	must.Equal(t, srv.call(0).RequestHeaders.Get("anthropic-beta"), want)
 }
 
 func TestAnthropicAPIKeyStaysOnXAPIKey(t *testing.T) {
@@ -1141,38 +1104,43 @@ func anthropicOAuthRecoveryClient(t *testing.T, url, key string) (*llm.Client, *
 }
 
 func TestAnthropicOAuthVersionRejectionRetriesImmediately(t *testing.T) {
-	floor := nextRequiredFloor()
-	srv, hts := newAnthropicServer(t)
-	srv.statuses = []int{http.StatusBadRequest, http.StatusOK}
-	srv.replies = []string{
-		claudeCodeVersionRejection(floor),
-		`{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`,
-	}
-	client, waits, rec := anthropicOAuthRecoveryClient(t, hts.URL, "sk-ant-oat01-abc")
-	response, err := client.Complete(context.Background(), anthropicRequest())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if response.Content != "ok" || srv.count() != 2 {
-		t.Fatalf("content = %q after %d calls, want ok after a single version recovery", response.Content, srv.count())
-	}
-	if got := srv.call(1).RequestHeaders.Get("User-Agent"); got != "claude-cli/"+floor {
-		t.Fatalf("second User-Agent = %q, want claude-cli/%s learnt from the refusal", got, floor)
-	}
-	system, ok := srv.call(1).Body["system"].([]any)
-	if !ok || len(system) == 0 {
-		t.Fatalf("second system = %v, want the injected blocks", srv.call(1).Body["system"])
-	}
-	first, _ := system[0].(map[string]any)
-	billing, _ := first["text"].(string)
-	if !strings.HasPrefix(billing, "x-anthropic-billing-header: cc_version="+floor+".") {
-		t.Fatalf("second billing header = %q, want cc_version=%s.<suffix>", billing, floor)
-	}
-	if len(*waits) != 0 {
-		t.Fatalf("waits = %v, want no backoff before the version recovery", *waits)
-	}
-	if retries := rec.RetryRecords(); len(retries) != 0 {
-		t.Fatalf("retry metrics = %+v, want none for the immediate version recovery", retries)
+	for name, ask := range map[string]func(*llm.Client) (llm.ChatResponse, error){
+		"complete": func(c *llm.Client) (llm.ChatResponse, error) { return c.Complete(t.Context(), anthropicRequest()) },
+		"stream":   func(c *llm.Client) (llm.ChatResponse, error) { return c.Stream(t.Context(), anthropicRequest(), nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			floor := nextRequiredFloor()
+			srv, hts := newAnthropicServer(t)
+			srv.statuses = []int{http.StatusBadRequest, http.StatusOK}
+			srv.replies = []string{
+				claudeCodeVersionRejection(floor),
+				`{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`,
+			}
+			client, waits, rec := anthropicOAuthRecoveryClient(t, hts.URL, "sk-ant-oat01-abc")
+			response, err := ask(client)
+			must.OK(t, err)
+			if response.Content != "ok" || srv.count() != 2 {
+				t.Fatalf("content = %q after %d calls, want ok after a single version recovery", response.Content, srv.count())
+			}
+			if got := srv.call(1).RequestHeaders.Get("User-Agent"); got != "claude-cli/"+floor {
+				t.Fatalf("second User-Agent = %q, want claude-cli/%s learnt from the refusal", got, floor)
+			}
+			system, ok := srv.call(1).Body["system"].([]any)
+			if !ok || len(system) == 0 {
+				t.Fatalf("second system = %v, want the injected blocks", srv.call(1).Body["system"])
+			}
+			first, _ := system[0].(map[string]any)
+			billing, _ := first["text"].(string)
+			if !strings.HasPrefix(billing, "x-anthropic-billing-header: cc_version="+floor+".") {
+				t.Fatalf("second billing header = %q, want cc_version=%s.<suffix>", billing, floor)
+			}
+			if len(*waits) != 0 {
+				t.Fatalf("waits = %v, want no backoff before the version recovery", *waits)
+			}
+			if retries := rec.RetryRecords(); len(retries) != 0 {
+				t.Fatalf("retry metrics = %+v, want none for the immediate version recovery", retries)
+			}
+		})
 	}
 }
 
@@ -1238,42 +1206,6 @@ func TestAnthropicOAuthUnrelatedBadRequestDoesNotRetry(t *testing.T) {
 	}
 }
 
-func TestAnthropicOAuthStreamVersionRejectionRetriesImmediately(t *testing.T) {
-	floor := nextRequiredFloor()
-	srv, hts := newAnthropicServer(t)
-	srv.statuses = []int{http.StatusBadRequest, http.StatusOK}
-	srv.replies = []string{
-		claudeCodeVersionRejection(floor),
-		`{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`,
-	}
-	client, waits, rec := anthropicOAuthRecoveryClient(t, hts.URL, "sk-ant-oat01-abc")
-	response, err := client.Stream(context.Background(), anthropicRequest(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if response.Content != "ok" || srv.count() != 2 {
-		t.Fatalf("content = %q after %d calls, want ok after a single version recovery", response.Content, srv.count())
-	}
-	if got := srv.call(1).RequestHeaders.Get("User-Agent"); got != "claude-cli/"+floor {
-		t.Fatalf("second User-Agent = %q, want claude-cli/%s learnt from the refusal", got, floor)
-	}
-	system, ok := srv.call(1).Body["system"].([]any)
-	if !ok || len(system) == 0 {
-		t.Fatalf("second system = %v, want the injected blocks", srv.call(1).Body["system"])
-	}
-	first, _ := system[0].(map[string]any)
-	billing, _ := first["text"].(string)
-	if !strings.HasPrefix(billing, "x-anthropic-billing-header: cc_version="+floor+".") {
-		t.Fatalf("second billing header = %q, want cc_version=%s.<suffix>", billing, floor)
-	}
-	if len(*waits) != 0 {
-		t.Fatalf("waits = %v, want no backoff before the version recovery", *waits)
-	}
-	if retries := rec.RetryRecords(); len(retries) != 0 {
-		t.Fatalf("retry metrics = %+v, want none for the immediate version recovery", retries)
-	}
-}
-
 func TestAnthropicOAuthStreamSecondVersionRejectionReturnsHint(t *testing.T) {
 	floor := nextRequiredFloor()
 	srv, hts := newAnthropicServer(t)
@@ -1336,18 +1268,10 @@ func TestAnthropicResponseDecode(t *testing.T) {
 		"usage": {"input_tokens": 100, "output_tokens": 20, "cache_read_input_tokens": 60, "cache_creation_input_tokens": 10}
 	}`
 	response, err := anthropicClient(hts.URL).Complete(context.Background(), anthropicRequest())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if response.Content != "here" {
-		t.Fatalf("content = %q", response.Content)
-	}
-	if response.Reasoning != "weigh the options" {
-		t.Fatalf("reasoning = %q", response.Reasoning)
-	}
-	if response.FinishReason != "tool_calls" {
-		t.Fatalf("finish reason = %q", response.FinishReason)
-	}
+	must.OK(t, err)
+	must.Equal(t, response.Content, "here")
+	must.Equal(t, response.Reasoning, "weigh the options")
+	must.Equal(t, response.FinishReason, "tool_calls")
 	if len(response.ToolCalls) != 1 || response.ToolCalls[0].ID != "call_1" || response.ToolCalls[0].Name != "read" {
 		t.Fatalf("tool calls = %+v", response.ToolCalls)
 	}
@@ -1426,18 +1350,10 @@ func TestAnthropicStreaming(t *testing.T) {
 	response, err := anthropicClient(hts.URL).Stream(context.Background(), anthropicRequest(), func(delta llm.Delta) {
 		deltas = append(deltas, delta)
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if response.Content != "Hello" {
-		t.Fatalf("content = %q", response.Content)
-	}
-	if response.Reasoning != "think" {
-		t.Fatalf("reasoning = %q", response.Reasoning)
-	}
-	if response.FinishReason != "tool_calls" {
-		t.Fatalf("finish reason = %q", response.FinishReason)
-	}
+	must.OK(t, err)
+	must.Equal(t, response.Content, "Hello")
+	must.Equal(t, response.Reasoning, "think")
+	must.Equal(t, response.FinishReason, "tool_calls")
 	if len(response.ToolCalls) != 1 || response.ToolCalls[0].Arguments != `{"path":"a.go"}` || response.ToolCalls[0].ID != "call_1" || response.ToolCalls[0].Name != "read" {
 		t.Fatalf("tool calls = %+v", response.ToolCalls)
 	}
@@ -1592,9 +1508,7 @@ func TestAnthropicCacheBreakpointsFollowTheConversationTail(t *testing.T) {
 	// user [result b, result c]. The newest block writes this turn's entry and
 	// the previous user turn is where the last request wrote its entry.
 	want := []position{{2, 0}, {4, 1}}
-	if !slices.Equal(marked, want) {
-		t.Fatalf("message breakpoints = %v, want %v", marked, want)
-	}
+	must.EqualSlices(t, marked, want)
 	if got := len(marked) + 1; got > 4 {
 		t.Fatalf("cache breakpoints = %d, want at most 4", got)
 	}
@@ -1645,9 +1559,7 @@ func TestAnthropicStreamMergesUsageCumulatively(t *testing.T) {
 		`{"type":"message_stop"}`,
 	)
 	response, err := anthropicClient(hts.URL).Stream(context.Background(), anthropicRequest(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	usage, ok := llm.ParseUsage(response.Usage)
 	if !ok {
 		t.Fatalf("usage = %s", response.Usage)
@@ -1671,9 +1583,7 @@ func TestAnthropicStreamKeepsCacheCreationTiersAcrossUsageChunks(t *testing.T) {
 	client := anthropicClient(hts.URL)
 	client.Metrics = rec
 	response, err := client.Stream(context.Background(), anthropicRequest(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	usage, ok := llm.ParseUsage(response.Usage)
 	if !ok {
 		t.Fatalf("usage = %s", response.Usage)
@@ -1682,9 +1592,7 @@ func TestAnthropicStreamKeepsCacheCreationTiersAcrossUsageChunks(t *testing.T) {
 		t.Fatalf("usage = %+v, want the 5m/1h tiers kept while message_delta repeats zeros", usage)
 	}
 	calls := rec.CallRecords()
-	if len(calls) != 1 {
-		t.Fatalf("recorded calls = %d, want 1", len(calls))
-	}
+	must.Equal(t, len(calls), 1)
 	if calls[0].CacheWrite5mTokens != 250 || calls[0].CacheWrite1hTokens != 50 || calls[0].CacheWriteTokens != 300 || calls[0].PromptTokens != 2400 {
 		t.Fatalf("recorded call = %+v, want the cache tier counts", calls[0])
 	}
@@ -1734,9 +1642,7 @@ func TestStreamAccumulatesContentAndReasoningInOrder(t *testing.T) {
 	response, err := client.Stream(t.Context(), req, func(delta llm.Delta) {
 		deltas = append(deltas, delta)
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if response.Content != "Hello" || response.Reasoning != "step one step two" {
 		t.Fatalf("response = %+v", response)
 	}
@@ -1747,9 +1653,7 @@ func TestStreamAccumulatesContentAndReasoningInOrder(t *testing.T) {
 		t.Fatalf("deltas = %+v", deltas)
 	}
 	body := srv.call(0).Body
-	if body["stream"] != true {
-		t.Fatalf("stream = %v", body["stream"])
-	}
+	must.Equal(t, body["stream"], true)
 	options, ok := body["stream_options"].(map[string]any)
 	if !ok || options["include_usage"] != true {
 		t.Fatalf("stream_options = %v", body["stream_options"])
@@ -1778,9 +1682,7 @@ func TestStreamMergesToolCallFragments(t *testing.T) {
 	)
 	client, _ := testClient(t, hts.URL, nil)
 	response, err := client.Stream(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(response.ToolCalls) != 2 {
 		t.Fatalf("tool calls = %+v", response.ToolCalls)
 	}
@@ -1792,9 +1694,7 @@ func TestStreamMergesToolCallFragments(t *testing.T) {
 	if second.ID != "call_b" || second.Name != "grep" || second.Arguments != "{}" {
 		t.Fatalf("second tool call = %+v", second)
 	}
-	if response.FinishReason != "tool_calls" {
-		t.Fatalf("finish reason = %q", response.FinishReason)
-	}
+	must.Equal(t, response.FinishReason, "tool_calls")
 }
 
 func TestStreamCapturesUsage(t *testing.T) {
@@ -1805,9 +1705,7 @@ func TestStreamCapturesUsage(t *testing.T) {
 	)
 	client, _ := testClient(t, hts.URL, nil)
 	response, err := client.Stream(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.Contains(string(response.Usage), `"total_tokens":8`) {
 		t.Fatalf("usage = %s", response.Usage)
 	}
@@ -1823,9 +1721,7 @@ func TestStreamOmitsUsageOptionsWhenDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := srv.call(0).Body
-	if body["stream"] != true {
-		t.Fatalf("stream = %v", body["stream"])
-	}
+	must.Equal(t, body["stream"], true)
 	if _, ok := body["stream_options"]; ok {
 		t.Fatalf("stream_options = %v, want it suppressed by the compat override", body["stream_options"])
 	}
@@ -1868,9 +1764,7 @@ func TestStreamReportsInStreamErrors(t *testing.T) {
 	if !errors.Is(err, llm.ErrProviderError) || !strings.Contains(err.Error(), "model overloaded") {
 		t.Fatalf("err = %v", err)
 	}
-	if delivered != 1 {
-		t.Fatalf("deltas = %d, want 1", delivered)
-	}
+	must.Equal(t, delivered, 1)
 	if srv.count() != 1 {
 		t.Fatalf("calls = %d, want no retry after a delta", srv.count())
 	}
@@ -1885,9 +1779,7 @@ func TestStreamFallsBackToJSONBody(t *testing.T) {
 	response, err := client.Stream(t.Context(), req, func(delta llm.Delta) {
 		deltas = append(deltas, delta)
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if response.Content != "hello" || response.Reasoning != "why" {
 		t.Fatalf("response = %+v", response)
 	}
@@ -1910,15 +1802,9 @@ func TestStreamRetriesServerErrorsBeforeAnyDelta(t *testing.T) {
 	}
 	client, delays := testClient(t, hts.URL, nil)
 	response, err := client.Stream(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if response.Content != "recovered" {
-		t.Fatalf("content = %q", response.Content)
-	}
-	if srv.count() != 2 {
-		t.Fatalf("calls = %d, want 2", srv.count())
-	}
+	must.OK(t, err)
+	must.Equal(t, response.Content, "recovered")
+	must.Equal(t, srv.count(), 2)
 	if len(*delays) != 1 || (*delays)[0] <= 0 {
 		t.Fatalf("delays = %v", *delays)
 	}
@@ -1931,9 +1817,7 @@ func TestStreamDoesNotRetryAuthErrors(t *testing.T) {
 	client, _ := testClient(t, hts.URL, nil)
 	_, err := client.Stream(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}, nil)
 	assertAuthFailure(t, err, http.StatusUnauthorized, authFailurePrefix+"401: expired_key: Expired")
-	if srv.count() != 1 {
-		t.Fatalf("calls = %d, want 1", srv.count())
-	}
+	must.Equal(t, srv.count(), 1)
 }
 
 func TestStreamValidatesLikeComplete(t *testing.T) {
@@ -1970,9 +1854,7 @@ func TestCompleteRecordsCallAndRetryMetrics(t *testing.T) {
 		t.Fatal(err)
 	}
 	retries := rec.RetryRecords()
-	if len(retries) != 1 {
-		t.Fatalf("retry records = %d, want 1", len(retries))
-	}
+	must.Equal(t, len(retries), 1)
 	if retries[0].Reason != "rate_limit_429" || retries[0].Attempt != 1 || retries[0].StatusCode != 429 || retries[0].WaitDuration != 3*time.Second {
 		t.Fatalf("retry record = %+v, want one rate-limited retry after the Retry-After wait", retries[0])
 	}
@@ -2006,9 +1888,7 @@ func TestCompleteRecordsWastedTokensAndErrorOnFailure(t *testing.T) {
 		t.Fatal("Complete succeeded on a server that always fails")
 	}
 	retries := rec.RetryRecords()
-	if len(retries) != 3 {
-		t.Fatalf("retry records = %d, want 3", len(retries))
-	}
+	must.Equal(t, len(retries), 3)
 	if retries[0].Reason != "server_5xx" || retries[0].StatusCode != 500 {
 		t.Fatalf("retry record = %+v, want server_5xx with status 500", retries[0])
 	}
@@ -2094,9 +1974,7 @@ func TestStreamRecordsStreamIdleRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	retries := rec.RetryRecords()
-	if len(retries) != 1 {
-		t.Fatalf("retry records = %d, want 1", len(retries))
-	}
+	must.Equal(t, len(retries), 1)
 	if retries[0].Reason != "stream_idle" || retries[0].Attempt != 1 {
 		t.Fatalf("retry record = %+v, want a stream_idle retry on the first attempt", retries[0])
 	}
@@ -2123,9 +2001,7 @@ func TestStreamRecordsSuccessfulCallWithTTFT(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := rec.CallRecords()
-	if len(calls) != 1 {
-		t.Fatalf("call records = %d, want 1", len(calls))
-	}
+	must.Equal(t, len(calls), 1)
 	call := calls[0]
 	if call.TTFT <= 0 || call.Duration < call.TTFT {
 		t.Fatalf("record = %+v, want a positive TTFT not longer than the call duration", call)
@@ -2158,9 +2034,7 @@ func TestOpenCodeGoIsToldTheConversation(t *testing.T) {
 	if _, err := client.Complete(t.Context(), llm.ChatRequest{Provider: spec.ProviderOpenCodeGo, Model: "deepseek", CacheKey: "session-1", Messages: []llm.Message{task}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := srv.call(len(srv.calls) - 1).Header.Get("x-opencode-session"); got != "session-1" {
-		t.Fatalf("header = %q", got)
-	}
+	must.Equal(t, srv.call(len(srv.calls)-1).Header.Get("x-opencode-session"), "session-1")
 }
 
 const (
@@ -2200,9 +2074,7 @@ func TestCommandCodeCompletesClaudeModelsOnMessages(t *testing.T) {
 			srv, hts := newAnthropicServer(t)
 			client := compatClient(hts.URL, spec.ProviderCommandCode, nil)
 			response, err := client.Complete(t.Context(), commandCodeRequest(spec.ProviderCommandCode, model))
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			if response.Content != "ok" {
 				t.Fatalf("content = %q, want the decoded Messages reply", response.Content)
 			}
@@ -2224,9 +2096,7 @@ func TestCommandCodeStreamsClaudeModelsOnMessages(t *testing.T) {
 			)
 			client := compatClient(hts.URL, spec.ProviderCommandCode, nil)
 			response, err := client.Stream(t.Context(), commandCodeRequest(spec.ProviderCommandCode, model), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			if response.Content != "ok" {
 				t.Fatalf("content = %q, want the decoded Messages stream", response.Content)
 			}
@@ -2333,9 +2203,7 @@ func TestResetInReadsTheNoticeDelay(t *testing.T) {
 	if got, want := llm.ResetIn(notice), 4*time.Hour+20*time.Minute+21*time.Second; got != want {
 		t.Fatalf("ResetIn(%q) = %v, want %v", notice, got, want)
 	}
-	if got := llm.ResetIn("quota exceeded"); got != 0 {
-		t.Fatalf("ResetIn(\"quota exceeded\") = %v, want 0", got)
-	}
+	must.Equal(t, llm.ResetIn("quota exceeded"), 0)
 }
 
 func TestALongRateLimitResetDoesNotRetry(t *testing.T) {

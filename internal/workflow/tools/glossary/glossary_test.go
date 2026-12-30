@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 )
@@ -46,17 +48,11 @@ func (u *user) Select(_ context.Context, title string, _ []string) (string, bool
 func setUp(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	files["go.mod"] = "module example.test/app\n\ngo 1.26\n"
 	for name, text := range files {
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755))
+		must.OK(t, os.WriteFile(filepath.Join(root, name), []byte(text), 0o644))
 	}
 	return root
 }
@@ -64,18 +60,14 @@ func setUp(t *testing.T, files map[string]string) string {
 func use(t *testing.T, deps Deps, args string) (string, bool) {
 	t.Helper()
 	result, err := Run(t.Context(), deps, json.RawMessage(args), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return result.Text, result.IsError
 }
 
 func text(t *testing.T, root, name string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(root, name))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return string(data)
 }
 
@@ -130,9 +122,7 @@ func TestTermsOfSeveralWordsNeedNoJudge(t *testing.T) {
 		t.Fatalf("%v\n%s", failed, out)
 	}
 	out, _ = use(t, Deps{Root: root}, `{"action":"show"}`)
-	if !strings.Contains(out, "- outlet (outlet) Formerly task channel.") {
-		t.Fatalf("show:\n%s", out)
-	}
+	must.Contain(t, out, "- outlet (outlet) Formerly task channel.")
 }
 
 func TestASplitAsksForWhatIsNotPlain(t *testing.T) {

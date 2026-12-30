@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestFetchKeepsLinksAndLayout(t *testing.T) {
@@ -18,9 +20,7 @@ func TestFetchKeepsLinksAndLayout(t *testing.T) {
 	}))
 	defer srv.Close()
 	text, err := NewWebClient().Fetch(t.Context(), srv.URL+"/start")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, want := range []string{"Widgets & more\n\n", "## Install", "[setup guide](" + srv.URL + "/docs/setup)", "go get example.com/widget", "| -v"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in:\n%s", want, text)

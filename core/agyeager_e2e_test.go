@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
@@ -35,18 +37,14 @@ func TestAgyCallsTheHotBridgeToolsAsFunctions(t *testing.T) {
 
 func checkDirectRead(t *testing.T, stage int, prefix string) {
 	dir := testkit.GitRepo(t)
-	if err := os.WriteFile(filepath.Join(dir, "word.txt"), []byte("MARIGOLD\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "word.txt"), []byte("MARIGOLD\n"), 0o644))
 	h := liveHost(t, dir, spec.ModelConfig{})
 	model := e2eAgyModel()
 	hr, session, err := h.openSession(t.Context(), agent.SessionOptions{
 		Cwd:        dir,
 		McpServers: []acp.McpServer{h.bridge.StageServer(stage)},
 	}, model, stage)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	sub := hr.runtime().Subscribe()
 	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("Read word.txt with read_file, then reply with only the word it holds.")}); err != nil {
 		t.Fatal(err)
@@ -93,9 +91,7 @@ func checkDirectRead(t *testing.T, stage int, prefix string) {
 // policy and its native-tool watch.
 func TestAgyWorkerCallsItsToolsAsFunctions(t *testing.T) {
 	dir := testkit.GitRepo(t)
-	if err := os.WriteFile(filepath.Join(dir, "word.txt"), []byte("MARIGOLD\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "word.txt"), []byte("MARIGOLD\n"), 0o644))
 	h := liveHost(t, dir, spec.ModelConfig{})
 	out, err := h.runAgentLoop(t.Context(), e2eAgyModel(), &toolloop.Loop{
 		Client:       h.client(),
@@ -108,12 +104,8 @@ func TestAgyWorkerCallsItsToolsAsFunctions(t *testing.T) {
 		Deadline:     3 * time.Minute,
 	})
 	t.Logf("%v\n%s", err, out.Markdown)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out.Markdown, "MARIGOLD") {
-		t.Fatalf("report lacks the word:\n%s", out.Markdown)
-	}
+	must.OK(t, err)
+	must.Contain(t, out.Markdown, "MARIGOLD")
 }
 
 func e2eAgyModel() string {

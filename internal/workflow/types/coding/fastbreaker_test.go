@@ -6,10 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossary"
 
@@ -34,7 +35,7 @@ func startFastExecuteWith(t *testing.T, e *env, before func()) string {
 		before()
 	}
 	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"fast"}`, doc))
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError || !res.Terminate {
 		t.Fatalf("fast handoff = %+v, want a terminating success", res)
 	}
@@ -88,21 +89,6 @@ func expectFastTrip(t *testing.T, e *env, id, reason string, target int) workflo
 	return st
 }
 
-func expectFastBreakerEvent(t *testing.T, e *env, reason, target string, tokens, context int64, turns int) {
-	t.Helper()
-	for _, event := range e.events {
-		if event.Kind != coding.EventFastBreaker {
-			continue
-		}
-		data, ok := event.Data.(coding.FastBreakerData)
-		if !ok || data.Stage != "execute" || data.Level != "red" || data.Reason != reason || data.Target != target || data.Tokens != tokens || data.Context != context || data.Turns != turns {
-			t.Fatalf("fast breaker event = %+v", event.Data)
-		}
-		return
-	}
-	t.Fatalf("events = %v, want %s", e.eventKinds(), coding.EventFastBreaker)
-}
-
 func TestFastBreakerTrippedHandoffRejectedAndControlJumpAccepted(t *testing.T) {
 	e := newEnv(t)
 	id := startFastExecute(t, e)
@@ -124,7 +110,7 @@ func TestFastBreakerTrippedHandoffRejectedAndControlJumpAccepted(t *testing.T) {
 	_, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, handoffMarkdown(t, workflow.StageExecute, "# Executed")))
 	expectError(t, err, fmt.Sprintf(workflow.ErrFastTrippedFmt, "Plan"))
 	res, err := e.execute("workflow_control", `{"action":"jump","stage":"plan","brief":"Keep the retry change, then plan the verification."}`)
-	must(t, err)
+	must.OK(t, err)
 	if res.Text != "Switching to Plan when this turn settles. Stop now." || !res.Terminate {
 		t.Fatalf("jump to plan = %+v", res)
 	}
@@ -166,7 +152,7 @@ func TestFastBreakerNoFastRecoveryRejectsFastResearchHandoff(t *testing.T) {
 	_, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"fast"}`, doc))
 	expectError(t, err, workflow.ErrFastDisabled)
 	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"advance"}`, doc))
-	must(t, err)
+	must.OK(t, err)
 	if res.IsError || !res.Terminate {
 		t.Fatalf("advance handoff in the recovery pass = %+v, want a terminating success", res)
 	}
@@ -279,7 +265,7 @@ func TestFastBreakerSettleAfterTripSendsNextAuto(t *testing.T) {
 		st.FastReason = "context reached 64000 tokens, the 64000-token red limit"
 		st.Jump = new(workflow.StagePlan)
 	})
-	must(t, err)
+	must.OK(t, err)
 	e.settle()
 	e.expectMessage("/workflow-next --auto", true)
 }
@@ -294,7 +280,7 @@ type fastGitState struct {
 
 func useFastGit(e *env, state *fastGitState) {
 	if state.fail {
-		must(e.t, os.RemoveAll(filepath.Join(e.project, ".git")))
+		must.OK(e.t, os.RemoveAll(filepath.Join(e.project, ".git")))
 		return
 	}
 	var commit, changed []string
@@ -306,7 +292,7 @@ func useFastGit(e *env, state *fastGitState) {
 		path := filepath.Join(e.project, filepath.FromSlash(name))
 		_, err := os.Stat(path)
 		if err != nil {
-			must(e.t, os.WriteFile(path, []byte(name+"\n"), 0o600))
+			must.OK(e.t, os.WriteFile(path, []byte(name+"\n"), 0o600))
 		}
 		if entry[:2] == " M" {
 			if err != nil {
@@ -320,7 +306,7 @@ func useFastGit(e *env, state *fastGitState) {
 		testkit.Git(e.t, e.project, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "tracked")
 	}
 	for _, path := range changed {
-		must(e.t, os.WriteFile(path, []byte("changed before the run\n"), 0o600))
+		must.OK(e.t, os.WriteFile(path, []byte("changed before the run\n"), 0o600))
 	}
 }
 
@@ -344,11 +330,11 @@ func TestFastStopReportForForcedTrip(t *testing.T) {
 	e := newEnv(t)
 	git := &fastGitState{status: "?? old.txt\x00 M retry.go\x00"}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
-	must(t, os.WriteFile(filepath.Join(e.project, "retry.go"), []byte("changed in the run\n"), 0o600))
-	must(t, os.WriteFile(filepath.Join(e.project, "new.go"), []byte("package retry\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "retry.go"), []byte("changed in the run\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "new.go"), []byte("package retry\n"), 0o600))
 	output := e.store.StageOutput(id, workflow.StageExecute)
-	must(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("Model: x\n\nChanged retry.go and added the backoff.\n"), 0o600))
-	must(t, e.store.WriteFile(e.store.ArtifactPath(id, workflow.StageExecute), []byte("Notes: retry.go compiles, the retry test still fails.\n"), 0o600))
+	must.OK(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("Model: x\n\nChanged retry.go and added the backoff.\n"), 0o600))
+	must.OK(t, e.store.WriteFile(e.store.ArtifactPath(id, workflow.StageExecute), []byte("Notes: retry.go compiles, the retry test still fails.\n"), 0o600))
 	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	for _, want := range []string{
@@ -388,7 +374,7 @@ func TestFastStopReportOnAgentControlJump(t *testing.T) {
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, &fastGitState{}) })
 	brief := "Keep the retry change, then plan the verification."
 	res, err := e.execute("workflow_control", fmt.Sprintf(`{"action":"jump","stage":"plan","brief":%q}`, brief))
-	must(t, err)
+	must.OK(t, err)
 	if !res.Terminate {
 		t.Fatalf("jump = %+v, want a terminating reply", res)
 	}
@@ -429,9 +415,9 @@ func TestFastImplementReportsRespectBaselineCapture(t *testing.T) {
 	output := e.store.StageOutput(id, workflow.StageExecute)
 	old := filepath.Join(output, "implement-old.md")
 	stale := time.Now().Add(-2 * time.Hour)
-	must(t, e.store.FS.WriteTree([]workflow.VFSEntry{{Path: old, Data: []byte("Old report body.\n"), Mode: 0o600, MTime: stale}}))
+	must.OK(t, e.store.FS.WriteTree([]workflow.VFSEntry{{Path: old, Data: []byte("Old report body.\n"), Mode: 0o600, MTime: stale}}))
 	fresh := filepath.Join(output, "implement-fresh.md")
-	must(t, e.store.WriteFile(fresh, []byte("Fresh report body.\n"), 0o600))
+	must.OK(t, e.store.WriteFile(fresh, []byte("Fresh report body.\n"), 0o600))
 	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	if strings.Contains(report, "Old report body.") || strings.Contains(report, "implement-old.md") {
@@ -448,12 +434,12 @@ func TestFastStopReportDetectsBaselineUntrackedChanges(t *testing.T) {
 	const gone = "gone.txt"
 	const same = "same.txt"
 	for name, data := range map[string]string{edited: "one\n", gone: "two\n", same: "three\n"} {
-		must(t, os.WriteFile(filepath.Join(e.project, name), []byte(data), 0o600))
+		must.OK(t, os.WriteFile(filepath.Join(e.project, name), []byte(data), 0o600))
 	}
 	git := &fastGitState{status: "?? edited.txt\x00?? gone.txt\x00?? same.txt\x00"}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
-	must(t, os.WriteFile(filepath.Join(e.project, edited), []byte("changed\n"), 0o600))
-	must(t, os.Remove(filepath.Join(e.project, gone)))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, edited), []byte("changed\n"), 0o600))
+	must.OK(t, os.Remove(filepath.Join(e.project, gone)))
 	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	for _, want := range []string{
@@ -492,11 +478,11 @@ func TestFastStopReportMismatchedHashAlgorithm(t *testing.T) {
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
 	path := filepath.Join(e.store.RunDir(id), "fast-baseline.json")
 	var baseline map[string]any
-	must(t, json.Unmarshal([]byte(e.readFile(path)), &baseline))
+	must.OK(t, json.Unmarshal([]byte(e.readFile(path)), &baseline))
 	baseline["hashAlgo"] = "md5"
 	data, err := json.Marshal(baseline)
-	must(t, err)
-	must(t, e.store.WriteFile(path, data, 0o600))
+	must.OK(t, err)
+	must.OK(t, e.store.WriteFile(path, data, 0o600))
 	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	if !strings.Contains(report, "Limitation: baseline content hashes use an unknown algorithm.") {
@@ -516,7 +502,7 @@ func TestFastStopReportAttributesShellWindow(t *testing.T) {
 	git := &fastGitState{}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
 	fastTool(t, e, "run_program", map[string]any{"argv": []string{"make"}})
-	must(t, os.WriteFile(filepath.Join(e.project, "shell.go"), []byte("one\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "shell.go"), []byte("one\n"), 0o600))
 	fastTool(t, e, "run_program", map[string]any{"argv": []string{"make"}})
 	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
@@ -530,7 +516,7 @@ func TestFastStopReportAttributesEditWindow(t *testing.T) {
 	git := &fastGitState{}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
 	fastTool(t, e, glossary.Name, map[string]any{"action": "rename", "file_path": "edit.go"})
-	must(t, os.WriteFile(filepath.Join(e.project, "edit.go"), []byte("one\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "edit.go"), []byte("one\n"), 0o600))
 	fastTool(t, e, "read", map[string]any{"path": "edit.go"})
 	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
@@ -544,9 +530,9 @@ func TestFastStopReportAttributesImplementWindow(t *testing.T) {
 	git := &fastGitState{}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
 	output := e.store.StageOutput(id, workflow.StageExecute)
-	must(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("Refined the scheduler.\n"), 0o600))
+	must.OK(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("Refined the scheduler.\n"), 0o600))
 	fastTool(t, e, "implement_worker", map[string]any{"prompt": "Edit the scheduler"})
-	must(t, os.WriteFile(filepath.Join(e.project, "impl.go"), []byte("one\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "impl.go"), []byte("one\n"), 0o600))
 	fastTool(t, e, "read", map[string]any{"path": "impl.go"})
 	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
@@ -560,9 +546,9 @@ func TestFastStopReportAttributesMixedWindow(t *testing.T) {
 	git := &fastGitState{}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
 	fastTool(t, e, "run_program", map[string]any{"argv": []string{"make"}})
-	must(t, os.WriteFile(filepath.Join(e.project, "mixed.go"), []byte("one\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "mixed.go"), []byte("one\n"), 0o600))
 	fastTool(t, e, "read", map[string]any{"path": "mixed.go"})
-	must(t, os.WriteFile(filepath.Join(e.project, "mixed.go"), []byte("two\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "mixed.go"), []byte("two\n"), 0o600))
 	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	want := "A\tmixed.go (mixed: changed by the run and while only read-only tools ran; confirm before reverting)"
@@ -577,17 +563,17 @@ func TestFastStopReportFallsBackWithoutWindows(t *testing.T) {
 	id := startFastExecuteWith(t, e, func() {
 		useFastGit(e, &fastGitState{})
 		for _, name := range names {
-			must(t, os.WriteFile(filepath.Join(e.project, name), []byte("package retry\n"), 0o600))
+			must.OK(t, os.WriteFile(filepath.Join(e.project, name), []byte("package retry\n"), 0o600))
 		}
 		testkit.Git(t, e.project, "add", ".")
 		testkit.Git(t, e.project, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "files")
 	})
 	for _, name := range names {
-		must(t, os.WriteFile(filepath.Join(e.project, name), []byte("package retry\n\nvar x = 1\n"), 0o600))
+		must.OK(t, os.WriteFile(filepath.Join(e.project, name), []byte("package retry\n\nvar x = 1\n"), 0o600))
 	}
-	must(t, e.store.Remove(filepath.Join(e.store.RunDir(id), "fast-windows.json")))
+	must.OK(t, e.store.Remove(filepath.Join(e.store.RunDir(id), "fast-windows.json")))
 	output := e.store.StageOutput(id, workflow.StageExecute)
-	must(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("Touched reported.go with a new helper.\n"), 0o600))
+	must.OK(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("Touched reported.go with a new helper.\n"), 0o600))
 	fastTool(t, e, glossary.Name, map[string]any{"action": "rename", "file_path": "touched.go"})
 	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
@@ -621,9 +607,7 @@ func TestFastBreakerRecordsTouchedPaths(t *testing.T) {
 	}
 	e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": "readme.md"}})
 	want := []string{"retry.go", "sched/clock.go", "plan.md", "notes.md", "a.go", "b.go", "c.go", "d.go", "e.go"}
-	if got := e.readState(id).FastTouched; !slices.Equal(got, want) {
-		t.Fatalf("FastTouched = %v, want %v", got, want)
-	}
+	must.EqualSlices(t, e.readState(id).FastTouched, want)
 }
 
 func fastHistoryFile(e *env) string {
@@ -642,7 +626,7 @@ func fastHistoryEntries(t *testing.T, e *env) []workflow.FastHistoryEntry {
 			continue
 		}
 		var entry workflow.FastHistoryEntry
-		must(t, json.Unmarshal([]byte(line), &entry))
+		must.OK(t, json.Unmarshal([]byte(line), &entry))
 		out = append(out, entry)
 	}
 	return out
@@ -653,11 +637,11 @@ func writeFastHistory(t *testing.T, e *env, entries []workflow.FastHistoryEntry)
 	var b strings.Builder
 	for _, entry := range entries {
 		data, err := json.Marshal(entry)
-		must(t, err)
+		must.OK(t, err)
 		b.Write(data)
 		b.WriteByte('\n')
 	}
-	must(t, e.store.WriteFile(fastHistoryFile(e), []byte(b.String()), 0o600))
+	must.OK(t, e.store.WriteFile(fastHistoryFile(e), []byte(b.String()), 0o600))
 }
 
 func fastHistorySamples(count int, peak int64, turns int) []workflow.FastHistoryEntry {
@@ -758,7 +742,7 @@ func TestAPendingJumpSurvivesARestart(t *testing.T) {
 			st.FastTripped, st.FastSent = true, sent
 			st.Jump = new(workflow.StagePlan)
 		})
-		must(t, err)
+		must.OK(t, err)
 		if e.engine.RestartsOnResume() {
 			t.Fatal("a run on its way out asked to start its stage again")
 		}

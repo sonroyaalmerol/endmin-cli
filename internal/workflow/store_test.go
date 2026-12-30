@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
@@ -35,13 +37,9 @@ func TestGuardrails_Kickoff(t *testing.T) {
 	if _, err := store.WriteNote(id, "task.md", "Speed up the parser\n"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.WriteFile(store.ArtifactPath(id, 1), []byte("## Approach\nStream the tokens.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.WriteFile(store.ArtifactPath(id, 1), []byte("## Approach\nStream the tokens.\n"), 0o600))
 	plain, err := store.Kickoff(id, 2, nil, working.Input{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	// What the stage starts from is in the message itself, not behind a path.
 	for _, want := range []string{
 		"Endmin Plan (run-kick01). What the stage starts from is below, whole: its contract, the task and the previous handoff.",
@@ -74,9 +72,7 @@ func TestGuardrails_Kickoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	recovering, err := store.Kickoff(id, 0, nil, working.Input{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, want := range []string{
 		"Endmin Research (run-kick01). What the stage starts from is below, whole: its contract and the task.",
 		KickoffRecoveryFmt, KickoffOverridesFmt, "blocked on the model", "- prefer X",
@@ -89,9 +85,7 @@ func TestGuardrails_Kickoff(t *testing.T) {
 		t.Fatalf("unexpected handoff or prior run in stage 0 kickoff: %q", recovering)
 	}
 	planning, err := store.Kickoff(id, StagePlan, nil, working.Input{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.Contains(planning, "blocked on the model") {
 		t.Fatalf("Plan was not told what blocked the earlier pass:\n%s", planning)
 	}
@@ -110,9 +104,7 @@ func TestGuardrails_Kickoff(t *testing.T) {
 	if later, _ := store.Kickoff(id, StageExecute, nil, working.Input{}); strings.Contains(later, "keep it to one flag") {
 		t.Fatalf("a later stage got the redo note:\n%s", later)
 	}
-	if err := store.ClearRedo(id, StagePlan); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.ClearRedo(id, StagePlan))
 	if again, _ := store.Kickoff(id, StagePlan, nil, working.Input{}); strings.Contains(again, "keep it to one flag") {
 		t.Fatal("the redo note outlived the stage's handoff")
 	}
@@ -133,9 +125,7 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 		filepath.Join(project, "internal", ".git-like"),
 		filepath.Join(project, ".git"),
 	} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(dir, 0o700))
 	}
 	files := map[string]string{
 		filepath.Join(project, "internal", "workflow.go"):          "package x\n",
@@ -144,12 +134,8 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 		filepath.Join(outside, "secret.txt"):                       "secret\n",
 	}
 	for path, body := range files {
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		must.OK(t, os.WriteFile(path, []byte(body), 0o600))
 	}
 	virtualFiles := map[string]string{
 		filepath.Join(kickRun, "cwd.txt"):                              project,
@@ -160,9 +146,7 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 		filepath.Join(kickRun, "02_design", "output", "design.md"):     "x\n",
 	}
 	for path, body := range virtualFiles {
-		if err := store.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, store.WriteFile(path, []byte(body), 0o600))
 	}
 	if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(project, "escape.txt")); err != nil {
 		if runtime.GOOS == "windows" {
@@ -211,17 +195,13 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 		t.Fatalf("Plan StageReadProblem(a symlink to an outside file) = %q, want empty", got)
 	}
 
-	if got := store.StageReadProblem(project, planMarker, filepath.Join(agentDir, "auth.json")); got != ErrReadNotExist {
-		t.Fatalf("Plan StageReadProblem(missing) = %q, want %q", got, ErrReadNotExist)
-	}
+	must.Equal(t, store.StageReadProblem(project, planMarker, filepath.Join(agentDir, "auth.json")), ErrReadNotExist)
 
 	resMarker := spec.Marker{ID: id, Stage: 0}
 	if got := store.StageReadProblem(project, resMarker, "internal/workflow.go"); got != "" {
 		t.Fatalf("Research StageReadProblem(source) = %q, want empty: Research reads the project", got)
 	}
-	if got := store.StageReadProblem(project, resMarker, filepath.Join(project, ".git", "config")); got != ErrReadResearchBlocked {
-		t.Fatalf("Research StageReadProblem(.git) = %q, want %q", got, ErrReadResearchBlocked)
-	}
+	must.Equal(t, store.StageReadProblem(project, resMarker, filepath.Join(project, ".git", "config")), ErrReadResearchBlocked)
 	if got := store.StageReadProblem(project, resMarker, filepath.Join(kickRun, "01_research", "output", "scout-1.md")); got != "" {
 		t.Fatalf("Research StageReadProblem(scout-1.md) = %q, want empty", got)
 	}
@@ -234,9 +214,7 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 		}
 	}
 	otherRun := filepath.Join(store.RunDir("run-kick02"), "task.md")
-	if err := store.WriteFile(otherRun, []byte("other\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.WriteFile(otherRun, []byte("other\n"), 0o600))
 	for _, marker := range []spec.Marker{planMarker} {
 		if got := store.StageReadProblem(project, marker, otherRun); got != ErrReadStageBlocked {
 			t.Fatalf("Stage %d StageReadProblem(another run's task) = %q, want %q", marker.Stage, got, ErrReadStageBlocked)
@@ -263,9 +241,7 @@ func TestGuardrails_VirtualPaths(t *testing.T) {
 		filepath.Join(store.RunDir(other), "task.md"):               "other\n",
 	}
 	for path, body := range paths {
-		if err := store.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, store.WriteFile(path, []byte(body), 0o600))
 	}
 	planMarker := spec.Marker{ID: id, Stage: StagePlan}
 	researchMarker := spec.Marker{ID: id, Stage: StageResearch}
@@ -284,12 +260,8 @@ func TestGuardrails_VirtualPaths(t *testing.T) {
 			t.Fatalf("VirtualReadProblem(%q) = %q, want empty", allowed, got)
 		}
 	}
-	if got := store.VirtualReadProblem(project, planMarker, filepath.Join(store.RunDir(other), "task.md")); got != ErrReadStageBlocked {
-		t.Fatalf("VirtualReadProblem(other run) = %q, want %q", got, ErrReadStageBlocked)
-	}
-	if got := store.VirtualReadProblem(project, researchMarker, filepath.Join(store.RunDir(other), "task.md")); got != ErrReadResearchBlocked {
-		t.Fatalf("research VirtualReadProblem(other run) = %q, want %q", got, ErrReadResearchBlocked)
-	}
+	must.Equal(t, store.VirtualReadProblem(project, planMarker, filepath.Join(store.RunDir(other), "task.md")), ErrReadStageBlocked)
+	must.Equal(t, store.VirtualReadProblem(project, researchMarker, filepath.Join(store.RunDir(other), "task.md")), ErrReadResearchBlocked)
 	// The run's own bookkeeping is refused as such, not as another run's.
 	for _, marker := range []spec.Marker{planMarker, researchMarker} {
 		for _, bookkeeping := range []string{filepath.Join(root, "cwd.txt"), filepath.Join(root, "state.json")} {
@@ -303,18 +275,10 @@ func TestGuardrails_VirtualPaths(t *testing.T) {
 	}
 
 	escape := filepath.Join(store.Workspace(), "..", "workflow2", "task.md")
-	if got := store.StageReadProblem(project, planMarker, escape); got != ErrReadNotExist {
-		t.Fatalf("StageReadProblem(escape) = %q, want %q", got, ErrReadNotExist)
-	}
-	if got := store.VirtualReadProblem(project, planMarker, escape); got != ErrReadNotExist {
-		t.Fatalf("VirtualReadProblem(escape) = %q, want %q", got, ErrReadNotExist)
-	}
-	if got := store.VirtualReadProblem(project, planMarker, filepath.Join(project, "task.md")); got != ErrReadNotExist {
-		t.Fatalf("VirtualReadProblem(disk path) = %q, want %q", got, ErrReadNotExist)
-	}
-	if got := store.VirtualReadProblem(project, planMarker, filepath.Join(root, "missing.md")); got != ErrReadNotExist {
-		t.Fatalf("VirtualReadProblem(missing) = %q, want %q", got, ErrReadNotExist)
-	}
+	must.Equal(t, store.StageReadProblem(project, planMarker, escape), ErrReadNotExist)
+	must.Equal(t, store.VirtualReadProblem(project, planMarker, escape), ErrReadNotExist)
+	must.Equal(t, store.VirtualReadProblem(project, planMarker, filepath.Join(project, "task.md")), ErrReadNotExist)
+	must.Equal(t, store.VirtualReadProblem(project, planMarker, filepath.Join(root, "missing.md")), ErrReadNotExist)
 
 	for _, allowed := range []string{root, filepath.Join(store.Workspace(), "stages"), filepath.Join(store.Workspace(), "stages", "03_plan")} {
 		if got := store.StageListProblem(project, planMarker, "ls", allowed); got != "" {
@@ -331,9 +295,7 @@ func TestGuardrails_VirtualPaths(t *testing.T) {
 			t.Fatalf("research StageListProblem(%q) = %q, want %q", blocked, got, ErrListResearchBlocked)
 		}
 	}
-	if got := store.StageListProblem(project, planMarker, "ls", filepath.Join(store.Workspace(), "stages", "missing")); got != ErrReadNotExist {
-		t.Fatalf("StageListProblem(missing) = %q, want %q", got, ErrReadNotExist)
-	}
+	must.Equal(t, store.StageListProblem(project, planMarker, "ls", filepath.Join(store.Workspace(), "stages", "missing")), ErrReadNotExist)
 }
 
 func TestGuardrails_StageListProblem(t *testing.T) {
@@ -347,13 +309,9 @@ func TestGuardrails_StageListProblem(t *testing.T) {
 		filepath.Join(project, "internal"),
 		filepath.Join(outside, "nested"),
 	} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(dir, 0o700))
 	}
-	if err := store.WriteFile(filepath.Join(store.RunDir(id), "cwd.txt"), []byte(project), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.WriteFile(filepath.Join(store.RunDir(id), "cwd.txt"), []byte(project), 0o600))
 
 	marker := spec.Marker{ID: id, Stage: StageResearch}
 	tests := []struct {
@@ -465,9 +423,7 @@ func TestGuardrails_ReceiptsAndReviewInputs(t *testing.T) {
 	}
 	got := store.ReviewInputs(fake, id)
 	want := []string{firstPass, secondPass}
-	if !slices.Equal(got, want) {
-		t.Fatalf("ReviewInputs = %v, want %v", got, want)
-	}
+	must.EqualSlices(t, got, want)
 }
 
 func TestCreateRunAndNotes(t *testing.T) {
@@ -476,9 +432,7 @@ func TestCreateRunAndNotes(t *testing.T) {
 	store := newStore(t, agentDir)
 
 	priorFile := filepath.Join(t.TempDir(), "execution.md")
-	if err := os.WriteFile(priorFile, []byte("prior findings\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(priorFile, []byte("prior findings\n"), 0o600))
 
 	id, root, err := store.CreateRun(CreateRunOpts{
 		Cwd:     project,
@@ -486,9 +440,7 @@ func TestCreateRunAndNotes(t *testing.T) {
 		Context: "  Findings from audit  ",
 		Stage:   StagePlan,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !ValidRunID(id) {
 		t.Fatalf("CreateRun id = %q does not match run-XXXXXX", id)
 	}
@@ -502,9 +454,7 @@ func TestCreateRunAndNotes(t *testing.T) {
 		t.Fatalf("cwd.txt = %q, err = %v", cwdData, err)
 	}
 	taskData, err := store.ReadFile(filepath.Join(root, "task.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	wantTask := "Fix retry handling\n"
 	if string(taskData) != wantTask {
 		t.Fatalf("task.md = %q, want %q", taskData, wantTask)
@@ -546,12 +496,8 @@ func TestCreateRunAndNotes(t *testing.T) {
 func TestUpdateStateSerializesConcurrentPatches(t *testing.T) {
 	store := newStore(t, t.TempDir())
 	id, root, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SaveState(id, State{SessionID: "sess-1"}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, store.SaveState(id, State{SessionID: "sess-1"}))
 	var wg sync.WaitGroup
 	failures := make(chan error, 20)
 	for range 20 {
@@ -587,19 +533,13 @@ func TestUpdateStateSerializesConcurrentPatches(t *testing.T) {
 func TestAdvanceLock(t *testing.T) {
 	store := newStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 
 	release, err := store.AcquireAdvanceLock(id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	lockPath := filepath.Join(store.AgentDir, locksDirName, id+".advance.lock")
 	info, err := os.Stat(lockPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if info.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
 		t.Fatalf("advance.lock mode = %o, want 0600", info.Mode().Perm())
 	}
@@ -607,9 +547,7 @@ func TestAdvanceLock(t *testing.T) {
 	if _, err := store.AcquireAdvanceLock(id); !errors.Is(err, fileio.ErrLocked) {
 		t.Fatalf("expected ErrLocked on held lock, got %v", err)
 	}
-	if err := release(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, release())
 	if _, err := os.Stat(lockPath); err != nil {
 		t.Fatalf("the lock file must stay in place: %v", err)
 	}
@@ -618,39 +556,27 @@ func TestAdvanceLock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected re-acquire after release, got %v", err)
 	}
-	if err := release2(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, release2())
 }
 
 func TestAdvanceLockIgnoresStaleFile(t *testing.T) {
 	store := newStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	lockPath := filepath.Join(store.AgentDir, locksDirName, id+".advance.lock")
-	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(lockPath, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(lockPath), 0o700))
+	must.OK(t, os.WriteFile(lockPath, nil, 0o600))
 	release, err := store.AcquireAdvanceLock(id)
 	if err != nil {
 		t.Fatalf("a stale lock file must not block: %v", err)
 	}
-	if err := release(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, release())
 }
 
 func TestSaveAndReadHandoff(t *testing.T) {
 	store := newStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 
 	largeBody := strings.Repeat("a", 100*1024)
 	path := store.ArtifactPath(id, StageResearch)
@@ -663,26 +589,18 @@ func TestSaveAndReadHandoff(t *testing.T) {
 	}
 
 	gotPath, gotText, err := store.ReadHandoff(id, StageResearch)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if gotPath != path || gotText != largeBody+"\n" {
 		t.Fatalf("ReadHandoff mismatch: path=%q len=%d", gotPath, len(gotText))
 	}
 
-	if err := store.WriteFile(path, []byte("   \n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.WriteFile(path, []byte("   \n"), 0o600))
 	if _, _, err := store.ReadHandoff(id, StageResearch); err == nil || err.Error() != ErrReadHandoffInvalid {
 		t.Fatalf("expected invalid handoff on whitespace file, got %v", err)
 	}
 
-	if err := store.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.WriteFile(filepath.Join(path, "nested.md"), []byte("# ok\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.Remove(path))
+	must.OK(t, store.WriteFile(filepath.Join(path, "nested.md"), []byte("# ok\n"), 0o600))
 	if _, _, err := store.ReadHandoff(id, StageResearch); err == nil || err.Error() != ErrReadHandoffInvalid {
 		t.Fatalf("expected directory handoff rejection, got %v", err)
 	}
@@ -691,18 +609,12 @@ func TestSaveAndReadHandoff(t *testing.T) {
 func TestAppendAndReadMetricsRoundTrip(t *testing.T) {
 	store := newStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	ts := time.Unix(1_700_000_000, 0).UTC()
 	callData, err := json.Marshal(metrics.CallRecord{PromptTokens: 120, CompletionTokens: 30})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	toolData, err := json.Marshal(metrics.ToolRecord{Name: "read_file", Status: "ok", ResultBytes: 64})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	records := []metrics.Envelope{
 		{Timestamp: ts, Kind: "call", Scope: metrics.CallScope{RunID: id, SessionID: "sess-1"}, Data: callData},
 		{Timestamp: ts.Add(time.Second), Kind: "tool", Scope: metrics.CallScope{RunID: id, SessionID: "sess-1"}, Data: toolData},
@@ -744,9 +656,7 @@ func TestAppendAndReadMetricsRejectInvalidRunID(t *testing.T) {
 func TestReadMetricsWithoutAFileReturnsNothing(t *testing.T) {
 	store := newStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	got, err := store.ReadMetrics(id)
 	if err != nil || got != nil {
 		t.Fatalf("ReadMetrics on a run with no metrics.jsonl = (%v, %v), want (nil, nil)", got, err)
@@ -756,15 +666,11 @@ func TestReadMetricsWithoutAFileReturnsNothing(t *testing.T) {
 func TestAppendMetricSerializesConcurrentWriters(t *testing.T) {
 	store := newStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	const writers = 24
 	envelopes := func(worker int) metrics.Envelope {
 		data, err := json.Marshal(metrics.CallRecord{PromptTokens: int64(worker + 1)})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return metrics.Envelope{Timestamp: time.Unix(int64(worker), 0).UTC(), Kind: "call", Data: data}
 	}
 	var wg sync.WaitGroup
@@ -782,9 +688,7 @@ func TestAppendMetricSerializesConcurrentWriters(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := store.ReadMetrics(id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(got) != writers {
 		t.Fatalf("ReadMetrics returned %d records, want %d (one per concurrent writer)", len(got), writers)
 	}
@@ -810,17 +714,11 @@ func TestListRunsReturnsStoredRunIDsSorted(t *testing.T) {
 		t.Fatalf("ListRuns on a fresh store = (%v, %v), want empty", empty, err)
 	}
 	idA, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "a"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	idB, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "b"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	// A stray directory that is not a run id must not show up in the listing.
-	if err := store.WriteFile(store.RunsDir()+"/not-a-run/state.json", []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.WriteFile(store.RunsDir()+"/not-a-run/state.json", []byte("{}"), 0o600))
 	got, err := store.ListRuns()
 	if err != nil {
 		t.Fatalf("ListRuns: %v", err)
@@ -835,9 +733,7 @@ func TestListRunsReturnsStoredRunIDsSorted(t *testing.T) {
 func TestStoreSurfacesOpenError(t *testing.T) {
 	dir := t.TempDir()
 	blocker := filepath.Join(dir, "agent")
-	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(blocker, nil, 0o600))
 	store := New(blocker, testContracts(t))
 	t.Cleanup(func() {
 		if err := store.Close(); err == nil {
@@ -855,15 +751,9 @@ func TestStoreSurfacesOpenError(t *testing.T) {
 func TestRemovingARunRemovesItsMetrics(t *testing.T) {
 	store := newStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.AppendMetric(id, metrics.Envelope{Kind: "call", Data: json.RawMessage(`{}`)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Remove(store.RunDir(id)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, store.AppendMetric(id, metrics.Envelope{Kind: "call", Data: json.RawMessage(`{}`)}))
+	must.OK(t, store.Remove(store.RunDir(id)))
 	if got, err := store.ReadMetrics(id); err != nil || len(got) != 0 {
 		t.Fatalf("ReadMetrics after removing the run = %d records, %v; want none", len(got), err)
 	}
@@ -872,30 +762,22 @@ func TestRemovingARunRemovesItsMetrics(t *testing.T) {
 func BenchmarkAppendMetricToALongRun(b *testing.B) {
 	store := newStore(b, b.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: b.TempDir(), Task: "task"})
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	record := metrics.Envelope{Kind: "tool", Scope: metrics.CallScope{RunID: id}, Data: json.RawMessage(`{"name":"read_file","status":"ok","duration":1000,"resultBytes":4096}`)}
 	for range 2000 {
-		if err := store.AppendMetric(id, record); err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, store.AppendMetric(id, record))
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		if err := store.AppendMetric(id, record); err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, store.AppendMetric(id, record))
 	}
 }
 
 func TestMetricHistoryOutlivesRunsAndIsPrunedByAge(t *testing.T) {
 	store := newStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	old := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	recent := old.Add(30 * 24 * time.Hour)
 	appends := []struct {
@@ -937,9 +819,7 @@ const (
 
 func saveStanding(t *testing.T, store Store, id string, st State, notes map[string]string) {
 	t.Helper()
-	if err := store.SaveState(id, st); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SaveState(id, st))
 	for name, text := range notes {
 		if _, err := store.WriteNote(id, name, text); err != nil {
 			t.Fatal(err)
@@ -950,18 +830,14 @@ func saveStanding(t *testing.T, store Store, id string, st State, notes map[stri
 func workingContext(t *testing.T, store Store, id string, steered ...working.Correction) string {
 	t.Helper()
 	text, err := store.WorkingContext(id, working.Input{Steered: steered})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return text
 }
 
 func planNote(t *testing.T, store Store, id string) string {
 	t.Helper()
 	name, err := filepath.Rel(store.RunDir(id), store.ArtifactPath(id, StagePlan))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return name
 }
 
@@ -977,9 +853,7 @@ func TestWorkingContextSurvivesARestart(t *testing.T) {
 		standingCheck:                         "# Checks failed\n- fail parser\n- log noise\n",
 	})
 	before := workingContext(t, store, standingRun)
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.Close())
 	reopened := newStore(t, agentDir)
 	t.Cleanup(func() { _ = reopened.Close() })
 	after := workingContext(t, reopened, standingRun)
@@ -1076,9 +950,7 @@ func TestARunSavedInDesignGoesOnInPlan(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	saveStanding(t, store, standingRun, State{Stage: stageDesign, Outcome: OutcomeAdvance, Jump: new(stageDesign)}, map[string]string{TaskNote: "Speed up the parser\n"})
 	st, err := store.ReadState(standingRun)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if st.Stage != StagePlan || st.Outcome != "" || st.Jump == nil || *st.Jump != StagePlan {
 		t.Fatalf("state = %+v, want Plan without the outcome of Design", st)
 	}
@@ -1108,9 +980,7 @@ func TestPlanStartsFromTheDesignOfAnOlderRunWhileItStands(t *testing.T) {
 			t.Fatal(err)
 		}
 		kickoff, err := store.Kickoff(standingRun, StagePlan, nil, working.Input{})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if !strings.Contains(kickoff, "<"+tc.want) || strings.Contains(kickoff, "<"+tc.not) {
 			t.Fatalf("%s: kickoff = %q, want %s and not %s", tc.name, kickoff, tc.want, tc.not)
 		}
@@ -1124,9 +994,7 @@ func TestKickoffCarriesWhatItsFilesDoNotSay(t *testing.T) {
 		TaskNote: "Speed up the parser\n", planNote(t, store, standingRun): standingPlan,
 	})
 	kickoff, err := store.Kickoff(standingRun, StageExecute, nil, working.Input{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	_, standing, found := strings.Cut(kickoff, working.Open)
 	if !found || !strings.Contains(standing, "step 3 of 3: 3. Add gamma-step.\n") || strings.Contains(standing, "step 2 of 3") {
 		t.Fatalf("kickoff ends with %q, want the one step that is left", standing)

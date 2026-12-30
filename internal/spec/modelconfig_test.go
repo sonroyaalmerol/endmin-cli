@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -212,9 +214,7 @@ func TestLoadEmptyFile(t *testing.T) {
 
 func TestLoadFileReadError(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Mkdir(spec.ModelConfigPath(dir), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(spec.ModelConfigPath(dir), 0o700))
 	_, err := spec.LoadModelConfig(dir, nil)
 	if err == nil || !strings.HasPrefix(err.Error(), "workflow-models.json:") {
 		t.Fatalf("Load with an unreadable file err = %v, want a workflow-models.json: error", err)
@@ -237,9 +237,7 @@ func TestJoinOr(t *testing.T) {
 
 func writeFile(t *testing.T, dir, body string) {
 	t.Helper()
-	if err := os.WriteFile(spec.ModelConfigPath(dir), []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(spec.ModelConfigPath(dir), []byte(body), 0o600))
 }
 
 func TestShellGuardConfigDefaultsAndValidation(t *testing.T) {
@@ -254,22 +252,16 @@ func TestShellGuardConfigDefaultsAndValidation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Load(%q) err = %v", mode, err)
 		}
-		if got := cfg.ShellGuardConfig().Mode; got != mode {
-			t.Fatalf("ShellGuardConfig().Mode = %q, want %q", got, mode)
-		}
+		must.Equal(t, cfg.ShellGuardConfig().Mode, mode)
 	}
 	writeFile(t, dir, `{"shellGuard":{"mode":"strict"}}`)
 	cfg, err := spec.LoadModelConfig(dir, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if got := cfg.ShellGuardConfig().Mode; got != spec.GateStrict {
 		t.Fatalf("file mode = %q, want strict", got)
 	}
 	cfg, err = spec.LoadModelConfig(dir, json.RawMessage(`{"shellGuard":{"mode":"off"}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if got := cfg.ShellGuardConfig().Mode; got != spec.GateOff {
 		t.Fatalf("merged mode = %q, want off", got)
 	}
@@ -292,9 +284,7 @@ func TestTheConfigOfARemovedFeatureStillLoads(t *testing.T) {
 func TestFastBreakerConfigDefaultsOverridesAndClamping(t *testing.T) {
 	defaults := spec.FastBreaker{Mode: spec.FastEnforce, YellowTokens: 32000, RedTokens: 64000}
 	got := (spec.ModelConfig{}).FastBreakerConfig()
-	if got != defaults {
-		t.Fatalf("FastBreakerConfig defaults = %+v, want %+v", got, defaults)
-	}
+	must.Equal(t, got, defaults)
 	cases := []struct {
 		body string
 		want spec.FastBreaker
@@ -348,18 +338,14 @@ func TestContextWindows(t *testing.T) {
 func TestEvidenceConfigDefaultsAndValidation(t *testing.T) {
 	dir := t.TempDir()
 	cfg, err := spec.LoadModelConfig(dir, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	got := cfg.EvidenceConfig()
 	if got.Enabled == nil || !*got.Enabled || got.Gate != spec.GateWarn || got.PreExecuteChecks == nil || !*got.PreExecuteChecks {
 		t.Fatalf("evidence defaults = %+v", got)
 	}
 	writeFile(t, dir, `{"evidence":{"enabled":false,"gate":"strict","coverage":true,"precise":true,"maxCheckMs":1000,"preExecuteChecks":false}}`)
 	cfg, err = spec.LoadModelConfig(dir, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	got = cfg.EvidenceConfig()
 	if got.Enabled == nil || *got.Enabled || got.Gate != spec.GateStrict || !got.Coverage || !got.Precise || got.MaxCheckMS != 1000 || got.PreExecuteChecks == nil || *got.PreExecuteChecks {
 		t.Fatalf("evidence override = %+v", got)
@@ -495,17 +481,13 @@ func TestPresetLayers(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, `{"presets":[{"name":"deepseek","nudge":"retry {stage}","maxNudges":0}]}`)
 	cfg, err := spec.LoadModelConfig(dir, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	p := cfg.PresetFor("relay", "deepseek-v3")
 	if p.LenientArgs || p.Nudges() != 0 {
 		t.Fatal(p)
 	}
 	cfg, err = spec.LoadModelConfig(dir, []byte(`{"presets":[{"name":"first","match":["*"]},{"name":"claude","match":["*"]}]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	p = cfg.PresetFor("deepseek", "r1")
 	if len(cfg.Presets) != 2 || p.Name != "first" || p.Nudges() != 0 || cfg.PresetFor("", "").Name != "claude" {
 		t.Fatal(cfg, p)

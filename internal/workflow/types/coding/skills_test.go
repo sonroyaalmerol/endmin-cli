@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
@@ -24,18 +26,14 @@ func (e *workerEnv) guided(t *testing.T) {
 	t.Helper()
 	write(t, filepath.Join(e.agentDir, "skills", "golang", "SKILL.md"), "---\nname: golang\ndescription: Go style, modules and tests\n---\n"+skillBodySentinel+"\n")
 	store, err := memory.Open(t.Context(), t.TempDir(), memory.RepoIdentity{ID: "guidedrepo000001"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
 			t.Error(err)
 		}
 	})
 	for audience, text := range map[string]string{"": "Keep answers short.", "role:scout": "Scouts cite files.", "role:reviewer": "Reviewers are strict."} {
-		if err := store.SetInstructionsFor(memory.ScopeUser, audience, text); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, store.SetInstructionsFor(memory.ScopeUser, audience, text))
 	}
 	e.monitor = worker.NewMonitor(e.fake, e.agentDir).Guided(guidance.New(guidance.Config{Store: store, AgentDir: e.agentDir}), coding.Name)
 	cfg := testkit.TestPrefs()
@@ -53,18 +51,14 @@ func (e *workerEnv) lastRequest(t *testing.T) (string, []string) {
 		t.Fatal("no model request was made")
 	}
 	raw, err := json.Marshal(e.llmRequests[len(e.llmRequests)-1])
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var request struct {
 		Messages []struct{ Role, Content string }
 		Tools    []struct {
 			Function struct{ Name string }
 		}
 	}
-	if err := json.Unmarshal(raw, &request); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, json.Unmarshal(raw, &request))
 	system := ""
 	for _, m := range request.Messages {
 		if m.Role == "system" {

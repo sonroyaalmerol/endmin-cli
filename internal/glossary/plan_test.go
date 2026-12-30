@@ -9,26 +9,22 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 // project writes a module and returns its root.
 func project(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if _, ok := files["go.mod"]; !ok {
 		files["go.mod"] = "module example.test/app\n\ngo 1.26\n"
 	}
 	for name, text := range files {
 		path := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		must.OK(t, os.WriteFile(path, []byte(text), 0o644))
 	}
 	return root
 }
@@ -36,9 +32,7 @@ func project(t *testing.T, files map[string]string) string {
 func read(t *testing.T, root, name string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return string(data)
 }
 
@@ -97,12 +91,8 @@ func TestARenameFollowsTheTypes(t *testing.T) {
 	root := project(t, maps.Clone(streams))
 	g := &Glossary{}
 	term, err := g.Define(Term{Canonical: "job stream"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := g.Rename(term, "work stream"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, g.Rename(term, "work stream"))
 	all := func(_ context.Context, lines []Text) ([]int, error) { return make([]int, len(lines)), nil }
 	plan, err := Make(t.Context(), Request{Root: root, Swaps: []Swap{NewSwap("job stream", "work stream")}, ChooseText: all, Registry: g})
 	if err != nil || len(plan.Conflicts) > 0 {
@@ -111,9 +101,7 @@ func TestARenameFollowsTheTypes(t *testing.T) {
 	if read(t, root, "jobs/jobs.go") != streams["jobs/jobs.go"] {
 		t.Fatal("a plan wrote something")
 	}
-	if err := plan.Apply(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, plan.Apply())
 	code := read(t, root, "jobs/jobs.go")
 	wantIn(t, "jobs.go", code,
 		"// Package jobs runs a work stream.", `const DEFAULT_WORK_STREAM = "job_stream"`, "// WorkStream is one work stream. See parseWorkStream.",
@@ -208,16 +196,12 @@ func TestChoicesAndScopesHold(t *testing.T) {
 			return out, nil
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	// Run means two types here, one of them out of scope.
 	if len(plan.Conflicts) > 0 {
 		t.Fatalf("conflicts %q", plan.Conflicts)
 	}
-	if err := plan.Apply(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, plan.Apply())
 	wantIn(t, "a", read(t, root, "a/a.go"), "// Execution is an execution of a job.\ntype Execution struct{}", "// RunAll does it now; run it once.\nfunc RunAll(r Execution)")
 	wantIn(t, "b", read(t, root, "b/b.go"), "type Run struct{ a.Execution }")
 }
@@ -225,12 +209,8 @@ func TestChoicesAndScopesHold(t *testing.T) {
 func TestAPlanThatIsOldIsNotApplied(t *testing.T) {
 	root := project(t, map[string]string{"a.go": "package a\n\ntype Job struct{}\n", "b.go": "package a\n\nvar _ Job\n"})
 	plan, err := Make(t.Context(), Request{Root: root, Swaps: []Swap{NewSwap("job", "task")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "b.go"), []byte("package a\n\nvar x Job\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, os.WriteFile(filepath.Join(root, "b.go"), []byte("package a\n\nvar x Job\n"), 0o644))
 	if err := plan.Apply(); !errors.Is(err, ErrMoved) || !strings.Contains(read(t, root, "a.go"), "type Job") {
 		t.Fatalf("err = %v", err)
 	}

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/go-git/go-git/v5/plumbing/object"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -13,9 +15,7 @@ import (
 
 func writeFile(t *testing.T, dir, name, content string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
 }
 
 func headCommit(t *testing.T, dir string) *object.Commit {
@@ -26,18 +26,14 @@ func headCommit(t *testing.T, dir string) *object.Commit {
 		t.Fatalf("expected a commit at HEAD of %s: %v", dir, err)
 	}
 	commit, err := repo.CommitObject(head.Hash())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return commit
 }
 
 func committedFiles(t *testing.T, dir string) []string {
 	t.Helper()
 	files, err := headCommit(t, dir).Files()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var names []string
 	if err := files.ForEach(func(f *object.File) error {
 		names = append(names, f.Name)
@@ -62,13 +58,9 @@ func TestGitCommitTrackedLeavesUntrackedFilesOut(t *testing.T) {
 		t.Errorf("committed files = %v, want %v because untracked files stay out", got, want)
 	}
 	file, err := headCommit(t, dir).File("tracked.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	content, err := file.Contents()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if content != "two\n" {
 		t.Errorf("tracked.txt at HEAD = %q, want the changed content", content)
 	}

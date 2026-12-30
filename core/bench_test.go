@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -30,9 +32,7 @@ func BenchmarkBridgeReadFile(b *testing.B) {
 		source.WriteString(strings.Repeat("x", i%40))
 		source.WriteString("() error { return nil }\n")
 	}
-	if err := os.WriteFile(filepath.Join(f.host.Cwd(), "main.go"), []byte(source.String()), 0o600); err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, os.WriteFile(filepath.Join(f.host.Cwd(), "main.go"), []byte(source.String()), 0o600))
 	handler := f.host.toolHandler()
 	args := json.RawMessage(`{"path":"main.go"}`)
 	b.ReportAllocs()

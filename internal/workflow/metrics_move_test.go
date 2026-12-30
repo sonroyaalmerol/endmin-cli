@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
@@ -28,18 +30,14 @@ const keptRun = "run-kept01"
 func glossaryProject(t *testing.T) string {
 	t.Helper()
 	project := t.TempDir()
-	if err := os.WriteFile(filepath.Join(project, glossary.File), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(project, glossary.File), nil, 0o600))
 	return project
 }
 
 func openRunStore(t *testing.T, dir string) Store {
 	t.Helper()
 	store, err := Open(dir, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
 			t.Error(err)
@@ -51,9 +49,7 @@ func openRunStore(t *testing.T, dir string) Store {
 func TestMetricHistoryStartsAtTheGivenTime(t *testing.T) {
 	store := openRunStore(t, t.TempDir())
 	for _, i := range []int{2, 0, 1} {
-		if err := store.AppendMetric("", metrics.Envelope{Timestamp: recordedAt.Add(time.Duration(i) * time.Second), Kind: "call", Data: json.RawMessage(`{}`)}); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, store.AppendMetric("", metrics.Envelope{Timestamp: recordedAt.Add(time.Duration(i) * time.Second), Kind: "call", Data: json.RawMessage(`{}`)}))
 	}
 	got, err := store.ReadMetricHistory(recordedAt.Add(time.Second))
 	if err != nil || len(got) != 2 || !got[0].Timestamp.Before(got[1].Timestamp) {
@@ -64,9 +60,7 @@ func TestMetricHistoryStartsAtTheGivenTime(t *testing.T) {
 func TestPruneDropsOnlyTheMetricsBeforeTheLimit(t *testing.T) {
 	store := openRunStore(t, t.TempDir())
 	for i := range 3 {
-		if err := store.AppendMetric("", metrics.Envelope{Timestamp: recordedAt.Add(time.Duration(i) * time.Second), Kind: "call", Data: json.RawMessage(`{}`)}); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, store.AppendMetric("", metrics.Envelope{Timestamp: recordedAt.Add(time.Duration(i) * time.Second), Kind: "call", Data: json.RawMessage(`{}`)}))
 	}
 	removed, err := store.PruneMetricHistory(recordedAt.Add(2 * time.Second))
 	if err != nil || removed != 2 {
@@ -86,9 +80,7 @@ func appendCall(t *testing.T, store Store, run string, i int) error {
 func appendCalls(t *testing.T, store Store, run string, from, to int) {
 	t.Helper()
 	for i := from; i < to; i++ {
-		if err := appendCall(t, store, run, i); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, appendCall(t, store, run, i))
 	}
 }
 
@@ -102,17 +94,13 @@ func execSQL(t *testing.T, store Store, statements ...string) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 }
 
 func TestARunReadsItsMetricsInOrder(t *testing.T) {
 	store := openRunStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Task: "a task"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	const count = 20
 	appendCalls(t, store, id, 0, count)
 	appendCalls(t, store, "", 0, 1)
@@ -139,13 +127,9 @@ func handoffRun(t *testing.T) (Store, string, string) {
 	project := glossaryProject(t)
 	store := openRunStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Cwd: project, Task: "a task"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for i := range 2 {
-		if err := store.WriteFile(store.ArtifactPath(id, StageResearch), fmt.Appendf(nil, "# Draft %d\n", i), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, store.WriteFile(store.ArtifactPath(id, StageResearch), fmt.Appendf(nil, "# Draft %d\n", i), 0o600))
 	}
 	return store, id, project
 }
@@ -168,9 +152,7 @@ func TestAHandoffWriteAddsARevisionBoundToTheProjectGlossary(t *testing.T) {
 
 func TestRemovingARunDropsItsHandoffRevisions(t *testing.T) {
 	store, id, _ := handoffRun(t)
-	if err := store.Remove(store.RunDir(id)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.Remove(store.RunDir(id)))
 	if _, err := store.handle.engine.Artifacts.Read(t.Context(), researchURI(id), 1); !errors.Is(err, artifact.ErrNotFound) {
 		t.Fatalf("read after removal = %v; want ErrNotFound", err)
 	}
@@ -185,9 +167,7 @@ func TestOpenReadOnlyReportsADirectoryWithoutAStore(t *testing.T) {
 func openReadOnly(t *testing.T, dir string) Store {
 	t.Helper()
 	store, err := OpenReadOnly(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
 			t.Error(err)
@@ -200,15 +180,9 @@ func readOnlyStore(t *testing.T) Store {
 	t.Helper()
 	dir := t.TempDir()
 	writer, err := Open(dir, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.SaveState(keptRun, State{SessionID: "saved"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, writer.SaveState(keptRun, State{SessionID: "saved"}))
+	must.OK(t, writer.Close())
 	return openReadOnly(t, dir)
 }
 
@@ -251,22 +225,16 @@ func TestReadStateSeesAWriteThroughAnotherConnection(t *testing.T) {
 		t.Fatalf("read = %v; want no state yet", err)
 	}
 	other, err := storage.OpenEngine(t.Context(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := other.Close(); err != nil {
 			t.Error(err)
 		}
 	})
 	fsys, err := NewVFS(other, store.Workspace(), nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, session := range []string{"first", "second"} {
-		if err := fsys.WriteFile(filepath.Join(store.RunDir(keptRun), "state.json"), []byte(`{"sessionId":"`+session+`"}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, fsys.WriteFile(filepath.Join(store.RunDir(keptRun), "state.json"), []byte(`{"sessionId":"`+session+`"}`), 0o600))
 		if state, err := store.ReadState(keptRun); err != nil || state.SessionID != session {
 			t.Fatalf("state = %+v, %v; want session %s", state, err, session)
 		}
@@ -276,9 +244,7 @@ func TestReadStateSeesAWriteThroughAnotherConnection(t *testing.T) {
 func TestChangingAReadStateDoesNotChangeTheNextRead(t *testing.T) {
 	store := openRunStore(t, t.TempDir())
 	const receipt = `{"worker":"discover"}`
-	if err := store.SaveState(keptRun, State{FastTouched: []string{"a.go"}, Receipts: []json.RawMessage{json.RawMessage(receipt)}}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SaveState(keptRun, State{FastTouched: []string{"a.go"}, Receipts: []json.RawMessage{json.RawMessage(receipt)}}))
 	for range 3 {
 		state, err := store.ReadState(keptRun)
 		if err != nil || !slices.Equal(state.FastTouched, []string{"a.go"}) {
@@ -340,9 +306,7 @@ func TestAppendingToAHandoffNeedsOnlyOneConnection(t *testing.T) {
 	})
 	select {
 	case err := <-appended:
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 	case <-time.After(10 * time.Second):
 		t.Fatal("append did not finish; want it to read the handoff in its own transaction")
 	}

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -23,9 +25,7 @@ func TestToolsReturnsServerSchemaAndCallsServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Tools: %v", err)
 	}
-	if len(bridged) != 1 {
-		t.Fatalf("bridged tools = %d; want 1", len(bridged))
-	}
+	must.Equal(t, len(bridged), 1)
 	spec := bridged[0].Spec
 	if spec.Name != "mcp__mock__echo" {
 		t.Fatalf("tool name = %q; want provider-safe mcp__mock__echo", spec.Name)
@@ -61,9 +61,7 @@ func TestToolsPassesAServersTemplateSyntaxThroughUnrendered(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Tools: %v", err)
 	}
-	if len(bridged) != 1 {
-		t.Fatalf("bridged tools = %d; want 1", len(bridged))
-	}
+	must.Equal(t, len(bridged), 1)
 	description := bridged[0].Spec.Description
 	if got := description.String(); got != written {
 		t.Fatalf("description = %q; want %q untemplated, the server wrote it", got, written)
@@ -85,15 +83,9 @@ func TestToolsExposesProviderSafeNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Tools: %v", err)
 	}
-	if len(bridged) != len(toolNames) {
-		t.Fatalf("bridged tools = %d; want %d", len(bridged), len(toolNames))
-	}
-	if bridged[0].Spec.Name != "mcp__mock__foo_bar" {
-		t.Fatalf("dot tool name = %q; want mcp__mock__foo_bar", bridged[0].Spec.Name)
-	}
-	if bridged[1].Spec.Name != "mcp__mock__dir_sub" {
-		t.Fatalf("slash tool name = %q; want mcp__mock__dir_sub", bridged[1].Spec.Name)
-	}
+	must.Equal(t, len(bridged), len(toolNames))
+	must.Equal(t, bridged[0].Spec.Name, "mcp__mock__foo_bar")
+	must.Equal(t, bridged[1].Spec.Name, "mcp__mock__dir_sub")
 	if len(bridged[2].Spec.Name) != providerToolNameLimit {
 		t.Fatalf("long tool name = %q; want truncated to %d characters", bridged[2].Spec.Name, providerToolNameLimit)
 	}
@@ -208,9 +200,7 @@ func TestToolsPropagatesCallError(t *testing.T) {
 	if !errors.As(err, &rpcErr) {
 		t.Fatalf("Run error = %v; want *mcp.Error from server", err)
 	}
-	if rpcErr.Message != "server exploded" {
-		t.Fatalf("Run error message = %q; want server exploded", rpcErr.Message)
-	}
+	must.Equal(t, rpcErr.Message, "server exploded")
 }
 
 type capabilities struct{}

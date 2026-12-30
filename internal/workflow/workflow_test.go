@@ -16,6 +16,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
@@ -43,9 +45,7 @@ func TestPresetBehavior(t *testing.T) {
 
 func TestGuardrails_StagesAndJumpProblem(t *testing.T) {
 	wantStages := []string{"research", "plan", "execute"}
-	if !slices.Equal(Coding.Names(), wantStages) {
-		t.Fatalf("stages = %v, want %v", Coding.Names(), wantStages)
-	}
+	must.EqualSlices(t, Coding.Names(), wantStages)
 
 	if got := JumpProblem(Coding, 2, 2, new("x")); !strings.Contains(got, "current stage") || got != ErrJumpCurrentStage {
 		t.Fatalf("JumpProblem(2, 2, x) = %q, want %q", got, ErrJumpCurrentStage)
@@ -168,9 +168,7 @@ func TestGuardrails_BindStageWorker(t *testing.T) {
 	}
 
 	var emptyPaths WorkerParams
-	if err := json.Unmarshal([]byte(`{"prompt":"Review","reviewPaths":[]}`), &emptyPaths); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, json.Unmarshal([]byte(`{"prompt":"Review","reviewPaths":[]}`), &emptyPaths))
 	if blk := BindStageWorker(execMarker, &emptyPaths); blk == nil || !blk.Block {
 		t.Fatalf("expected empty reviewPaths array to block in Execute, got %+v", blk)
 	}
@@ -184,9 +182,7 @@ func TestGuardrails_BindStageWorker(t *testing.T) {
 		t.Fatalf("unexpected mutated params: %+v", bound)
 	}
 	raw, err := json.Marshal(bound)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	wantJSON := `{"prompt":"Check PrepareQueue cleanup","stage":"discover","runId":"run-abc123"}`
 	if string(raw) != wantJSON {
 		t.Fatalf("marshaled bound = %s, want %s", raw, wantJSON)
@@ -669,9 +665,7 @@ func embeddedContracts(t *testing.T) map[string][]byte {
 	out := make(map[string][]byte)
 	for name, file := range testWorkers {
 		text, err := file.Render()
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		out["workers/"+name] = []byte(text)
 	}
 	return out
@@ -829,12 +823,8 @@ func TestFastPressureIgnoresDisabledSignals(t *testing.T) {
 	if level != FastNone || reason != "" {
 		t.Fatalf("zero limits = %v %q, want none", level, reason)
 	}
-	if got := FastRed.String(); got != "red" {
-		t.Fatalf("FastRed.String() = %q", got)
-	}
-	if got := FastYellow.String(); !strings.Contains(got, "yellow") {
-		t.Fatalf("FastYellow.String() = %q", got)
-	}
+	must.Equal(t, FastRed.String(), "red")
+	must.Contain(t, FastYellow.String(), "yellow")
 }
 
 func fastTunedBase() spec.FastBreaker {
@@ -903,9 +893,7 @@ func TestTuneFastBreakerIgnoresUnknownOutcomesAndZeroPeaks(t *testing.T) {
 	entries := fastFlatHistory(10, 0, 0)
 	entries = append(entries, fastCompleteHistory([]int64{900000}, []int{100})...)
 	got, samples := TuneFastBreaker(base, spec.FastBreaker{}, entries)
-	if samples != 11 {
-		t.Fatalf("samples = %d, want 11", samples)
-	}
+	must.Equal(t, samples, 11)
 	if got.YellowTokens != 32000 || got.YellowTurns != 0 || got.RedTurns != 0 || got.SpendBudget != 0 {
 		t.Fatalf("zero peaks must keep the base tokens and add no turn or spend limit: %+v", got)
 	}
@@ -914,9 +902,7 @@ func TestTuneFastBreakerIgnoresUnknownOutcomesAndZeroPeaks(t *testing.T) {
 func TestTuneFastBreakerTunesTokensWithoutTurnLimits(t *testing.T) {
 	base := fastTunedBase()
 	got, samples := TuneFastBreaker(base, spec.FastBreaker{}, fastFlatHistory(10, 40000, 20))
-	if samples != 10 {
-		t.Fatalf("samples = %d, want 10", samples)
-	}
+	must.Equal(t, samples, 10)
 	if got.YellowTokens != 44000 || got.RedTokens != 88000 {
 		t.Fatalf("tuned tokens = %d/%d, want 44000/88000 with turn limits unset", got.YellowTokens, got.RedTokens)
 	}
@@ -982,31 +968,19 @@ func TestSelfGraph(t *testing.T) {
 
 // Outside a run the hint must not point at a tool that only works in one.
 func TestNextStepOutsideARunNamesNoRunTool(t *testing.T) {
-	if got := NextStep(Coding, "workflow_ls", -1, []string{"run_program", "workflow_start"}); got != NextNoRun {
-		t.Fatalf("NextStep = %q, want %q", got, NextNoRun)
-	}
-	if got := NextStep(Coding, "workflow_ls", -1, []string{"run_program"}); got != NextUseAllowed {
-		t.Fatalf("NextStep = %q, want %q", got, NextUseAllowed)
-	}
-	if got := NextStep(Coding, "write", -1, []string{"run_program", "workflow_start"}); got != NextNoRun {
-		t.Fatalf("NextStep(write) = %q, want %q", got, NextNoRun)
-	}
-	if got := NextStep(Coding, "write", -1, []string{"run_program"}); got != NextUseAllowed {
-		t.Fatalf("NextStep(write) = %q, want %q", got, NextUseAllowed)
-	}
+	must.Equal(t, NextStep(Coding, "workflow_ls", -1, []string{"run_program", "workflow_start"}), NextNoRun)
+	must.Equal(t, NextStep(Coding, "workflow_ls", -1, []string{"run_program"}), NextUseAllowed)
+	must.Equal(t, NextStep(Coding, "write", -1, []string{"run_program", "workflow_start"}), NextNoRun)
+	must.Equal(t, NextStep(Coding, "write", -1, []string{"run_program"}), NextUseAllowed)
 }
 
 func TestSortedToolsListsOneNamePerAlias(t *testing.T) {
 	got := SortedTools([]string{"read", "read_file", "edit", "edit_file", "find", "glob_files", "grep", "grep_search", "run_program"})
 	want := []string{"edit_file", "glob_files", "grep_search", "read_file", "run_program"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("SortedTools = %v, want %v", got, want)
-	}
+	must.EqualSlices(t, got, want)
 	solo := SortedTools([]string{"read", "run_program"})
 	wantSolo := []string{"read", "run_program"}
-	if !slices.Equal(solo, wantSolo) {
-		t.Fatalf("SortedTools(native only) = %v, want %v", solo, wantSolo)
-	}
+	must.EqualSlices(t, solo, wantSolo)
 }
 
 // Run states are kept decoded while the store's file is unchanged; a save,
@@ -1019,16 +993,12 @@ func TestReadStateSeesEveryWrite(t *testing.T) {
 	if _, err := a.ReadState(id); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("before = %v", err)
 	}
-	if err := b.SaveState(id, State{Stage: 3, SessionID: "s"}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, b.SaveState(id, State{Stage: 3, SessionID: "s"}))
 	if st, err := a.ReadState(id); err != nil || st.Stage != 3 {
 		t.Fatalf("after another handle saved = %+v, %v", st, err)
 	}
 	jump := 3
-	if err := a.SaveState(id, State{Stage: 2, SessionID: "s", Jump: &jump}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, a.SaveState(id, State{Stage: 2, SessionID: "s", Jump: &jump}))
 	st, err := a.ReadState(id)
 	if err != nil || st.Stage != 2 || st.Jump == nil || *st.Jump != 3 {
 		t.Fatalf("after a save = %+v, %v", st, err)

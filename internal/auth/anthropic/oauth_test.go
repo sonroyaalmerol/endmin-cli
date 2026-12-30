@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -62,9 +64,7 @@ func begin(t *testing.T, o *anthropic.OAuth) (*anthropic.SignIn, string) {
 	t.Helper()
 	s, link := o.Start()
 	at, err := url.Parse(link)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if at.Scheme+"://"+at.Host+at.Path != "https://claude.ai/oauth/authorize" {
 		t.Fatalf("link = %s, want the Claude authorize page", link)
 	}

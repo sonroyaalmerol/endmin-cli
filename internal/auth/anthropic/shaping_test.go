@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
 )
 
@@ -32,9 +34,7 @@ func TestClaudeCodeVersionResolvesEnvPrecedence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("ENDMIN_ANTHROPIC_CLAUDE_CODE_VERSION", tc.endmin)
 			t.Setenv("PI_ANTHROPIC_AUTH_CLAUDE_CODE_VERSION", tc.pi)
-			if got := anthropic.ClaudeCodeVersion(); got != tc.expected {
-				t.Fatalf("ClaudeCodeVersion() = %q, want %q", got, tc.expected)
-			}
+			must.Equal(t, anthropic.ClaudeCodeVersion(), tc.expected)
 		})
 	}
 }
@@ -49,15 +49,9 @@ func TestApplyOAuthHeadersShapesClaudeCodeRequest(t *testing.T) {
 	if got := h.Get("x-api-key"); got != "" {
 		t.Fatalf("x-api-key = %q, want it removed for an OAuth token", got)
 	}
-	if got := h.Get("anthropic-version"); got != "2023-06-01" {
-		t.Fatalf("anthropic-version = %q, want 2023-06-01", got)
-	}
-	if got := h.Get("User-Agent"); got != "claude-cli/2.1.323" {
-		t.Fatalf("User-Agent = %q, want claude-cli/2.1.323", got)
-	}
-	if got := h.Get("x-app"); got != "cli" {
-		t.Fatalf("x-app = %q, want cli", got)
-	}
+	must.Equal(t, h.Get("anthropic-version"), "2023-06-01")
+	must.Equal(t, h.Get("User-Agent"), "claude-cli/2.1.323")
+	must.Equal(t, h.Get("x-app"), "cli")
 	if got := h.Get("anthropic-beta"); got != "claude-code-20250219,oauth-2025-04-20" {
 		t.Fatalf("anthropic-beta = %q, want base OAuth betas", got)
 	}

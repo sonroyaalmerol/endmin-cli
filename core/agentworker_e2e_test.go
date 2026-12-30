@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/away"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
@@ -33,15 +35,11 @@ func liveHost(t *testing.T, dir string, models spec.ModelConfig) *Host {
 		t.Fatal(string(out))
 	}
 	c, err := New(WithAgentDir(t.TempDir()), WithAgyPath("agy"), WithBridgeCommand(BridgeCommand{Path: bin, Args: []string{"mcp-bridge"}}), WithLogger(slog.New(slog.NewTextHandler(os.Stderr, nil))))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
 	m := &runtimeManager{core: c, reg: c.registry(models), runID: "e2e", cwd: dir}
 	h, err := NewHost(t.Context(), nil, Options{AgentDir: c.opts.agentDir, Cwd: dir, Runtimes: m, Registry: m.reg, Models: models, BridgeCommand: c.opts.bridge, Logger: c.opts.logger})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = h.Close(context.Background()) })
 	return h
 }
@@ -51,9 +49,7 @@ func liveHost(t *testing.T, dir string, models spec.ModelConfig) *Host {
 func TestAgyWorkerHasOnlyTheHarnessTools(t *testing.T) {
 	dir := testkit.GitRepo(t)
 	path := filepath.Join(dir, "app.env")
-	if err := os.WriteFile(path, []byte("PORT=8080\nDB_PASSWORD=tr0ub4dor-3x\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, []byte("PORT=8080\nDB_PASSWORD=tr0ub4dor-3x\n"), 0o600))
 	h := liveHost(t, dir, spec.ModelConfig{})
 	var seen strings.Builder
 	out, err := h.runAgentLoop(t.Context(), "antigravity/gemini-4-neon-medium", &toolloop.Loop{
@@ -90,9 +86,7 @@ func TestAgyTechnicianWorksThroughTheOpsTools(t *testing.T) {
 	kernel := kernelRelease(t)
 	h := liveHost(t, testkit.GitRepo(t), spec.ModelConfig{Roles: map[spec.Role][]string{spec.LinuxTechnician: {"antigravity/gemini-4-neon-medium"}}})
 	driver, err := h.newDriver(ops.Type(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = driver.Close() })
 	result, err := driver.Execute(t.Context(), ops.WorkerName, "live",
 		json.RawMessage(`{"task":"Change nothing. Report this machine's exact kernel release as uname -r prints it.","targets":["local"]}`),

@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
@@ -51,9 +53,7 @@ func benchFileContent(size int) []byte {
 func writeBenchFile(tb testing.TB, session *Session, size int) []byte {
 	tb.Helper()
 	content := benchFileContent(size)
-	if err := os.WriteFile(filepath.Join(session.Cwd(), "large.txt"), content, 0o644); err != nil {
-		tb.Fatal(err)
-	}
+	must.OK(tb, os.WriteFile(filepath.Join(session.Cwd(), "large.txt"), content, 0o644))
 	return content
 }
 
@@ -85,19 +85,13 @@ func TestWriteTracksOnlySuccessfulWrites(t *testing.T) {
 	rt, session := newBenchRuntime(t)
 	session.files = edit.New()
 	path, err := session.resolvePath("file")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(path, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, os.Mkdir(path, 0o755))
 	req := acp.WriteTextFileParams{SessionID: session.ID(), Path: "file", Content: "first"}
 	if err := rt.writeTextFile(t.Context(), req); err == nil || session.files.Knows(path) {
 		t.Fatal("failed write recorded")
 	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Remove(path))
 	if err := rt.writeTextFile(t.Context(), req); err != nil || !session.files.Knows(path) {
 		t.Fatalf("successful write missing from ledger: %v", err)
 	}
@@ -110,9 +104,7 @@ func BenchmarkWriteTextFile(b *testing.B) {
 	b.ReportAllocs()
 	b.SetBytes(int64(len(req.Content)))
 	for b.Loop() {
-		if err := rt.writeTextFile(ctx, req); err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, rt.writeTextFile(ctx, req))
 	}
 }
 
@@ -214,20 +206,12 @@ func TestVirtualFSReadAndWrite(t *testing.T) {
 	runtime.SetVirtualFS(fakeVirtual{files: map[string][]byte{path: []byte("one\ntwo\nthree\n")}})
 
 	full, err := runtime.readTextFile(context.Background(), acp.ReadTextFileParams{SessionID: "s1", Path: path})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if full.Content != "one\ntwo\nthree\n" {
-		t.Fatalf("content = %q", full.Content)
-	}
+	must.OK(t, err)
+	must.Equal(t, full.Content, "one\ntwo\nthree\n")
 	line, limit := 2, 1
 	window, err := runtime.readTextFile(context.Background(), acp.ReadTextFileParams{SessionID: "s1", Path: path, Line: &line, Limit: &limit})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if window.Content != "two" {
-		t.Fatalf("window = %q, want %q", window.Content, "two")
-	}
+	must.OK(t, err)
+	must.Equal(t, window.Content, "two")
 
 	err = runtime.writeTextFile(context.Background(), acp.WriteTextFileParams{SessionID: "s1", Path: path, Content: "changed"})
 	if err == nil || !errors.Is(err, ErrVirtualWrite) || !strings.Contains(err.Error(), "read_file") {
@@ -248,9 +232,7 @@ const agyUsageJSON = `{"status":"SUCCESS","command":{"name":"usage","data":{"gro
 
 func TestAgyQuotaMatchesModelIdsToTheirGroup(t *testing.T) {
 	groups, err := parseAgyQuota([]byte(agyUsageJSON))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	cases := map[string]string{
 		"gemini-4-neon-high":           "Gemini Models",
 		"gemini-pro-orchestrator-neon": "Gemini Models",
@@ -347,9 +329,7 @@ func TestWhatASessionHandsItsModelPassesTheGate(t *testing.T) {
 		return strings.ReplaceAll(in.Text, "s3cret", "hidden")
 	})))
 	path := filepath.Join(dir, "a.env")
-	if err := os.WriteFile(path, []byte("KEY=s3cret"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, []byte("KEY=s3cret"), 0o600))
 	file, err := runtime.readTextFile(t.Context(), acp.ReadTextFileParams{SessionID: "s1", Path: path})
 	if err != nil || file.Content != "KEY=hidden" {
 		t.Errorf("file = %q, %v", file.Content, err)
@@ -369,12 +349,8 @@ func TestAgyPrepareRuntimeRefusesAnotherHeldAccount(t *testing.T) {
 	dir := t.TempDir()
 	for _, slug := range []string{"a", "b"} {
 		path := AgyAccountTokenPath(dir, slug)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(`{"token":{"access_token":"`+slug+`"}}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		must.OK(t, os.WriteFile(path, []byte(`{"token":{"access_token":"`+slug+`"}}`), 0o600))
 	}
 	backend := newAntigravityBackend("antigravity", spec.Provider{}, spec.ModelConfig{}, BackendPolicy{}, dir, "", nil)
 	env := RuntimeEnv{
@@ -390,9 +366,7 @@ func TestAgyPrepareRuntimeRefusesAnotherHeldAccount(t *testing.T) {
 	}
 	defer first.Cleanup()
 	base, err := filepath.Abs(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	guard := agyGuardFor(base)
 	guard.mu.Lock()
 	before := guard.active
@@ -429,9 +403,7 @@ func BenchmarkMessageChunk(b *testing.B) {
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
 	var update acp.SessionUpdate
-	if err := json.Unmarshal([]byte(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"a token "}}`), &update); err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, json.Unmarshal([]byte(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"a token "}}`), &update))
 	b.ReportAllocs()
 	for b.Loop() {
 		session.applyUpdate(update)

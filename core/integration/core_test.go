@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
@@ -25,12 +27,10 @@ func newCore(t *testing.T, starter *testkit.ACPHost, opts ...core.Option) *core.
 		core.WithAgentDir(t.TempDir()),
 		core.WithStarter(starter.Starter()),
 		core.WithLogger(slog.New(slog.DiscardHandler)),
-		core.WithCancelGrace(500 * time.Millisecond),
+		core.WithCancelGrace(100 * time.Millisecond),
 	}
 	c, err := core.New(append(base, opts...)...)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
 	return c
 }
@@ -50,9 +50,7 @@ func executeRun(t *testing.T, starter *testkit.ACPHost, opts ...core.Option) (*c
 	starter.SetScript(script)
 	c := newCore(t, starter, opts...)
 	run, err := c.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	fake := starter.Fake()
 	if fake == nil {
 		t.Fatal("fake agent was not started")
@@ -60,27 +58,22 @@ func executeRun(t *testing.T, starter *testkit.ACPHost, opts ...core.Option) (*c
 	testkit.WaitFor(t, 20*time.Second, func() bool {
 		return len(fake.NewSessions()) >= 2 && len(fake.Prompts()) >= 2
 	}, "the execute stage")
-	if err := errs.First(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, errs.First())
 	return run, fake, errs
 }
 
 func TestLifecycle(t *testing.T) {
+	t.Parallel()
 	starter := testkit.NewACPHost()
 	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	c := newCore(t, starter)
 	run, err := c.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if run.ID() == "" {
 		t.Fatal("run has no id")
 	}
 	stage := waitEvent(t, run, 5*time.Second, "stage_update", eventType("stage_update"))
-	if stage.RunID != run.ID() {
-		t.Fatalf("event run id = %q, want %q", stage.RunID, run.ID())
-	}
+	must.Equal(t, stage.RunID, run.ID())
 	waitEvent(t, run, 5*time.Second, "turn_start", eventType("turn_start"))
 	turnEnd := waitEvent(t, run, 5*time.Second, "turn_end", eventType("turn_end"))
 	data, ok := turnEnd.Data.(agent.TurnEnd)
@@ -90,32 +83,25 @@ func TestLifecycle(t *testing.T) {
 	if data.StopReason != acp.StopEndTurn {
 		t.Fatalf("stop reason = %q, want end_turn", data.StopReason)
 	}
-	if got := run.State().Workflow.StageName; got != "research" {
-		t.Fatalf("stage name = %q, want research", got)
-	}
+	must.Equal(t, run.State().Workflow.StageName, "research")
 	loaded, err := c.Run(run.ID())
 	if err != nil || loaded != run {
 		t.Fatalf("Run(%q) = %v, %v", run.ID(), loaded, err)
 	}
-	if got := len(c.Runs()); got != 1 {
-		t.Fatalf("runs = %d, want 1", got)
-	}
-	if err := run.Close(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	must.Equal(t, len(c.Runs()), 1)
+	must.OK(t, run.Close(context.Background()))
 	if got := run.State().Status; got != core.StatusClosed {
 		t.Fatalf("status = %q, want closed", got)
 	}
 }
 
 func TestAbortCancelsTurn(t *testing.T) {
+	t.Parallel()
 	starter := testkit.NewACPHost()
 	starter.SetScript(testkit.Script{Delay: 2 * time.Second})
 	c := newCore(t, starter)
 	run, err := c.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	waitEvent(t, run, 5*time.Second, "turn_start", eventType("turn_start"))
 	fake := starter.Fake()
 	if fake == nil {
@@ -124,9 +110,7 @@ func TestAbortCancelsTurn(t *testing.T) {
 	testkit.WaitFor(t, 5*time.Second, func() bool { return fake.ActivePrompts() == 1 }, "the running prompt")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := run.Abort(ctx); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, run.Abort(ctx))
 	turnEnd := waitEvent(t, run, 5*time.Second, "turn_end", eventType("turn_end"))
 	data, ok := turnEnd.Data.(agent.TurnEnd)
 	if !ok {
@@ -138,13 +122,12 @@ func TestAbortCancelsTurn(t *testing.T) {
 }
 
 func TestAnApiAgentAccountUpdateBecomesACoreEvent(t *testing.T) {
+	t.Parallel()
 	starter := testkit.NewACPHost()
 	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	c := newCore(t, starter)
 	run, err := c.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	waitEvent(t, run, 5*time.Second, "turn_start", eventType("turn_start"))
 	fake := starter.Fake()
 	if fake == nil {
@@ -164,9 +147,7 @@ func TestAnApiAgentAccountUpdateBecomesACoreEvent(t *testing.T) {
 	if !ok || got.Provider != "openai" || got.Account != "work" || got.From != "default" || got.Reason != "rate limit" {
 		t.Fatalf("account_update data = %#v, want provider openai, account work, from default, reason rate limit", event.Data)
 	}
-	if event.SessionID != sessionID {
-		t.Fatalf("account_update session = %q, want %q", event.SessionID, sessionID)
-	}
+	must.Equal(t, event.SessionID, sessionID)
 	raw := waitEvent(t, run, 5*time.Second, "session_update", eventType("session_update"))
 	data, ok := raw.Data.(agent.SessionUpdateData)
 	if !ok || data.Kind != acp.UpdateAccount {
@@ -175,6 +156,7 @@ func TestAnApiAgentAccountUpdateBecomesACoreEvent(t *testing.T) {
 }
 
 func TestWorkflowErrorKeepsRunActive(t *testing.T) {
+	t.Parallel()
 	starter := testkit.NewACPHost()
 	starter.SetScript(testkit.Script{
 		Delay: 5 * time.Millisecond,
@@ -184,9 +166,7 @@ func TestWorkflowErrorKeepsRunActive(t *testing.T) {
 	})
 	c := newCore(t, starter)
 	run, err := c.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	event := waitEvent(t, run, 10*time.Second, "workflow error", eventType("error"))
 	if got := run.State().Status; got == core.StatusFailed {
 		t.Fatalf("status = %q, want a workflow error to leave the run active", got)
@@ -197,6 +177,7 @@ func TestWorkflowErrorKeepsRunActive(t *testing.T) {
 }
 
 func TestUnknownRun(t *testing.T) {
+	t.Parallel()
 	starter := testkit.NewACPHost()
 	c := newCore(t, starter)
 	if _, err := c.Run("missing"); err == nil {
@@ -207,14 +188,13 @@ func TestUnknownRun(t *testing.T) {
 }
 
 func TestStartRunAfterClose(t *testing.T) {
+	t.Parallel()
 	starter := testkit.NewACPHost()
 	starter.SetScript(testkit.Script{Delay: time.Millisecond})
 	c := newCore(t, starter)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := c.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, c.Close(ctx))
 	run, err := c.StartRun(ctx, core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
 	if run != nil {
 		t.Fatalf("run = %v, want nil", run)
@@ -225,19 +205,19 @@ func TestStartRunAfterClose(t *testing.T) {
 }
 
 func TestModels(t *testing.T) {
+	t.Parallel()
 	starter := testkit.NewACPHost()
 	starter.SetScript(testkit.Script{Delay: time.Millisecond})
 	c := newCore(t, starter)
 	models, err := c.Models(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(models) == 0 || models[0].ID == "" {
 		t.Fatalf("models = %+v", models)
 	}
 }
 
 func TestPermissionRoundTrip(t *testing.T) {
+	t.Parallel()
 	starter := testkit.NewACPHost()
 	run, fake, _ := executeRun(t, starter)
 	event := waitEvent(t, run, 10*time.Second, "permission_request", eventType("permission_request"))
@@ -245,9 +225,7 @@ func TestPermissionRoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatalf("permission data = %T", event.Data)
 	}
-	if err := run.RespondPermission(prompt.RequestID, "allow-once"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, run.RespondPermission(prompt.RequestID, "allow-once"))
 	testkit.WaitFor(t, 5*time.Second, func() bool { return len(fake.Outcomes()) > 0 }, "the permission outcome")
 	testkit.WaitFor(t, 5*time.Second, func() bool {
 		for _, outcome := range fake.Outcomes() {
@@ -260,15 +238,14 @@ func TestPermissionRoundTrip(t *testing.T) {
 }
 
 func TestAskingForASaferWayRefusesTheToolAndTellsTheModel(t *testing.T) {
+	t.Parallel()
 	run, fake, _ := executeRun(t, testkit.NewACPHost())
 	event := waitEvent(t, run, 10*time.Second, "permission_request", eventType("permission_request"))
 	prompt, ok := event.Data.(agent.PermissionPrompt)
 	if !ok {
 		t.Fatalf("permission data = %T", event.Data)
 	}
-	if err := run.RespondPermission(prompt.RequestID, agent.SaferOptionID); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, run.RespondPermission(prompt.RequestID, agent.SaferOptionID))
 	// The agent knows only its own options.
 	testkit.WaitFor(t, 5*time.Second, func() bool {
 		outcomes := fake.Outcomes()
@@ -319,6 +296,7 @@ func (e *recordingExtension) count() int {
 }
 
 func TestExtensionPolicyChain(t *testing.T) {
+	t.Parallel()
 	starter := testkit.NewACPHost()
 	ext := &recordingExtension{decide: agent.Decision{Verdict: agent.VerdictDefer}}
 	var mu sync.Mutex
@@ -374,24 +352,19 @@ func TestExtensionPolicyChain(t *testing.T) {
 }
 
 func TestSetModelAndEffort(t *testing.T) {
+	t.Parallel()
 	starter := testkit.NewACPHost()
 	starter.SetScript(testkit.Script{Delay: 2 * time.Second})
 	c := newCore(t, starter)
 	run, err := c.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	fake := starter.Fake()
 	if fake == nil {
 		t.Fatal("fake agent not started")
 	}
 	waitEvent(t, run, 5*time.Second, "turn_start", eventType("turn_start"))
-	if err := run.SetModel(context.Background(), "gemini-4-neon-low"); err != nil {
-		t.Fatal(err)
-	}
-	if err := run.SetEffort(context.Background(), "medium"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, run.SetModel(context.Background(), "gemini-4-neon-low"))
+	must.OK(t, run.SetEffort(context.Background(), "medium"))
 	testkit.WaitFor(t, 5*time.Second, func() bool {
 		seen := map[string]string{}
 		for _, call := range fake.ConfigCalls() {
@@ -409,11 +382,9 @@ func resumeCore(t *testing.T, starter *testkit.ACPHost, agentDir string) *core.C
 		core.WithAgentDir(agentDir),
 		core.WithStarter(starter.Starter()),
 		core.WithLogger(slog.New(slog.DiscardHandler)),
-		core.WithCancelGrace(500*time.Millisecond),
+		core.WithCancelGrace(100*time.Millisecond),
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
 	return c
 }
@@ -437,15 +408,14 @@ func countDirs(t *testing.T, dir string) int {
 }
 
 func TestResumeRunReattachesTheSession(t *testing.T) {
+	t.Parallel()
 	starter := testkit.NewACPHost()
 	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	agentDir := t.TempDir()
 	cwd := testkit.GitRepo(t)
 	first := resumeCore(t, starter, agentDir)
 	run, err := first.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: cwd})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var checkpoint core.Checkpoint
 	testkit.WaitFor(t, 20*time.Second, func() bool {
 		checkpoint = run.Checkpoint()
@@ -457,12 +427,8 @@ func TestResumeRunReattachesTheSession(t *testing.T) {
 	if len(checkpoint.Entries) == 0 {
 		t.Fatal("checkpoint has no entries")
 	}
-	if err := run.Close(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if err := first.Close(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, run.Close(context.Background()))
+	must.OK(t, first.Close(context.Background()))
 	runsDir := filepath.Join(agentDir, "workflows", "workflow", "runs")
 	before := countDirs(t, runsDir)
 	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond, KnownSessions: []string{checkpoint.SessionID}})
@@ -472,15 +438,9 @@ func TestResumeRunReattachesTheSession(t *testing.T) {
 		WorkflowType: core.TypeCoding,
 		Resume:       &core.Resume{SessionID: checkpoint.SessionID, Entries: checkpoint.Entries},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := resumed.Checkpoint().SessionID; got != checkpoint.SessionID {
-		t.Fatalf("resumed session = %q, want %q", got, checkpoint.SessionID)
-	}
-	if after := countDirs(t, runsDir); after != before {
-		t.Fatalf("workflow runs = %d, want %d", after, before)
-	}
+	must.OK(t, err)
+	must.Equal(t, resumed.Checkpoint().SessionID, checkpoint.SessionID)
+	must.Equal(t, countDirs(t, runsDir), before)
 	fake := starter.Fake()
 	if fake == nil {
 		t.Fatal("fake agent was not started")
@@ -492,6 +452,7 @@ func TestResumeRunReattachesTheSession(t *testing.T) {
 }
 
 func TestResumeRunFallsBackToANewSession(t *testing.T) {
+	t.Parallel()
 	starter := testkit.NewACPHost()
 	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	agentDir := t.TempDir()
@@ -501,15 +462,14 @@ func TestResumeRunFallsBackToANewSession(t *testing.T) {
 		Cwd:    cwd,
 		Resume: &core.Resume{SessionID: "session-unknown"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if got := run.Checkpoint().SessionID; got == "" || got == "session-unknown" {
 		t.Fatalf("session = %q, want a fresh session", got)
 	}
 }
 
 func TestStartRunRejectsEmptyTaskWithoutResume(t *testing.T) {
+	t.Parallel()
 	starter := testkit.NewACPHost()
 	c := resumeCore(t, starter, t.TempDir())
 	_, err := c.StartRun(context.Background(), core.Task{Text: "   "})
@@ -522,6 +482,7 @@ func TestStartRunRejectsEmptyTaskWithoutResume(t *testing.T) {
 }
 
 func TestStartRunRejectsUnknownWorkflowType(t *testing.T) {
+	t.Parallel()
 	starter := testkit.NewACPHost()
 	c := resumeCore(t, starter, t.TempDir())
 	_, err := c.StartRun(context.Background(), core.Task{
@@ -538,17 +499,16 @@ func TestStartRunRejectsUnknownWorkflowType(t *testing.T) {
 }
 
 func TestStartRunUnknownWorkflowTypeCreatesNothing(t *testing.T) {
+	t.Parallel()
 	starter := testkit.NewACPHost()
 	agentDir := t.TempDir()
 	c, err := core.New(
 		core.WithAgentDir(agentDir),
 		core.WithStarter(starter.Starter()),
 		core.WithLogger(slog.New(slog.DiscardHandler)),
-		core.WithCancelGrace(500*time.Millisecond),
+		core.WithCancelGrace(100*time.Millisecond),
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
 	_, err = c.StartRun(context.Background(), core.Task{
 		Text:         "Ship the parser rewrite",
@@ -564,6 +524,7 @@ func TestStartRunUnknownWorkflowTypeCreatesNothing(t *testing.T) {
 }
 
 func TestStartRunDefaultsWorkflowTypeToHome(t *testing.T) {
+	t.Parallel()
 	starter := testkit.NewACPHost()
 	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	c := resumeCore(t, starter, t.TempDir())
@@ -571,13 +532,7 @@ func TestStartRunDefaultsWorkflowTypeToHome(t *testing.T) {
 		Text: "Ship the parser rewrite",
 		Cwd:  testkit.GitRepo(t),
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := run.State().Workflow.WorkflowType; got != core.TypeHome {
-		t.Fatalf("state workflowType = %q, want %q", got, core.TypeHome)
-	}
-	if got := run.Checkpoint().WorkflowType; got != core.TypeHome {
-		t.Fatalf("checkpoint workflowType = %q, want %q", got, core.TypeHome)
-	}
+	must.OK(t, err)
+	must.Equal(t, run.State().Workflow.WorkflowType, core.TypeHome)
+	must.Equal(t, run.Checkpoint().WorkflowType, core.TypeHome)
 }

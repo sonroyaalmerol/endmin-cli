@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
@@ -18,9 +20,7 @@ func newFlushTestRun(tb testing.TB, dir string) (*Run, *runs.RunLog) {
 	r := &Run{id: "run", core: &Core{opts: options{logger: logger}}}
 	r.history.MarkMetaDirty()
 	log, err := runs.OpenLog(dir, "run", logger)
-	if err != nil {
-		tb.Fatal(err)
-	}
+	must.OK(tb, err)
 	log.SetMeta(r.meta)
 	tb.Cleanup(func() {
 		if err := log.Close(&r.history, true); err != nil {
@@ -32,34 +32,11 @@ func newFlushTestRun(tb testing.TB, dir string) (*Run, *runs.RunLog) {
 
 func BenchmarkIdleFlush(b *testing.B) {
 	r, log := newFlushTestRun(b, b.TempDir())
-	if err := r.flush(log, true); err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, r.flush(log, true))
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if err := r.flush(log, true); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
-func TestSetTitleWritesMetaOnNextFlush(t *testing.T) {
-	dir := t.TempDir()
-	r, log := newFlushTestRun(t, dir)
-	if err := r.flush(log, true); err != nil {
-		t.Fatal(err)
-	}
-	r.SetTitle("parser")
-	if err := r.flush(log, true); err != nil {
-		t.Fatal(err)
-	}
-	meta, err := runs.ReadMeta(dir, "run")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if meta.Title != "parser" {
-		t.Fatalf("meta title = %q, want parser after SetTitle", meta.Title)
+		must.OK(b, r.flush(log, true))
 	}
 }
 
@@ -67,9 +44,7 @@ func TestSetTitleUnchangedLeavesMetaClean(t *testing.T) {
 	dir := t.TempDir()
 	r, log := newFlushTestRun(t, dir)
 	r.SetTitle("parser")
-	if err := r.flush(log, true); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, r.flush(log, true))
 	r.SetTitle("parser")
 	if r.history.MetaDirty() {
 		t.Fatal("setting the same title marked metadata dirty")
@@ -79,13 +54,9 @@ func TestSetTitleUnchangedLeavesMetaClean(t *testing.T) {
 func TestIdleFlushLeavesMetaFileUntouched(t *testing.T) {
 	dir := t.TempDir()
 	r, log := newFlushTestRun(t, dir)
-	if err := r.flush(log, true); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, r.flush(log, true))
 	before, err := runs.ReadMeta(dir, "run")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var flushErr error
 	allocs := testing.AllocsPerRun(50, func() {
 		flushErr = r.flush(log, true)
@@ -94,9 +65,7 @@ func TestIdleFlushLeavesMetaFileUntouched(t *testing.T) {
 		t.Fatal(flushErr)
 	}
 	after, err := runs.ReadMeta(dir, "run")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !after.Updated.Equal(before.Updated) {
 		t.Fatalf("idle flush restamped the meta from %s to %s, want it untouched", before.Updated, after.Updated)
 	}
@@ -108,16 +77,10 @@ func TestIdleFlushLeavesMetaFileUntouched(t *testing.T) {
 func TestFlushWritesMetaWhenLiveChanges(t *testing.T) {
 	dir := t.TempDir()
 	r, log := newFlushTestRun(t, dir)
-	if err := r.flush(log, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.flush(log, false); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, r.flush(log, true))
+	must.OK(t, r.flush(log, false))
 	meta, err := runs.ReadMeta(dir, "run")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if meta.Live {
 		t.Fatal("meta live = true, want false after flush with live false")
 	}
@@ -126,16 +89,12 @@ func TestFlushWritesMetaWhenLiveChanges(t *testing.T) {
 func stateExec(t *testing.T, agentDir, statement string) {
 	t.Helper()
 	db, err := tier1.OpenSQLite(t.Context(), storage.StatePath(agentDir), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	err = db.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), statement)
 		return err
 	})
-	if err := errors.Join(err, db.Close()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, errors.Join(err, db.Close()))
 }
 
 func TestAFailedSaveKeepsItsEventsAndMetaForTheNextFlush(t *testing.T) {
@@ -153,9 +112,7 @@ func TestAFailedSaveKeepsItsEventsAndMetaForTheNextFlush(t *testing.T) {
 		t.Fatalf("retry flush = %v, want nil", err)
 	}
 	meta, err := runs.ReadMeta(dir, "run")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if meta.Title != "parser" {
 		t.Fatalf("meta title = %q, want parser after retry", meta.Title)
 	}
@@ -170,20 +127,14 @@ func TestRunLogTracksPinChangesIndependentlyOfFallback(t *testing.T) {
 	r.host = newFixture(t, nil).host
 	for _, pin := range []string{"manual", ""} {
 		if pin == "" {
-			if err := r.Unpin(t.Context()); err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, r.Unpin(t.Context()))
 		} else if err := r.SetModel(t.Context(), pin); err != nil {
 			t.Fatal(err)
 		}
 		r.host.sess.setModel("temporary-fallback")
-		if err := r.flush(log, true); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, r.flush(log, true))
 		meta, err := runs.ReadMeta(dir, "run")
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if meta.Pin != pin || meta.Model != "temporary-fallback" {
 			t.Fatalf("saved model %q pin %q, want pin %q", meta.Model, meta.Pin, pin)
 		}

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget"
@@ -115,9 +117,7 @@ func TestCompactHistoryKeepsUserMessagesWhenItDropsOldTurns(t *testing.T) {
 	if corrections != 3 {
 		t.Fatalf("kept %d user corrections, want all 3 because only the model's own turns may be dropped", corrections)
 	}
-	if s.compactionGen != 1 {
-		t.Fatalf("compactionGen = %d, want 1", s.compactionGen)
-	}
+	must.Equal(t, s.compactionGen, 1)
 }
 
 func TestCompactHistoryClipsALoneOversizedTurn(t *testing.T) {

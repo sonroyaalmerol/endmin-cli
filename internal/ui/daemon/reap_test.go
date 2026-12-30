@@ -1,8 +1,9 @@
 package daemon
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
 func BenchmarkJoinStream(b *testing.B) {
@@ -18,6 +19,7 @@ func BenchmarkJoinStream(b *testing.B) {
 }
 
 func TestJoinAdjacentGrowth(t *testing.T) {
+	t.Parallel()
 	patches := []view.Patch{{Op: view.Grow, ID: "a", Text: "a"}, {Op: view.Grow, ID: "a", Text: "b"}, {Op: view.Grow, ID: "b", Text: "c"}, {ID: "b", Text: "d"}, {Op: view.Grow, ID: "b", Text: "e"}}
 	got := join(patches)
 	if len(got) != 4 || got[0].Text != "ab" || got[1].Text != "c" || got[2].Text != "d" || got[3].Text != "e" {

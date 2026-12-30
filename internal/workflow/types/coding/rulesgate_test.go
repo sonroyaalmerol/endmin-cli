@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -25,9 +27,7 @@ func TestUndoneWorkMustBeNamedInDeviations(t *testing.T) {
 		t.Fatal("the project is not tracked")
 	}
 	source := "package a\n\n// TODO: retry\nvar x = 1\n"
-	if err := os.WriteFile(filepath.Join(repo, "undone.go"), []byte(source), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(repo, "undone.go"), []byte(source), 0o600))
 	deps.rules.Begin(t.Context(), marker.ID, repo)
 	got := e.rulesGate(t.Context(), marker, "## Changes\nundone.go\n\n## Deviations\nnone\n")
 	if len(got) != 1 || !strings.Contains(got[0].Detail, "undone.go:3") {
@@ -46,9 +46,7 @@ func TestTheUsersWordsMustStayOutOfTheProject(t *testing.T) {
 	marker := spec.Marker{ID: "run-1"}
 	deps.rules.Begin(t.Context(), marker.ID, repo, "Add retries to the loader, and from now on always prefer small pure functions over methods.")
 	note := "# Style\n\nFrom now on always prefer small pure functions over methods.\n"
-	if err := os.WriteFile(filepath.Join(repo, "STYLE.md"), []byte(note), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(repo, "STYLE.md"), []byte(note), 0o600))
 	got := e.rulesGate(t.Context(), marker, "## Deviations\nnone\n")
 	if len(got) != 1 || !strings.Contains(got[0].Detail, "STYLE.md:1 user instruction") {
 		t.Fatalf("violations = %v, want the user's words in STYLE.md", got)

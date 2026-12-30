@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -46,9 +48,7 @@ func TestFeedSummaryClipsLongDetail(t *testing.T) {
 func TestDepsMountIsScopedToTheRun(t *testing.T) {
 	agentDir := t.TempDir()
 	store, err := workflow.Open(agentDir, Contracts())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	deps := Deps{Store: store}
 	if deps.mount("") != nil {
@@ -62,18 +62,14 @@ func TestDepsMountIsScopedToTheRun(t *testing.T) {
 		filepath.Join(store.RunDir(other), "cwd.txt"):      t.TempDir(),
 		filepath.Join(store.Workspace(), "stages", "x.md"): "contract\n",
 	} {
-		if err := store.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, store.WriteFile(path, []byte(body), 0o600))
 	}
 	mount := deps.mount(id)
 	if mount == nil || mount.Prefix != store.RunDir(id) {
 		t.Fatalf("mount = %+v, want the run directory %q", mount, store.RunDir(id))
 	}
 	data, err := fs.ReadFile(mount.FS, "task.md")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if string(data) != "alpha\n" {
 		t.Fatalf("mounted task = %q", data)
 	}
@@ -90,16 +86,10 @@ func TestDepsMountIsScopedToTheRun(t *testing.T) {
 func TestWorkerToolsReadMemoryButNeverWriteIt(t *testing.T) {
 	agentDir := t.TempDir()
 	store, err := memory.Open(t.Context(), agentDir, memory.RepoIdentity{ID: "testrepo01", CanonicalRoot: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	if err := store.SetInstructions(memory.ScopeRepo, "Always run gofmt."); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SetRule(memory.ScopeRepo, memory.Rule{Name: "tests", Globs: []string{"**/*_test.go"}, Content: "table tests only"}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetInstructions(memory.ScopeRepo, "Always run gofmt."))
+	must.OK(t, store.SetRule(memory.ScopeRepo, memory.Rule{Name: "tests", Globs: []string{"**/*_test.go"}, Content: "table tests only"}))
 
 	tools := implementerTools(t.TempDir(), store, nil)
 	names := make([]string, 0, len(tools))

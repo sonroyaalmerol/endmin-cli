@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings/agy"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -44,9 +46,7 @@ func TestAgyCompleteWrapsExchangeErrors(t *testing.T) {
 	if !errors.Is(err, agy.ErrNetwork) {
 		t.Fatalf("error = %v, want the network sentinel", err)
 	}
-	if got := agy.ErrorMessage(err); got != "Could not reach Google" {
-		t.Fatalf("message = %q", got)
-	}
+	must.Equal(t, agy.ErrorMessage(err), "Could not reach Google")
 }
 
 func TestAgyCompleteWritesToken(t *testing.T) {
@@ -67,9 +67,7 @@ func TestAgyCompleteWritesToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
-	if got != email {
-		t.Fatalf("email = %q, want %q", got, email)
-	}
+	must.Equal(t, got, email)
 	path := agent.AgyAccountTokenPath(s.AgentDir, DefaultAccount)
 	info, err := os.Stat(path)
 	if err != nil {
@@ -78,9 +76,7 @@ func TestAgyCompleteWritesToken(t *testing.T) {
 	if info.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
 		t.Fatalf("token mode = %04o, want 0600", info.Mode().Perm())
 	}
-	if identity := s.AgyIdentity(""); identity != email {
-		t.Fatalf("identity = %q, want %q", identity, email)
-	}
+	must.Equal(t, s.AgyIdentity(""), email)
 	if _, err := s.AgyComplete(context.Background(), "code", ""); err == nil {
 		t.Fatal("Complete accepted a second completion")
 	}
@@ -133,9 +129,7 @@ func TestAgyLogoutRemovesTheToken(t *testing.T) {
 	if err := s.AgyLogout(""); err != nil {
 		t.Fatalf("second Logout: %v", err)
 	}
-	if identity := s.AgyIdentity(""); identity != "" {
-		t.Fatalf("identity after logout = %q", identity)
-	}
+	must.Equal(t, s.AgyIdentity(""), "")
 }
 
 func TestAgySaveToken(t *testing.T) {
@@ -194,9 +188,7 @@ func TestAgySignInBindsToAnAccount(t *testing.T) {
 	if _, err := os.Stat(agent.AgyAccountTokenPath(s.AgentDir, "work")); err != nil {
 		t.Fatalf("stat work token: %v", err)
 	}
-	if got := s.AgyIdentity("work"); got != email {
-		t.Fatalf("work identity = %q, want %q", got, email)
-	}
+	must.Equal(t, s.AgyIdentity("work"), email)
 	if s.AgyConnected(DefaultAccount) {
 		t.Fatal("Connected(default) = true after signing in only work")
 	}

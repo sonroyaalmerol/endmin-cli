@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools"
@@ -131,9 +133,7 @@ func signedIn(t *testing.T) (*System, *cloud, *person) {
 func call(t *testing.T, s *System, args string) (string, bool) {
 	t.Helper()
 	result, err := s.Tool().Run(t.Context(), json.RawMessage(args), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return result.Text, result.IsError
 }
 
@@ -142,19 +142,13 @@ func apply(t *testing.T, s *System, p *person, c change.Change) (string, bool, s
 	logs := t.TempDir()
 	c.Target = Target
 	result, err := change.New(change.Deps{Approver: p, AuditDir: logs, Systems: map[string]change.System{Target: s}}).Apply(t.Context(), c, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	files, err := filepath.Glob(filepath.Join(logs, "*"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var log bytes.Buffer
 	for _, f := range files {
 		data, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		log.Write(data)
 	}
 	return result.Text, result.IsError, log.String()
@@ -267,9 +261,7 @@ func execOnAccount(t *testing.T, s *System, p *person, args string) (string, boo
 	tools := opstools.New(opstools.Deps{Systems: map[string]string{Target: "the account"}}).Tools(applier)
 	exec := tools[slices.IndexFunc(tools, func(tool toolkit.Tool) bool { return tool.Spec.Name == opstools.ExecName })]
 	result, err := exec.Run(t.Context(), json.RawMessage(args), func(string) {})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return result.Text, result.IsError
 }
 

@@ -6,6 +6,8 @@ import (
 	"image/png"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestKittyPlaceholdersCoverTheImage(t *testing.T) {
@@ -26,8 +28,6 @@ func TestKittyPlaceholdersCoverTheImage(t *testing.T) {
 func testImage(t *testing.T) picture {
 	t.Helper()
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2))))
 	return picture{MediaType: "image/png", Data: buf.Bytes()}
 }

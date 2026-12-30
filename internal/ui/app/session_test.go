@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -35,17 +37,13 @@ func newMachine(t *testing.T, script testkit.Script) *machine {
 	t.Helper()
 	dir := t.TempDir()
 	store, err := settings.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	agent := testkit.NewACPHost()
 	agent.SetScript(script)
 	c, err := core.New(core.WithAgentDir(dir), core.WithStarter(agent.Starter()), core.WithSettings(store), core.WithRunStore(),
 		core.WithLogger(slog.New(slog.DiscardHandler)), core.WithCancelGrace(500*time.Millisecond))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
 	return &machine{core: c, store: store, agent: agent, options: app.Options{
 		Backend: app.CoreBackend(c), Config: settings.NewConfigService(store, dir, t.TempDir(), nil),
@@ -424,9 +422,7 @@ func TestALongConversationStaysBounded(t *testing.T) {
 	if n := len(screen.Slots[view.Log]); n != 600 {
 		t.Fatalf("%d parts are kept", n)
 	}
-	if last := screen.Slots[view.Log][599].Text; last != "notice 1999" {
-		t.Fatalf("the last is %q", last)
-	}
+	must.Equal(t, screen.Slots[view.Log][599].Text, "notice 1999")
 }
 
 // modelless fails to start a run until it has a model.
@@ -476,9 +472,7 @@ func TestAMessageBeforeAModelGoesOutOnceOneIsConnected(t *testing.T) {
 		o.Backend = modelless{Backend: o.Backend, ready: ready}
 	})
 	session.Store(f.session)
-	if err := engine.Seen(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, engine.Seen())
 	f.do(view.Send, "say hello")
 	f.until("the step it waits for", func() bool { return f.dialog().Label == "How should endmin reach an AI model?" })
 	if f.dialog().Options[0].Doc != "The easy way." {

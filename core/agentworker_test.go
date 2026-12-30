@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
@@ -50,26 +52,19 @@ func newWorkerFixture(t *testing.T, script testkit.Script) *workerFixture {
 		return f.agy.Starter()(ctx, cfg, args)
 	}
 	c, err := New(WithAgentDir(t.TempDir()), WithStarter(starter), WithAgyPath(filepath.Join(testkit.WriteAgyStub(t), "agy")), WithHome(t.TempDir()), WithCancelGrace(100*time.Millisecond))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
 	main := newFixture(t, nil)
 	f.host = main.host
-	f.host.fallbackWait = time.Millisecond
 	cfg, err := c.modelConfigOrFile()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	f.host.opts.Runtimes = &runtimeManager{core: c, reg: c.registry(cfg), runID: "main", cwd: main.host.opts.Cwd}
 	return f
 }
 
 func (f *workerFixture) run(t *testing.T) (spec.StageOutput, error) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(f.host.opts.Cwd, "app.env"), []byte(envFile), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(f.host.opts.Cwd, "app.env"), []byte(envFile), 0o600))
 	return f.host.runAgentLoop(t.Context(), "antigravity/gemini-x", &toolloop.Loop{
 		Client: f.host.client(), Stage: spec.StageImplement, SystemPrompt: prompt.Content("Be brief."), Prompt: "Change the port.",
 		Workspace: f.host.opts.Cwd, Builtins: []string{toolloop.ReadFileToolName}, Gate: toolloop.AllowAll, Deadline: 20 * time.Second,
@@ -113,9 +108,7 @@ func TestAnAgentWorkerGetsTheLoopsToolsAndNothingElse(t *testing.T) {
 		t.Fatalf("prompted %d times, want a reminder to hand in the report", prompts)
 	}
 	definition, err := os.ReadFile(filepath.Join(f.start.GeminiDir, "config", "agents", f.start.Agent, "agent.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, want := range []string{"tools: []", "name: endmin-implement", "read_file: {eager: true}", "worker_wait: {eager: true}"} {
 		if !strings.Contains(string(definition), want) {
 			t.Errorf("the agent definition lacks %q:\n%s", want, definition)
@@ -264,16 +257,12 @@ func TestAnAgentWorkerRunsADeferredToolThroughTheLoopsGate(t *testing.T) {
 			return errors.New("refused")
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if want := []string{toolloop.WriteToolName + ` {"path":"a"}`}; !slices.Equal(gated, want) {
 		t.Fatalf("gated = %q, want %q", gated, want)
 	}
 	definition, err := os.ReadFile(filepath.Join(f.start.GeminiDir, "config", "agents", f.start.Agent, "agent.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if got := string(definition); !strings.Contains(got, mcp.LoadToolName+": {eager: true}") || !strings.Contains(got, mcp.RunToolName+": {eager: true}") || strings.Contains(got, " "+toolloop.WriteToolName+": {eager: true}") {
 		t.Fatalf("the agent definition does not offer load_tool and run_tool in place of write:\n%s", got)
 	}

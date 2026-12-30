@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/contract"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
@@ -29,9 +31,7 @@ func startAs(t *testing.T, borrower, args string) (adapter.ToolResult, []adapter
 		return nil
 	})
 	res, err := tool.Run(context.Background(), json.RawMessage(args), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return res, calls
 }
 
@@ -93,9 +93,7 @@ func TestAWorkflowCallsTheOthersAndSaysWhy(t *testing.T) {
 			Workflow struct{ Enum []string } `json:"workflow"`
 		} `json:"properties"`
 	}
-	if err := json.Unmarshal(tool.Spec.Parameters, &schema); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, json.Unmarshal(tool.Spec.Parameters, &schema))
 	if strings.Join(schema.Properties.Workflow.Enum, ",") != "ops" || !strings.Contains(strings.Join(schema.Required, ","), "why") {
 		t.Fatalf("schema = %+v", schema)
 	}
@@ -163,9 +161,7 @@ func TestTheSchemaListsEveryWorkflowAndEntry(t *testing.T) {
 			Entry    struct{ Enum []string } `json:"entry"`
 		} `json:"properties"`
 	}
-	if err := json.Unmarshal(schema(workflows, Home), &got); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, json.Unmarshal(schema(workflows, Home), &got))
 	if strings.Join(got.Properties.Workflow.Enum, ",") != "coding,ops" || strings.Join(got.Properties.Entry.Enum, ",") != "research,design" {
 		t.Fatalf("schema = %+v", got)
 	}

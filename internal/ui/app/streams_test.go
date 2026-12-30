@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
@@ -42,13 +44,9 @@ func waitUntil(t *testing.T, what string, ok func() bool) {
 func TestNewSessionReleasesTheRunStream(t *testing.T) {
 	h := newHands(t, nil)
 	h.write("go")
-	if got := h.run.live.Load(); got != 1 {
-		t.Fatalf("after starting a run live subscriptions = %d, want 1", got)
-	}
+	must.Equal(t, h.run.live.Load(), 1)
 	h.do("/new", "")
-	if got := h.run.live.Load(); got != 0 {
-		t.Fatalf("after /new live subscriptions = %d, want 0", got)
-	}
+	must.Equal(t, h.run.live.Load(), 0)
 }
 
 func TestSwitchingToAnotherLiveRunReleasesTheOldStream(t *testing.T) {
@@ -59,9 +57,7 @@ func TestSwitchingToAnotherLiveRunReleasesTheOldStream(t *testing.T) {
 	})
 	t.Cleanup(other.sendClosed)
 	h.write("go")
-	if got := h.run.live.Load(); got != 1 {
-		t.Fatalf("after starting run-1 live subscriptions = %d, want 1", got)
-	}
+	must.Equal(t, h.run.live.Load(), 1)
 	h.settle(h.attachRun("run-2"))
 	if got := h.run.live.Load(); got != 0 {
 		t.Fatalf("after switching runs, run-1 live subscriptions = %d, want 0", got)
@@ -74,9 +70,7 @@ func TestSwitchingToAnotherLiveRunReleasesTheOldStream(t *testing.T) {
 func TestANewRunStartReleasesTheStreamItReplaces(t *testing.T) {
 	h := newHands(t, nil)
 	h.write("go")
-	if got := h.run.live.Load(); got != 1 {
-		t.Fatalf("after starting run-1 live subscriptions = %d, want 1", got)
-	}
+	must.Equal(t, h.run.live.Load(), 1)
 	other := newFakeRun()
 	t.Cleanup(other.sendClosed)
 	_, sub := other.Attach()
@@ -92,13 +86,9 @@ func TestANewRunStartReleasesTheStreamItReplaces(t *testing.T) {
 func TestAStaleRunStartReleasesItsStream(t *testing.T) {
 	h := newHands(t, nil)
 	_, sub := h.run.Attach()
-	if got := h.run.live.Load(); got != 1 {
-		t.Fatalf("after attaching live subscriptions = %d, want 1", got)
-	}
+	must.Equal(t, h.run.live.Load(), 1)
 	h.settle(h.step(runStartedMsg{run: h.run, sub: sub, gen: h.gen - 1}))
-	if got := h.run.live.Load(); got != 0 {
-		t.Fatalf("after a stale start live subscriptions = %d, want 0", got)
-	}
+	must.Equal(t, h.run.live.Load(), 0)
 }
 
 func TestSessionCloseReleasesTheRunStream(t *testing.T) {
@@ -121,9 +111,7 @@ func TestSessionCloseReleasesTheRunStream(t *testing.T) {
 		t.Fatal("timed out waiting for the run to be shown")
 	}
 	s.Close()
-	if got := run.live.Load(); got != 0 {
-		t.Fatalf("after Session.Close live subscriptions = %d, want 0", got)
-	}
+	must.Equal(t, run.live.Load(), 0)
 }
 
 type lateStartBackend struct {
@@ -149,9 +137,7 @@ func TestSessionCloseReleasesAStartThatArrivedLate(t *testing.T) {
 		t.Fatal("timed out waiting for the run to start")
 	}
 	s.Close()
-	if got := run.live.Load(); got != 0 {
-		t.Fatalf("after Session.Close live subscriptions = %d, want 0", got)
-	}
+	must.Equal(t, run.live.Load(), 0)
 }
 
 type releaseStartBackend struct {
@@ -216,7 +202,5 @@ func TestScreenQuitReleasesTheRunStream(t *testing.T) {
 	screen.Send(view.Event{Do: view.Send, Value: "go"})
 	waitUntil(t, "the run on the screen", func() bool { return screen.Run() == "run-1" && run.live.Load() == 1 })
 	screen.Quit()
-	if got := run.live.Load(); got != 0 {
-		t.Fatalf("after Quit live subscriptions = %d, want 0", got)
-	}
+	must.Equal(t, run.live.Load(), 0)
 }

@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"os"
-	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
@@ -92,9 +93,7 @@ func TestRunShowsEveryWorkerItStarts(t *testing.T) {
 		"Linux technician busy start", "Linux technician busy failed: over quota",
 		"Linux technician free start", "Linux technician free tool", "Linux technician free done",
 	}
-	if !slices.Equal(steps, want) {
-		t.Fatalf("steps = %q", steps)
-	}
+	must.EqualSlices(t, steps, want)
 }
 
 func TestAWorkersReportEndsItsChat(t *testing.T) {

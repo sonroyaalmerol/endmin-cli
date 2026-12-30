@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -266,9 +268,7 @@ func TestTheDatabaseIsReadableByItsOwnerOnly(t *testing.T) {
 	open(t, dir)
 	path := filepath.Join(dir, settings.DBName)
 	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if mode := info.Mode().Perm(); mode != 0o600 {
 		t.Fatalf("mode of %s = %o, want 600 because the database holds secrets", path, mode)
 	}
@@ -291,15 +291,11 @@ func TestOpenDropsRetiredKeys(t *testing.T) {
 		t.Fatalf("primary chain = %v, want the roles kept", got)
 	}
 	doc, err := store.ModelConfigDoc()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if strings.Contains(string(doc), "stages") || strings.Contains(string(doc), "driver") {
 		t.Fatalf("model config still carries a retired key: %s", doc)
 	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.Close())
 	for _, key := range []string{"driver", "driver.command", "models.cycle"} {
 		if _, found := rawRecord(t, dir, "values", key); found {
 			t.Fatalf("row %q survived the open", key)
@@ -316,9 +312,7 @@ func TestOpenWithoutRetiredKeysDoesNotWrite(t *testing.T) {
 	dir := t.TempDir()
 	seedRaw(t, dir, map[string]string{"default.effort": "high"}, `{"roles":{"home":["zai/a"]}}`)
 	before := rawVersion(t, dir)
-	if err := open(t, dir).Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, open(t, dir).Close())
 	if after := rawVersion(t, dir); after != before {
 		t.Fatalf("settings version = %d, want %d: an open with nothing to retire must not write", after, before)
 	}
@@ -477,9 +471,7 @@ func startupFlags() (*flag.FlagSet, *repeatableFlag) {
 func TestOverlayIgnoresUnmappedAndUnvisitedFlags(t *testing.T) {
 	fs, _ := startupFlags()
 	fs.Bool("verbose", false, "unmapped")
-	if err := fs.Parse([]string{"--verbose"}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, fs.Parse([]string{"--verbose"}))
 	if overlay := settings.Overlay(fs, settings.StartupMapping()); len(overlay) != 0 {
 		t.Fatalf("overlay = %v, want empty", overlay)
 	}
@@ -490,12 +482,8 @@ func TestOverlayIgnoresUnmappedAndUnvisitedFlags(t *testing.T) {
 
 func TestFlagOverlayPrecedence(t *testing.T) {
 	base := open(t, t.TempDir())
-	if err := base.Set("agy.path", "/db-agy"); err != nil {
-		t.Fatal(err)
-	}
-	if err := base.Set("add_dirs", "/db-dir"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, base.Set("agy.path", "/db-agy"))
+	must.OK(t, base.Set("add_dirs", "/db-dir"))
 	cases := []struct {
 		name   string
 		args   []string
@@ -513,17 +501,11 @@ func TestFlagOverlayPrecedence(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			fs, _ := startupFlags()
-			if err := fs.Parse(tc.args); err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, fs.Parse(tc.args))
 			store, err := base.WithOverlay(settings.Overlay(fs, settings.StartupMapping()))
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			entry, err := store.Get(tc.key)
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			if entry.Value != tc.want {
 				t.Fatalf("%s = %q, want %q", tc.key, entry.Value, tc.want)
 			}
@@ -532,16 +514,10 @@ func TestFlagOverlayPrecedence(t *testing.T) {
 			}
 		})
 	}
-	if err := base.Set("agy.path", "/other-agy"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, base.Set("agy.path", "/other-agy"))
 	entry, err := base.Get("agy.path")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if entry.Value != "/other-agy" {
-		t.Fatalf("the db value changed to %q, want /other-agy", entry.Value)
-	}
+	must.OK(t, err)
+	must.Equal(t, entry.Value, "/other-agy")
 }
 
 func TestOverlayRejectsUnknownKeys(t *testing.T) {
@@ -566,9 +542,7 @@ func TestEnvFuncPrefersTheBraveSecret(t *testing.T) {
 	if got := env("OTHER"); got != "env-OTHER" {
 		t.Fatalf("OTHER = %q, want the environment fallback", got)
 	}
-	if err := store.SetSecret(settings.SecretBrave, "  db-brave\n"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetSecret(settings.SecretBrave, "  db-brave\n"))
 	if got := env(toolloop.WebBraveKeyEnv); got != "db-brave" {
 		t.Fatalf("brave = %q, want the trimmed secret", got)
 	}
@@ -583,9 +557,7 @@ func TestSkillRootsAreOnlyTheOnesSet(t *testing.T) {
 		t.Fatalf("roots = %v, want none so that the defaults apply", roots)
 	}
 	extra := t.TempDir()
-	if err := store.Set("skills.roots", extra); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.Set("skills.roots", extra))
 	if roots := store.SkillRoots(); len(roots) != 1 || roots[0] != extra {
 		t.Fatalf("roots = %v, want [%s]", roots, extra)
 	}
@@ -596,9 +568,7 @@ func TestSkillAllowlist(t *testing.T) {
 	if got := store.SkillAllowlist(); got != nil {
 		t.Fatalf("allowlist = %v, want nil for every skill", got)
 	}
-	if err := store.Set("skills.enabled", "golang, react"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.Set("skills.enabled", "golang, react"))
 	got := store.SkillAllowlist()
 	if len(got) != 2 || got[0] != "golang" || got[1] != "react" {
 		t.Fatalf("allowlist = %v, want [golang react]", got)
@@ -655,17 +625,11 @@ func TestCatalogListsConfiguredProviders(t *testing.T) {
 		ids = append(ids, model.ID)
 	}
 	want := []string{"testp/alpha", "testp/beta"}
-	if !slices.Equal(ids, want) {
-		t.Fatalf("ids = %v, want %v", ids, want)
-	}
+	must.EqualSlices(t, ids, want)
 	for _, model := range models {
-		if model.Provider != "testp" {
-			t.Fatalf("provider = %q", model.Provider)
-		}
+		must.Equal(t, model.Provider, "testp")
 	}
-	if calls.Load() != 1 {
-		t.Fatalf("calls = %d, want 1", calls.Load())
-	}
+	must.Equal(t, calls.Load(), 1)
 }
 
 func TestCatalogReportsProviderFailures(t *testing.T) {
@@ -942,9 +906,7 @@ func catalogOf(t *testing.T, provider string, handler http.HandlerFunc) []settin
 	t.Cleanup(server.Close)
 	store := open(t, t.TempDir())
 	doc := fmt.Sprintf(`{"providers":{%q:{"baseURL":%q,"apiKeyEnv":"THE_KEY"}}}`, provider, server.URL)
-	if err := store.SetModelConfig([]byte(doc)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetModelConfig([]byte(doc)))
 	s := settings.NewConfigService(store, t.TempDir(), t.TempDir(), nil)
 	s.Getenv = func(name string) string {
 		if name == "THE_KEY" {
@@ -953,9 +915,7 @@ func catalogOf(t *testing.T, provider string, handler http.HandlerFunc) []settin
 		return ""
 	}
 	models, err := s.Catalog(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return models
 }
 
@@ -979,9 +939,7 @@ func TestClaudeOAuthFallsBackToModelsDevEvenWhenListingIsRefused(t *testing.T) {
 			ids := make([]string, 0, len(models))
 			for _, model := range models {
 				ids = append(ids, model.ID)
-				if model.Provider != spec.ProviderClaudeOAuth {
-					t.Fatalf("provider = %q, want %q", model.Provider, spec.ProviderClaudeOAuth)
-				}
+				must.Equal(t, model.Provider, spec.ProviderClaudeOAuth)
 				if model.Name == "" {
 					t.Fatalf("model %s has no name from models.dev", model.ID)
 				}
@@ -1011,9 +969,7 @@ func TestAForbiddenAPIKeyProviderStillReportsTheFailure(t *testing.T) {
 	defer server.Close()
 	store := open(t, t.TempDir())
 	doc := fmt.Sprintf(`{"providers":{"anthropic":{"baseURL":%q,"apiKeyEnv":"THE_KEY"}}}`, server.URL)
-	if err := store.SetModelConfig([]byte(doc)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetModelConfig([]byte(doc)))
 	s := settings.NewConfigService(store, t.TempDir(), t.TempDir(), nil)
 	s.Getenv = func(name string) string {
 		if name == "THE_KEY" {
@@ -1042,23 +998,15 @@ func TestModelsThatCannotTalkAreLeftOut(t *testing.T) {
 
 func TestTheModelConfigFollowsTheStoredDocument(t *testing.T) {
 	store := open(t, t.TempDir())
-	if err := store.SetModelConfig([]byte(`{"roles":{"home":["zai/a"]}}`)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetModelConfig([]byte(`{"roles":{"home":["zai/a"]}}`)))
 	first, err := store.ModelConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if got := first.Chain(spec.Home); len(got) != 1 || got[0] != "zai/a" {
 		t.Fatalf("primary = %v", got)
 	}
-	if err := store.SetModelConfig([]byte(`{"roles":{"home":["zai/b"]}}`)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetModelConfig([]byte(`{"roles":{"home":["zai/b"]}}`)))
 	second, err := store.ModelConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if got := second.Chain(spec.Home); len(got) != 1 || got[0] != "zai/b" {
 		t.Fatalf("primary after the change = %v", got)
 	}
@@ -1070,13 +1018,9 @@ func TestAnotherProcessChangingTheModelConfigIsSeen(t *testing.T) {
 	if _, err := daemon.ModelConfig(); err != nil {
 		t.Fatal(err)
 	}
-	if err := open(t, dir).SetModelConfig([]byte(`{"roles":{"primary":["zai/c"]}}`)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, open(t, dir).SetModelConfig([]byte(`{"roles":{"primary":["zai/c"]}}`)))
 	cfg, err := daemon.ModelConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if got := cfg.Chain(spec.Home); len(got) != 1 || got[0] != "zai/c" {
 		t.Fatalf("primary = %v", got)
 	}
@@ -1089,22 +1033,16 @@ func TestThePrimaryPoolBecomesHomes(t *testing.T) {
 	seedRaw(t, dir, nil, `{"roles":{"primary":["zai/a"],"scout":["zai/s"]}}`)
 	store := open(t, dir)
 	cfg, err := store.ModelConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if got := cfg.Chain(spec.Home); strings.Join(got, ",") != "zai/a" || len(cfg.Chain(spec.Scout)) != 1 {
 		t.Fatalf("roles = %v", cfg.Roles)
 	}
 	doc, err := store.ModelConfigDoc()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if strings.Contains(string(doc), "primary") {
 		t.Fatalf("the stored config still names primary: %s", doc)
 	}
-	if err := store.SetModelConfig([]byte(`{"roles":{"home":["zai/h"],"primary":["zai/old"]}}`)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.SetModelConfig([]byte(`{"roles":{"home":["zai/h"],"primary":["zai/old"]}}`)))
 	if cfg, err = store.ModelConfig(); err != nil || strings.Join(cfg.Chain(spec.Home), ",") != "zai/h" {
 		t.Fatalf("home = %v, %v", cfg.Chain(spec.Home), err)
 	}
@@ -1116,9 +1054,7 @@ func TestTechniciansKeepTheImplementersPool(t *testing.T) {
 	dir := t.TempDir()
 	seedRaw(t, dir, nil, `{"roles":{"primary":["zai/a"],"implementer":["zai/i"]}}`)
 	cfg, err := open(t, dir).ModelConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if got := cfg.Chain(spec.Technician); strings.Join(got, ",") != "zai/i" {
 		t.Fatalf("technician = %v", got)
 	}
@@ -1126,13 +1062,9 @@ func TestTechniciansKeepTheImplementersPool(t *testing.T) {
 
 func BenchmarkModelConfigUnchanged(b *testing.B) {
 	store, err := settings.Open(b.TempDir())
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	defer func() { _ = store.Close() }()
-	if err := store.SetModelConfig([]byte(`{"providers":{"p":{"api":"openai-completions","baseUrl":"http://localhost","models":["` + strings.Repeat("m", 20000) + `"]}}}`)); err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, store.SetModelConfig([]byte(`{"providers":{"p":{"api":"openai-completions","baseUrl":"http://localhost","models":["`+strings.Repeat("m", 20000)+`"]}}}`)))
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := store.ModelConfig(); err != nil {

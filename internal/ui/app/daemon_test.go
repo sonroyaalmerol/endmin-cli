@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
@@ -34,22 +36,14 @@ func testScreen(t *testing.T) (*Screens, *Screen) {
 
 func TestScreensCountFollowsOpenAndQuit(t *testing.T) {
 	screens, first := testScreen(t)
-	if got := screens.Count(); got != 1 {
-		t.Fatalf("after opening one screen Count() = %d, want 1", got)
-	}
+	must.Equal(t, screens.Count(), 1)
 	second, leave := screens.Open(view.Begin{ID: "two"}, preview.Viewer{})
-	if got := screens.Count(); got != 2 {
-		t.Fatalf("after opening a second screen Count() = %d, want 2", got)
-	}
+	must.Equal(t, screens.Count(), 2)
 	first.Quit()
-	if got := screens.Count(); got != 1 {
-		t.Fatalf("after quitting one screen Count() = %d, want 1", got)
-	}
+	must.Equal(t, screens.Count(), 1)
 	leave()
 	second.Quit()
-	if got := screens.Count(); got != 0 {
-		t.Fatalf("after quitting every screen Count() = %d, want 0", got)
-	}
+	must.Equal(t, screens.Count(), 0)
 }
 
 func TestScreenTakeEventDropsRepeatedSequence(t *testing.T) {

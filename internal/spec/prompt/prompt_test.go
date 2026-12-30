@@ -6,6 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func BenchmarkTextString(b *testing.B) {
@@ -30,12 +32,8 @@ func TestRenderNamesRegisteredFacts(t *testing.T) {
 	Tools("probe_tool")
 	Value("ProbeCap", 3)
 	got, err := New("probe", `Call {{tool "probe_tool"}} at most {{.ProbeCap}} times.`).Render()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != "Call `probe_tool` at most 3 times." {
-		t.Fatalf("rendered %q", got)
-	}
+	must.OK(t, err)
+	must.Equal(t, got, "Call `probe_tool` at most 3 times.")
 }
 
 func TestRenderRefusesWhatNobodyRegistered(t *testing.T) {
@@ -123,9 +121,7 @@ func TestAnEmptyTextIsLeftOutOfJSON(t *testing.T) {
 		Blank Text `json:"blank,omitzero"`
 		Said  Text `json:"said,omitzero"`
 	}{Blank: Content("  "), Said: Content("so")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if string(got) != `{"said":"so"}` {
 		t.Fatalf("marshalled %s, want only the text that says something", got)
 	}
@@ -184,9 +180,7 @@ func TestWithFillsTheKeysOfOneUse(t *testing.T) {
 
 func TestContentPassesOnWhatTheHarnessDidNotWrite(t *testing.T) {
 	text := Join(New("probe-head", "Remembered:").Text(), Content("use 8 spaces in my_file"), Text{})
-	if got := text.String(); got != "Remembered:\n\nuse 8 spaces in my_file" {
-		t.Fatalf("Join = %q", got)
-	}
+	must.Equal(t, text.String(), "Remembered:\n\nuse 8 spaces in my_file")
 	if !Content("  ").Empty() || text.Empty() {
 		t.Fatal("Empty is wrong")
 	}
@@ -229,9 +223,7 @@ func TestArgsPreserveNestedArgumentPathsAndLiterals(t *testing.T) {
 	Tools("probe_tool")
 	source := New("probe-nested", "Use {{arg \"probe_tool\" \"payload.name\" \"Ada Lovelace\"}} and {{arg \"probe_tool\" \"payload\" (json `{\"name\": \"Ada\", \"age\": 2}`)}} items {{arg \"probe_tool\" \"payload.tags\" (json `[1, 2, 3]`)}}, or {{arg \"probe_tool\" \"payload\" nil}}.")
 	rendered, err := source.Render()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if want := "Use `payload.name: \"Ada Lovelace\"` and `payload: {\"name\":\"Ada\",\"age\":2}` items `payload.tags: [1,2,3]`, or `payload: null`."; rendered != want {
 		t.Errorf("rendered %q, want %q", rendered, want)
 	}
@@ -256,9 +248,7 @@ func TestANestedJSONObjectRendersAndIsReadAsOneArgument(t *testing.T) {
 	Tools("probe_tool")
 	source := New("probe-nested-object", "Use {{arg \"probe_tool\" \"payload\" (json `{\"a\":{\"b\":1}}`)}}.")
 	rendered, err := source.Render()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if want := "Use `payload: {\"a\":{\"b\":1}}`."; rendered != want {
 		t.Errorf("rendered %q, want %q", rendered, want)
 	}
@@ -282,9 +272,7 @@ func TestArgNamesAnArgumentOfARegisteredTool(t *testing.T) {
 	Tools("probe_tool")
 	source := New("probe-args", `Call {{tool "probe_tool"}} with {{arg "probe_tool" "scope" "all"}} and {{arg "probe_tool" "deep" true}}, or {{arg "probe_tool" "focus"}}; {{val "probe_tool" "scope" "all"}} is one.`)
 	got, err := source.Render()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if got != "Call `probe_tool` with `scope: \"all\"` and `deep: true`, or `focus`; `all` is one." {
 		t.Fatalf("rendered %q", got)
 	}

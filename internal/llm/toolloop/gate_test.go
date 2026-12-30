@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
@@ -50,13 +52,9 @@ func (hider) FromModel(out modelio.Output) (string, error) {
 
 func TestAWorkerNeverReceivesASecret(t *testing.T) {
 	workspace := t.TempDir()
-	if err := os.WriteFile(filepath.Join(workspace, "a.env"), []byte("KEY=s3cret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(workspace, "a.env"), []byte("KEY=s3cret\n"), 0o600))
 	check, err := json.Marshal(programCall{Argv: helperArgv(t, "secret", "{{secret:x}}")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var seen []string
 	_, srv := newScript(t, func(index int, request map[string]any) string {
 		raw, err := json.Marshal(request)
@@ -114,9 +112,7 @@ func TestAToolThatReturnsImagesIsGatedToo(t *testing.T) {
 
 func TestAnEditThatOnlySwapsAPlaceholderSaysTheFileIsRight(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "a.env"), []byte("KEY=s3cret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "a.env"), []byte("KEY=s3cret\n"), 0o600))
 	gate := modelio.NewGate(hider{})
 	_, _, err := toolloop.RestoreArgs(t.Context(), gate, root, toolloop.EditFileToolName, json.RawMessage(`{"path":"a.env","old":"KEY={{secret:x}}","new":"KEY=s3cret"}`))
 	if err == nil || !strings.Contains(err.Error(), "right as it is") {
@@ -175,12 +171,7 @@ func deferredWrite(ran *[]string) toolloop.Tool {
 
 func runDeferred(t *testing.T, gate toolloop.Gate, calls ...llm.ToolCall) (ran, results []string, offered map[string]bool) {
 	t.Helper()
-	srv, hts := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return toolCallsReply(calls...)
-		}
-		return submitReply(executeMarkdown(), "done")
-	})
+	srv, hts := newScript(t, inOrder(toolCallsReply(calls...), executeDone))
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageExecute, func(l *toolloop.Loop) {
 		l.Builtins = []string{}
 		eager := deferredWrite(&ran)
@@ -202,9 +193,7 @@ func TestOfferedToolsIncludeTheLoadersOfADeferredTool(t *testing.T) {
 	var ran []string
 	loop := &toolloop.Loop{Stage: spec.StageExecute, Workspace: t.TempDir(), Builtins: []string{}, Tools: []toolloop.Tool{deferredWrite(&ran)}}
 	tools, err := loop.Offered()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var names []string
 	for _, tool := range tools {
 		names = append(names, tool.Name)
@@ -257,12 +246,7 @@ func TestLoopRunsParallelDeferredCallsTogether(t *testing.T) {
 	call := llm.ToolCall{Name: mcp.RunToolName, Arguments: `{"name":"look","arguments":{}}`}
 	first, second := call, call
 	first.ID, second.ID = "first", "second"
-	srv, hts := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return toolCallsReply(first, second)
-		}
-		return submitReply(executeMarkdown(), "done")
-	})
+	srv, hts := newScript(t, inOrder(toolCallsReply(first, second), executeDone))
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageExecute, func(l *toolloop.Loop) {
 		l.Builtins = []string{}
 		l.Tools = []toolloop.Tool{look}
@@ -277,12 +261,7 @@ func TestLoopRunsParallelDeferredCallsTogether(t *testing.T) {
 
 func TestLoopShowsAndWatchesRunToolAsTheRealTool(t *testing.T) {
 	var ran, events, watched []string
-	_, hts := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return toolCallsReply(runWrite(`{"path":"a"}`))
-		}
-		return submitReply(executeMarkdown(), "done")
-	})
+	_, hts := newScript(t, inOrder(toolCallsReply(runWrite(`{"path":"a"}`)), executeDone))
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageExecute, func(l *toolloop.Loop) {
 		l.Builtins = []string{}
 		l.Tools = []toolloop.Tool{deferredWrite(&ran)}
@@ -310,12 +289,7 @@ func TestLoopRefusesOnlyTheDeferredToolWhoseSchemaDoesNotParse(t *testing.T) {
 	var ran []string
 	broken := deferredWrite(&ran)
 	broken.Name, broken.Parameters = "broken", nil
-	srv, hts := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return toolCallsReply(llm.ToolCall{ID: "bad", Name: mcp.RunToolName, Arguments: `{"name":"broken","arguments":{"path":"b"}}`}, runWrite(`{"path":"a"}`))
-		}
-		return submitReply(executeMarkdown(), "done")
-	})
+	srv, hts := newScript(t, inOrder(toolCallsReply(llm.ToolCall{ID: "bad", Name: mcp.RunToolName, Arguments: `{"name":"broken","arguments":{"path":"b"}}`}, runWrite(`{"path":"a"}`)), executeDone))
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageExecute, func(l *toolloop.Loop) {
 		l.Builtins = []string{}
 		l.Tools = []toolloop.Tool{broken, deferredWrite(&ran)}
@@ -366,12 +340,7 @@ func TestLoopGatesRunToolWithAMisspelledArgumentsKey(t *testing.T) {
 }
 
 func TestLoopGatesAProgramWithAMisspelledArgvKeyUnderTheSchemasName(t *testing.T) {
-	srv, hts := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return toolReply("call_0", toolloop.RunProgramToolName, `{"arg_v":["git","commit","-m","x"]}`)
-		}
-		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
-	})
+	srv, hts := newScript(t, inOrder(toolReply("call_0", toolloop.RunProgramToolName, `{"arg_v":["git","commit","-m","x"]}`), discoverDone))
 	var gated []string
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
 		l.Gate = func(_ context.Context, call llm.ToolCall) error {
@@ -392,12 +361,7 @@ func TestLoopGatesAProgramWithAMisspelledArgvKeyUnderTheSchemasName(t *testing.T
 
 func TestLoopOffersNoLoadOrRunWhenNothingIsDeferred(t *testing.T) {
 	var ran []string
-	srv, hts := newScript(t, func(index int, _ wireRequest) string {
-		if index == 0 {
-			return toolCallsReply(runWrite(`{"path":"a"}`))
-		}
-		return submitReply(executeMarkdown(), "done")
-	})
+	srv, hts := newScript(t, inOrder(toolCallsReply(runWrite(`{"path":"a"}`)), executeDone))
 	eager := deferredWrite(&ran)
 	eager.Deferred = false
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageExecute, func(l *toolloop.Loop) {
@@ -420,9 +384,7 @@ func TestLoopOffersNoLoadOrRunWhenNothingIsDeferred(t *testing.T) {
 func TestTheStderrOfAFailedScriptRunIsGated(t *testing.T) {
 	root := t.TempDir()
 	tools, err := toolloop.WorkspaceTools(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	program := tools[slices.IndexFunc(tools, func(tool toolloop.Tool) bool { return tool.Name == toolloop.RunProgramToolName })]
 	program = toolloop.Gated(modelio.NewGate(hider{}), root, program)
 	script := tools[slices.IndexFunc(tools, func(tool toolloop.Tool) bool { return tool.Name == toolloop.RunScriptToolName })]

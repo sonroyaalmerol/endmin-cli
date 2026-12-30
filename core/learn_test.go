@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
@@ -105,9 +107,7 @@ func TestWhatTheUserSaysIsFiledWhereTheDecisionModelPutsIt(t *testing.T) {
 		choice: map[string]string{"scope_1": "user", "category_1": "workflow"},
 	}
 	h := learningHost(t, l)
-	if err := h.learn(t.Context(), []string{"never add a co-author to commits"}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, h.learn(t.Context(), []string{"never add a co-author to commits"}))
 	rules, err := h.mem.Rules(memory.ScopeUser)
 	if err != nil || len(rules) != 1 || rules[0].Name != "commit-messages" || rules[0].Category != "workflow" {
 		t.Fatalf("rules = %+v, %v", rules, err)
@@ -116,12 +116,8 @@ func TestWhatTheUserSaysIsFiledWhereTheDecisionModelPutsIt(t *testing.T) {
 	// A change of mind replaces it, also when the two scopes are mixed up.
 	l.writes = proposal("user", "workflow", "commit-messages", "Conventional commits, no co-author.")
 	l.choice["scope_1"] = "project"
-	if err := h.learn(t.Context(), []string{"from now on use conventional commits"}); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(l.asked[1], "One line, no co-author.") {
-		t.Fatalf("the writer does not know what is remembered: %s", l.asked[1])
-	}
+	must.OK(t, h.learn(t.Context(), []string{"from now on use conventional commits"}))
+	must.Contain(t, l.asked[1], "One line, no co-author.")
 	if rules := h.memoryRules(); len(rules) != 1 || rules[0].Rule.Content != "Conventional commits, no co-author." {
 		t.Fatalf("rules = %+v", rules)
 	}
@@ -135,9 +131,7 @@ func TestOnlyWhatIsNewAndLastsIsKept(t *testing.T) {
 	} {
 		l := &learner{writes: proposal("user", "design", "flat", "Flat."), yes: yes, choice: map[string]string{"scope_1": "user", "category_1": "design"}}
 		h := learningHost(t, l)
-		if err := h.learn(t.Context(), []string{"make the hero flat please"}); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, h.learn(t.Context(), []string{"make the hero flat please"}))
 		if rules := h.memoryRules(); len(rules) != 0 {
 			t.Errorf("%s: kept %+v", name, rules)
 		}
@@ -156,9 +150,7 @@ func TestMemoryWorksWithoutADecisionModel(t *testing.T) {
 	if err := h.learn(t.Context(), []string{"fix the failing lint and push"}); err != nil || len(l.asked) != 0 {
 		t.Fatalf("a plain task was looked at: %v, %d calls", err, len(l.asked))
 	}
-	if err := h.learn(t.Context(), []string{"we use pnpm in this repo, not npm"}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, h.learn(t.Context(), []string{"we use pnpm in this repo, not npm"}))
 	if rules := h.memoryRules(); len(rules) != 1 || rules[0].Scope != memory.ScopeRepo || rules[0].Rule.Category != "workflow" {
 		t.Fatalf("rules = %+v", rules)
 	}
@@ -167,9 +159,7 @@ func TestMemoryWorksWithoutADecisionModel(t *testing.T) {
 func TestAClassifierThatWritesAnswersTheSameQuestions(t *testing.T) {
 	l := &learner{noDecisions: true, writes: proposal("repo", "code", "short-answers", "Answer briefly."), writes2: "lasting=yes keep_1=yes known_1=no scope_1=user category_1=workflow"}
 	h := learningHost(t, l)
-	if err := h.learn(t.Context(), []string{"please keep it short with me"}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, h.learn(t.Context(), []string{"please keep it short with me"}))
 	if rules := h.memoryRules(); len(rules) != 1 || rules[0].Scope != memory.ScopeUser || rules[0].Rule.Category != "workflow" {
 		t.Fatalf("rules = %+v", rules)
 	}

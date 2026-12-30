@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
@@ -18,7 +20,7 @@ func TestAStageWaitsForTheWorkflowItCalledAndCarriesOn(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	call := adapter.Call{Workflow: "ops", Why: "the tests need a database", Brief: adapter.Brief{Task: "start postgres"}}
 	checkpoint, err := e.engine.Suspend(e.ctx, call)
-	must(t, err)
+	must.OK(t, err)
 	if checkpoint != "" || e.readState(id).Waiting != "ops" {
 		t.Fatalf("checkpoint %q, state %+v", checkpoint, e.readState(id))
 	}
@@ -35,12 +37,12 @@ func TestAStageWaitsForTheWorkflowItCalledAndCarriesOn(t *testing.T) {
 	}
 
 	result := &adapter.Finished{Workflow: "ops", RunID: "ops-1", Outcome: adapter.OutcomeDone, Report: "postgres at localhost:5432", Changed: []string{"compose.yaml"}}
-	must(t, e.engine.Resume(e.ctx, adapter.Return{Workflow: "coding", RunID: id, Call: &call, Result: result}))
+	must.OK(t, e.engine.Resume(e.ctx, adapter.Return{Workflow: "coding", RunID: id, Call: &call, Result: result}))
 	if state := e.readState(id); state.Waiting != "" || state.Stage != workflow.StageResearch {
 		t.Fatalf("state after resume = %+v", state)
 	}
 	note, err := e.store.ReadFile(filepath.Join(e.store.RunDir(id), workflow.ReturnedNote))
-	must(t, err)
+	must.OK(t, err)
 	for _, want := range []string{"the tests need a database", "postgres at localhost:5432", "compose.yaml"} {
 		if !strings.Contains(string(note), want) {
 			t.Fatalf("returned note lacks %q:\n%s", want, note)
@@ -59,7 +61,7 @@ func TestAnOverRunCannotCarryOn(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
 	_, err := e.store.UpdateState(id, func(st *workflow.State) { st.Completed = true })
-	must(t, err)
+	must.OK(t, err)
 	if err := e.engine.Resume(e.ctx, adapter.Return{RunID: id}); err == nil {
 		t.Fatal("a completed run carried on")
 	}
@@ -75,12 +77,12 @@ func TestAReturnedStageKeepsItsPendingReviewAndReceipts(t *testing.T) {
 		st.PassReviewFiles = []string{"file.go"}
 		st.ImplementCalls = 5
 	})
-	must(t, err)
+	must.OK(t, err)
 	call := adapter.Call{Workflow: "ops", Brief: adapter.Brief{Task: "start postgres"}}
 	_, err = e.engine.Suspend(e.ctx, call)
-	must(t, err)
+	must.OK(t, err)
 	e.fake.Entries = nil
-	must(t, e.engine.Resume(e.ctx, adapter.Return{Workflow: "coding", RunID: id, Call: &call, Result: &adapter.Finished{Workflow: "ops", Outcome: adapter.OutcomeDone}}))
+	must.OK(t, e.engine.Resume(e.ctx, adapter.Return{Workflow: "coding", RunID: id, Call: &call, Result: &adapter.Finished{Workflow: "ops", Outcome: adapter.OutcomeDone}}))
 	st := e.readState(id)
 	if st.PassReviewPending != coding.PassReviewWaiting || !slices.Equal(st.PassReviewFiles, []string{"file.go"}) || st.ImplementCalls != 5 || st.Waiting != "" || st.Receipts != nil {
 		t.Fatalf("state after the call = %+v", st)

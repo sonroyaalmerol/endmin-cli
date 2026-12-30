@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/interp"
 	"mvdan.cc/sh/v3/syntax"
@@ -19,14 +21,10 @@ import (
 func runShell(t *testing.T, script, stdin string, options ...interp.RunnerOption) (string, string, error) {
 	t.Helper()
 	program, err := syntax.NewParser().Parse(strings.NewReader(script), "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var stdout, stderr strings.Builder
 	runner, err := interp.New(append(options, interp.StdIO(strings.NewReader(stdin), &stdout, &stderr))...)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	err = runner.Run(t.Context(), program)
 	return stdout.String(), stderr.String(), err
 }
@@ -71,9 +69,7 @@ func TestSFTPServerFromSSHDConfig(t *testing.T) {
 		{"Subsystem other " + server, "", missing, interp.ExitStatus(127)},
 		{"Subsystem sftp " + server + ";exit", "", missing, interp.ExitStatus(127)},
 	} {
-		if err := os.WriteFile(config, []byte(tc.entry+"\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(config, []byte(tc.entry+"\n"), 0600))
 		stdout, stderr, err := runShell(t, sftpScript("env", "/missing", config), "protocol data", interp.AccessHandler(access), interp.ExecHandlers(serve))
 		if !errors.Is(err, tc.err) || stdout != tc.stdout || stderr != tc.stderr {
 			t.Errorf("config %q: stdout %q, stderr %q, error %v; want %q, %q, %v", tc.entry, stdout, stderr, err, tc.stdout, tc.stderr, tc.err)

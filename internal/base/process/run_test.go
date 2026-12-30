@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 )
 
@@ -18,13 +20,9 @@ func installTool(t *testing.T, dir string) string {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(dir, 0o700))
 	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, nil, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, nil, 0o700))
 	return path
 }
 

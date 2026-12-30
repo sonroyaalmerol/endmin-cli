@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
@@ -36,9 +38,7 @@ func TestRewriteKeepsOnlyCheckedRewritesAndAsksAgainOnce(t *testing.T) {
 	cfg := spec.ModelConfig{Roles: map[spec.Role][]string{spec.Reviewer: {"zai/reviewer"}}}
 	out, err := classifier.NewScopeChecker(cfg, models).Rewrite(t.Context(), prompt.Content("rules"),
 		[]string{"bad one", "bad two"}, []string{"- bad", "- bad"}, noBad, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !slices.Equal(out, []string{"good one", "good two"}) {
 		t.Fatalf("out = %q", out)
 	}
@@ -57,9 +57,7 @@ func TestRewriteLeavesPassagesAsTheyWereWhenNothingPasses(t *testing.T) {
 	cfg := spec.ModelConfig{Roles: map[spec.Role][]string{spec.Reviewer: {"zai/reviewer"}}}
 	out, err := classifier.NewScopeChecker(cfg, models).Rewrite(t.Context(), prompt.Content("rules"),
 		[]string{"bad one"}, []string{""}, noBad, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if out[0] != "bad one" || calls != 1 {
 		t.Fatalf("out = %q after %d calls", out, calls)
 	}

@@ -9,8 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 const breakSource = "package calc\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n\nfunc Double(n int) int {\n\treturn n * 2\n}\n"
@@ -26,9 +27,7 @@ func breakModule(t *testing.T) (string, []byte) {
 		"calc_test.go": "package calc\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(2, 3) != 5 {\n\t\tt.Fatal(\"Add(2, 3) != 5\")\n\t}\n}\n",
 	}
 	for name, body := range files {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600))
 	}
 	return dir, []byte(breakSource)
 }
@@ -61,9 +60,7 @@ func TestBreakCheckReportsABreakTheTestCatches(t *testing.T) {
 func TestBreakCheckReportsABreakNoTestCatches(t *testing.T) {
 	dir, original := breakModule(t)
 	out, err := runBreakCheck(t, dir, `{"path":"calc.go","old":"return n * 2","new":"return n * 3","run":"TestAdd"}`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.HasPrefix(out, "NOT caught") {
 		t.Fatalf("break_check on an unguarded line = %q, want NOT caught", out)
 	}
@@ -73,9 +70,7 @@ func TestBreakCheckReportsABreakNoTestCatches(t *testing.T) {
 func TestBreakCheckReportsARunPatternThatMatchedNothing(t *testing.T) {
 	dir, original := breakModule(t)
 	out, err := runBreakCheck(t, dir, `{"path":"calc.go","old":"return a + b","new":"return a - b","run":"TestTypo"}`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.HasPrefix(out, "not checked") {
 		t.Fatalf("break_check with a run pattern matching no test = %q, want not checked", out)
 	}
@@ -85,9 +80,7 @@ func TestBreakCheckReportsARunPatternThatMatchedNothing(t *testing.T) {
 func TestBreakCheckCallsABreakThatDoesNotCompileInconclusive(t *testing.T) {
 	dir, original := breakModule(t)
 	out, err := runBreakCheck(t, dir, `{"path":"calc.go","old":"return a + b","new":"return a +","run":"TestAdd"}`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.HasPrefix(out, "inconclusive") {
 		t.Fatalf("break_check with a break that does not compile = %q, want inconclusive, not caught", out)
 	}
@@ -118,17 +111,11 @@ func TestBreakCheckWithNativeRunners(t *testing.T) {
 			dir := t.TempDir()
 			for path, body := range map[string]string{tc.path: tc.source, tc.testPath: tc.test} {
 				full := filepath.Join(dir, path)
-				if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(full, []byte(body), 0600); err != nil {
-					t.Fatal(err)
-				}
+				must.OK(t, os.MkdirAll(filepath.Dir(full), 0700))
+				must.OK(t, os.WriteFile(full, []byte(body), 0600))
 			}
 			raw, err := json.Marshal(map[string]string{"path": tc.path, "runner": tc.runner, "old": "a + b", "new": "a - b", "run": tc.filter})
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			out, err := runBreakCheck(t, dir, string(raw))
 			if err != nil || !strings.HasPrefix(out, "caught:") {
 				t.Fatalf("expected caught, got %q (%v)", out, err)
@@ -143,9 +130,7 @@ func TestBreakCheckWithNativeRunners(t *testing.T) {
 func TestBreakCheckDoesNotCreditPreexistingFailures(t *testing.T) {
 	dir, source := breakModule(t)
 	bad := strings.Replace(string(source), "a + b", "a - b", 1)
-	if err := os.WriteFile(filepath.Join(dir, "calc.go"), []byte(bad), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "calc.go"), []byte(bad), 0600))
 	got, out := recordBreakCheck(t, dir, `{"path":"calc.go","old":"n * 2","new":"n * 3","run":"TestAdd"}`)
 	if got.Baseline != MutationFailed || got.Mutated != MutationNotRun || got.Restoration != RestorationNotNeeded || got.Final != MutationNotRun {
 		t.Fatalf("mutation = %+v, want only the failed baseline since no break was applied", got)
@@ -173,9 +158,7 @@ func recordBreakCheck(t *testing.T, dir, args string) (MutationResult, string) {
 func replaceBreakTest(t *testing.T, dir, onFailure string) {
 	t.Helper()
 	source := "package calc\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestAdd(t *testing.T) {\n\tif _, err := os.Stat(\"tripped\"); err == nil {\n\t\tt.Fatal(\"tripped\")\n\t}\n\tif Add(2, 3) != 5 {\n\t\t" + onFailure + "\n\t\tt.Fatal(\"wrong sum\")\n\t}\n}\n"
-	if err := os.WriteFile(filepath.Join(dir, "calc_test.go"), []byte(source), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "calc_test.go"), []byte(source), 0o600))
 }
 
 const breakAdd = `{"path":"calc.go","old":"return a + b","new":"return a - b","run":"TestAdd"}`
@@ -209,9 +192,7 @@ func TestProjectCheckRunsDeclaredBuildScripts(t *testing.T) {
 				t.Skip("native runner not installed")
 			}
 			root := t.TempDir()
-			if err := os.WriteFile(filepath.Join(root, tc.file), []byte(tc.body), 0600); err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, os.WriteFile(filepath.Join(root, tc.file), []byte(tc.body), 0600))
 			tool := projectCheckTool(workspace{root: root})
 			list, err := tool.Run(t.Context(), json.RawMessage(`{"kind":"list"}`))
 			if err != nil || !strings.Contains(list, tc.runner+"-test") {
@@ -231,12 +212,8 @@ func TestNestedVerificationNeedsTheWholeWorkspace(t *testing.T) {
 	}
 	root := t.TempDir()
 	for _, dir := range []string{"client", "server"} {
-		if err := os.Mkdir(filepath.Join(root, dir), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(root, dir, "one.test.cjs"), []byte("require('node:test')('sum',()=>{})"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.Mkdir(filepath.Join(root, dir), 0700))
+		must.OK(t, os.WriteFile(filepath.Join(root, dir, "one.test.cjs"), []byte("require('node:test')('sum',()=>{})"), 0600))
 	}
 	tool := projectCheckTool(workspace{root: root})
 	var slot checkSlot
@@ -251,9 +228,7 @@ func TestNestedVerificationNeedsTheWholeWorkspace(t *testing.T) {
 		t.Fatalf("full result %+v %v", slot.Result, err)
 	}
 	for dir, body := range map[string]string{"client": "require('node:test')('sum',()=>{throw 1})", "server": "require('node:test').skip('sum')"} {
-		if err := os.WriteFile(filepath.Join(root, dir, "one.test.cjs"), []byte(body), 0600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(root, dir, "one.test.cjs"), []byte(body), 0600))
 	}
 	if _, err := tool.Run(ctx, json.RawMessage(`{"kind":"test"}`)); err != nil || slot.Result.Status != projectcheck.StatusFailed || slot.Result.Failed != 1 {
 		t.Fatalf("failure hidden by a later empty suite: %+v %v", slot.Result, err)
@@ -262,9 +237,7 @@ func TestNestedVerificationNeedsTheWholeWorkspace(t *testing.T) {
 
 func TestBreakCheckRunsTheTestsOfTheFocusedRunner(t *testing.T) {
 	dir, original := breakModule(t)
-	if err := os.WriteFile(filepath.Join(dir, "Taskfile.yml"), []byte("tasks:\n  test:\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "Taskfile.yml"), []byte("tasks:\n  test:\n"), 0600))
 	tools := map[string]Tool{}
 	for _, tool := range builtinTools(workspace{root: dir}) {
 		tools[tool.Name] = tool
@@ -281,8 +254,8 @@ func TestBreakCheckRunsTheTestsOfTheFocusedRunner(t *testing.T) {
 
 func TestBreakCheckTakesTheRunnerOfTheFilesLanguage(t *testing.T) {
 	dir, original := breakModule(t)
-	testkit.Must(t, os.WriteFile(filepath.Join(dir, "Taskfile.yml"), []byte("tasks:\n  test:\n"), 0600))
-	testkit.Must(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("one\n"), 0600))
+	must.OK(t, os.WriteFile(filepath.Join(dir, "Taskfile.yml"), []byte("tasks:\n  test:\n"), 0600))
+	must.OK(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("one\n"), 0600))
 	for _, tool := range builtinTools(workspace{root: dir}) {
 		if tool.Name != BreakCheckToolName {
 			continue

@@ -12,15 +12,17 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 func TestCodeToolsDuringResearch(t *testing.T) {
 	e := newEnv(t)
-	must(t, os.WriteFile(filepath.Join(e.project, "go.mod"), []byte("module retrymod\n\ngo 1.22\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "go.mod"), []byte("module retrymod\n\ngo 1.22\n"), 0o600))
 	source := "package retry\n\nfunc Retry(n int) int { return backoff(n) }\n\nfunc backoff(n int) int { return n }\n"
-	must(t, os.WriteFile(filepath.Join(e.project, "retry.go"), []byte(source), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "retry.go"), []byte(source), 0o600))
 	e.fake.SetAllTools(append(e.fake.All(), coding.ToolGetSymbols, coding.ToolCodeSymbols, coding.ToolCodeDefinition, coding.ToolCodeCallers, coding.ToolCodeCallees, coding.ToolCodeImpact))
 	e.startResearch("Map the retry pipeline.")
 
@@ -31,43 +33,37 @@ func TestCodeToolsDuringResearch(t *testing.T) {
 	}
 
 	res, err := e.execute("get_symbols", `{"path":"retry.go"}`)
-	must(t, err)
+	must.OK(t, err)
 	if !strings.Contains(res.Text, "retry.go") || !strings.Contains(res.Text, "func Retry") || !strings.Contains(res.Text, "symbols shown") {
 		t.Fatalf("get_symbols = %q", res.Text)
 	}
 
 	res, err = e.execute("code_symbols", `{"query":"Retry"}`)
-	must(t, err)
+	must.OK(t, err)
 	if !strings.Contains(res.Text, "retry.go:") || !strings.Contains(res.Text, ".Retry") {
 		t.Fatalf("code_symbols = %q", res.Text)
 	}
 
 	res, err = e.execute("code_definition", `{"symbol":"retrymod.backoff"}`)
-	must(t, err)
-	if !strings.Contains(res.Text, "retry.go:5") {
-		t.Fatalf("code_definition = %q", res.Text)
-	}
+	must.OK(t, err)
+	must.Contain(t, res.Text, "retry.go:5")
 
 	res, err = e.execute("code_callers", `{"symbol":"backoff"}`)
-	must(t, err)
-	if !strings.Contains(res.Text, ".Retry") {
-		t.Fatalf("code_callers = %q", res.Text)
-	}
+	must.OK(t, err)
+	must.Contain(t, res.Text, ".Retry")
 
 	res, err = e.execute("code_callees", `{"symbol":"Retry","depth":2}`)
-	must(t, err)
-	if !strings.Contains(res.Text, ".backoff") {
-		t.Fatalf("code_callees = %q", res.Text)
-	}
+	must.OK(t, err)
+	must.Contain(t, res.Text, ".backoff")
 
 	res, err = e.execute("code_impact", `{"symbols":["retrymod.backoff"]}`)
-	must(t, err)
+	must.OK(t, err)
 	if !strings.Contains(res.Text, "affected decls=") || !strings.Contains(res.Text, ".Retry") {
 		t.Fatalf("code_impact = %q", res.Text)
 	}
 
 	res, err = e.execute("code_impact", `{"diff":true}`)
-	must(t, err)
+	must.OK(t, err)
 	if !strings.Contains(res.Text, "affected decls=") || !strings.Contains(res.Text, ".Retry") {
 		t.Fatalf("code_impact diff = %q", res.Text)
 	}
@@ -115,7 +111,7 @@ func callGetSymbols(t *testing.T, repo, args string) (string, error) {
 func TestGetSymbolsLimit(t *testing.T) {
 	repo := getSymbolsRepo(t)
 	text, err := callGetSymbols(t, repo, `{"path":"pkg/a.go","limit":2}`)
-	workerMust(t, err)
+	must.OK(t, err)
 	if !strings.Contains(text, "type Alpha") || !strings.Contains(text, "method Alpha.Apply") || strings.Contains(text, "type Beta") {
 		t.Fatalf("limit output = %q", text)
 	}
@@ -127,7 +123,7 @@ func TestGetSymbolsLimit(t *testing.T) {
 func TestGetSymbolsDirectory(t *testing.T) {
 	repo := getSymbolsRepo(t)
 	text, err := callGetSymbols(t, repo, `{"path":"."}`)
-	workerMust(t, err)
+	must.OK(t, err)
 	pkg := strings.Index(text, "pkg/a.go")
 	pkg2 := strings.Index(text, "pkg2/b.go")
 	if pkg < 0 || pkg2 < 0 || pkg > pkg2 {
@@ -137,7 +133,7 @@ func TestGetSymbolsDirectory(t *testing.T) {
 		t.Fatalf("directory footer = %q", text)
 	}
 	text, err = callGetSymbols(t, repo, `{"path":"pkg","query":"apply"}`)
-	workerMust(t, err)
+	must.OK(t, err)
 	if !strings.Contains(text, "method Alpha.Apply") || !strings.HasSuffix(text, "[1 of 1 symbols shown]") {
 		t.Fatalf("directory filter = %q", text)
 	}
@@ -155,7 +151,7 @@ func TestGetSymbolsRejects(t *testing.T) {
 		t.Fatalf("parent escape = %v", err)
 	}
 	outside := filepath.Join(t.TempDir(), "outside.go")
-	workerMust(t, os.WriteFile(outside, []byte("package outside\n"), 0o600))
+	must.OK(t, os.WriteFile(outside, []byte("package outside\n"), 0o600))
 	link := filepath.Join(repo, "link.go")
 	if err := os.Symlink(outside, link); err != nil {
 		if runtime.GOOS == "windows" {
@@ -201,8 +197,6 @@ func TestGetSymbolsHiddenPaths(t *testing.T) {
 		}
 	}
 	text, err := callGetSymbols(t, repo, `{"path":"."}`)
-	workerMust(t, err)
-	if !strings.Contains(text, "pkg/a.go") {
-		t.Fatalf("outline = %q", text)
-	}
+	must.OK(t, err)
+	must.Contain(t, text, "pkg/a.go")
 }

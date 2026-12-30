@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
@@ -33,9 +35,7 @@ func TestMarkdownVerdict(t *testing.T) {
 
 func passReviewed(t *testing.T, e *Engine, run string, files ...string) {
 	t.Helper()
-	if err := e.reviewPass(t.Context(), run, "Implement the step", files, &adapter.ToolResult{}, nil); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, e.reviewPass(t.Context(), run, "Implement the step", files, &adapter.ToolResult{}, nil))
 }
 
 func TestAPassReviewShowsOnlyWhatChangedSinceTheApprovedOne(t *testing.T) {
@@ -131,9 +131,7 @@ func TestAReviewRecordsWhatBecameOfTheFindingsBeforeIt(t *testing.T) {
 	writeFile(t, e.host.Cwd(), "README", "x\n3\n")
 	passReviewed(t, e, marker.ID, "README")
 	want := []string{"pass changes ", "pass approve withdrawn", "pass changes ", "pass changes repeated", "pass approve fixed"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("reviews = %q, want %q", got, want)
-	}
+	must.EqualSlices(t, got, want)
 }
 
 func TestPassReviewsAreSkippedOnlyWhileTheWholeChangeIsVerified(t *testing.T) {

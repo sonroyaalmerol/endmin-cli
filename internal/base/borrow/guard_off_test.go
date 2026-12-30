@@ -5,6 +5,8 @@ package borrow
 import (
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
@@ -17,9 +19,7 @@ func TestGuardDisabledIsFree(t *testing.T) {
 	allocs := testing.AllocsPerRun(100, func() {
 		Guard("params", data)()
 	})
-	if allocs != 0 {
-		t.Fatalf("Guard allocations = %v, want 0", allocs)
-	}
+	must.Equal(t, allocs, 0)
 	data[1] = 'b'
 	done()
 }

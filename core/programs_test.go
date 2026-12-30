@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/requests"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -35,14 +37,10 @@ func onlyBrew(t *testing.T, brew string) {
 	dir := t.TempDir()
 	for _, name := range []string{"sh", "bash", "cat", "chmod", "uname", "id", "tr", "sed", "grep"} {
 		if path, err := exec.LookPath(name); err == nil {
-			if err := os.Symlink(path, filepath.Join(dir, name)); err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, os.Symlink(path, filepath.Join(dir, name)))
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "brew"), []byte("#!/bin/sh\nd='"+dir+"'\n"+brew+"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "brew"), []byte("#!/bin/sh\nd='"+dir+"'\n"+brew+"\n"), 0o700))
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PATH", dir)
 }
@@ -67,17 +65,13 @@ func TestAnInstallThatNeedsAdministratorRightsIsAskedAbout(t *testing.T) {
 	f, o := screened(t, nil, requests.OptionWithout)
 	onlyBrew(t, `exit 1`)
 	dir := os.Getenv("PATH")
-	if err := os.Remove(filepath.Join(dir, "brew")); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Remove(filepath.Join(dir, "brew")))
 	manager, want := "apt-get", "apt-get install -y cargo"
 	if runtime.GOOS == "darwin" {
 		manager, want = "port", "port -N install cargo"
 	}
 	for _, name := range []string{manager, "sudo"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 1\n"), 0o700))
 	}
 	if err := f.host.programs.Get(t.Context(), "cargo"); err == nil {
 		t.Fatal("declined, and yet there")
@@ -118,9 +112,7 @@ func TestNobodyInstallsOnASharedServer(t *testing.T) {
 func TestACodingSessionNeedsNoGit(t *testing.T) {
 	f, o := screened(t, nil, requests.OptionWithout)
 	onlyBrew(t, `exit 1`)
-	if err := f.host.StartWith("what does this project do?", Attached{}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.StartWith("what does this project do?", Attached{}))
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the first turn")
 	if asked := o.asked(); len(asked) != 0 {
 		t.Fatalf("asked %q", asked)
@@ -158,9 +150,7 @@ func TestInstallationFailureUsesTechnicianAdviceOnce(t *testing.T) {
 func TestMissingSandboxRunnerReachesInstallerBeforeChildStarts(t *testing.T) {
 	root := t.TempDir()
 	ctx, err := sandbox.WithMode(t.Context(), root, "workspace-write")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var calls []string
 	ctx = base.WithProgramGetter(ctx, func(ctx context.Context, program string) error {
 		calls = append(calls, program)

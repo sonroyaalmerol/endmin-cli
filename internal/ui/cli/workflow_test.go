@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -44,19 +46,13 @@ func storeFixture(t *testing.T) (string, string, map[string]string) {
 	}
 	sort.Strings(names)
 	store, err := workflow.Open(agentDir, coding.Contracts())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	entries := make([]workflow.VFSEntry, 0, len(names))
 	for _, name := range names {
 		entries = append(entries, workflow.VFSEntry{Path: name, Data: []byte(files[name]), Mode: 0o640})
 	}
-	if err := store.FS.WriteTree(entries); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, store.FS.WriteTree(entries))
+	must.OK(t, store.Close())
 	return agentDir, workspace, files
 }
 
@@ -85,33 +81,23 @@ func readTree(t *testing.T, root string) map[string]treeFile {
 		out[filepath.ToSlash(rel)] = treeFile{data: string(data), mode: info.Mode().Perm()}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return out
 }
 
 func TestWorkflowExportMatchesStoredTree(t *testing.T) {
 	agentDir, workspace, files := storeFixture(t)
 	store, err := workflow.Open(agentDir, coding.Contracts())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, store.Close())
 
 	out := t.TempDir()
-	if err := Workflow([]string{"export", "--all", "--agent-dir", agentDir, out}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, Workflow([]string{"export", "--all", "--agent-dir", agentDir, out}))
 	runs := filepath.Join(workspace, "runs")
 	want := make(map[string]treeFile)
 	for path, body := range files {
 		rel, err := filepath.Rel(runs, path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if strings.HasPrefix(rel, "..") {
 			continue
 		}
@@ -138,15 +124,11 @@ func TestWorkflowExportMatchesStoredTree(t *testing.T) {
 func TestWorkflowExportSingleRunAndOverwriteRefusal(t *testing.T) {
 	agentDir, _, _ := storeFixture(t)
 	out := t.TempDir()
-	if err := Workflow([]string{"export", "--agent-dir", agentDir, "run-abc123", out}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, Workflow([]string{"export", "--agent-dir", agentDir, "run-abc123", out}))
 	if _, err := os.Stat(filepath.Join(out, "runs", "run-abc123", "task.md")); err != nil {
 		t.Fatal(err)
 	}
-	if err := Workflow([]string{"export", "--agent-dir", agentDir, "runs/run-abc123", t.TempDir()}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, Workflow([]string{"export", "--agent-dir", agentDir, "runs/run-abc123", t.TempDir()}))
 	err := Workflow([]string{"export", "--agent-dir", agentDir, "run-abc123", out})
 	if err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
 		t.Fatalf("second export = %v, want an overwrite refusal", err)
@@ -159,9 +141,7 @@ func TestWorkflowExportSingleRunAndOverwriteRefusal(t *testing.T) {
 func TestWorkflowLsAndCat(t *testing.T) {
 	agentDir, workspace, files := storeFixture(t)
 	store, err := workflow.Open(agentDir, coding.Contracts())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	defer func() {
 		if err := store.Close(); err != nil {
 			t.Errorf("close store: %v", err)
@@ -170,35 +150,23 @@ func TestWorkflowLsAndCat(t *testing.T) {
 	runDir := filepath.Join(workspace, "runs", "run-abc123")
 
 	listing, err := listVirtual(store, "runs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if listing != "run-abc123/\n" {
-		t.Fatalf("ls runs = %q", listing)
-	}
+	must.OK(t, err)
+	must.Equal(t, listing, "run-abc123/\n")
 	listing, err = listVirtual(store, runDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, name := range []string{".run\n", "01_research/\n", "cwd.txt\n", "task.md\n"} {
 		if !strings.Contains(listing, name) {
 			t.Fatalf("ls %s = %q, missing %q", runDir, listing, name)
 		}
 	}
 	fileListing, err := listVirtual(store, filepath.Join(runDir, "task.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fileListing != "runs/run-abc123/task.md\n" {
-		t.Fatalf("ls task.md = %q", fileListing)
-	}
+	must.OK(t, err)
+	must.Equal(t, fileListing, "runs/run-abc123/task.md\n")
 
 	absolute := filepath.Join(runDir, "task.md")
 	for _, raw := range []string{absolute, "runs/run-abc123/task.md"} {
 		data, err := catVirtual(store, raw)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if string(data) != files[absolute] {
 			t.Fatalf("cat %q = %q, want %q", raw, data, files[absolute])
 		}
@@ -236,41 +204,29 @@ func TestWorkflowInvalidArguments(t *testing.T) {
 func captureWorkflowStdout(t *testing.T, fn func() error) (string, error) {
 	t.Helper()
 	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	old := os.Stdout
 	os.Stdout = w
 	runErr := fn()
 	os.Stdout = old
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, w.Close())
 	data, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := r.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, r.Close())
 	return string(data), runErr
 }
 
 func writeManifest(t *testing.T, dir, name, body string) string {
 	t.Helper()
 	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, []byte(body), 0o644))
 	return path
 }
 
 func writeProjectMCPManifest(t *testing.T) (string, string) {
 	t.Helper()
 	project := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(project, ".endmin"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Join(project, ".endmin"), 0o755))
 	writeManifest(t, filepath.Join(project, ".endmin"), "mcp.yaml", "mcpServers:\n  project-srv:\n    command: project-mcp\n")
 	path := writeManifest(t, project, "flow.workflow.yaml", plainWorkflow("mcp-flow", "'mcp:project-srv:run'"))
 	return project, path
@@ -365,20 +321,12 @@ func TestResolveAgentDirMatchesCoreDefault(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
 	t.Setenv("ENDMIN_DIR", dir)
 	want, err := core.DefaultAgentDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want, err = filepath.Abs(want)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	got, err := AgentDir("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != want {
-		t.Fatalf("AgentDir() = %q, want %q", got, want)
-	}
+	must.OK(t, err)
+	must.Equal(t, got, want)
 	if err := withWorkflowStore("", func(store workflow.Store) error {
 		if store.AgentDir != want {
 			t.Errorf("store agent dir = %q, want %q", store.AgentDir, want)
@@ -389,9 +337,7 @@ func TestResolveAgentDirMatchesCoreDefault(t *testing.T) {
 	}
 	flagDir := filepath.Join(t.TempDir(), "flag")
 	got, err = AgentDir(flagDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if got != flagDir {
 		t.Fatalf("AgentDir(%q) = %q", flagDir, got)
 	}

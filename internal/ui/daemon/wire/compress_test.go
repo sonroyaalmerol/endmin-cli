@@ -4,6 +4,8 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestACompressedLinkDeliversEachFlushAtOnce(t *testing.T) {
@@ -25,15 +27,11 @@ func TestACompressedLinkDeliversEachFlushAtOnce(t *testing.T) {
 	}()
 	for i := uint64(1); i <= 3; i++ {
 		data, err := Marshal(Frame{ID: i, Method: "ping"})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if _, err := left.Write(data); err != nil {
 			t.Fatal(err)
 		}
-		if err := left.(Flusher).Flush(); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, left.(Flusher).Flush())
 		select {
 		case frame := <-got:
 			if frame.ID != i {

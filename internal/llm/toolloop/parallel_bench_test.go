@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 )
@@ -29,14 +31,10 @@ func benchConn(b *testing.B) *mcp.Conn {
 	b.Helper()
 	root := b.TempDir()
 	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
-		if err := os.WriteFile(filepath.Join(root, name), []byte(strings.Repeat("a line of source\n", 1000)), 0o600); err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, os.WriteFile(filepath.Join(root, name), []byte(strings.Repeat("a line of source\n", 1000)), 0o600))
 	}
 	tools, err := toolloop.WorkspaceTools(root)
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	handler := workspaceHandler{map[string]toolloop.Tool{}}
 	for _, tool := range tools {
 		handler.tools[tool.Name] = tool
@@ -47,9 +45,7 @@ func benchConn(b *testing.B) *mcp.Conn {
 	serving.Go(func() { _ = mcp.Serve(b.Context(), inR, outW, handler, mcp.ServerInfo{}) })
 	conn := mcp.NewConn(outR, inW, mcp.ServerInfo{})
 	b.Cleanup(func() { _ = conn.Close(); serving.Wait() })
-	if err := conn.Initialize(b.Context()); err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, conn.Initialize(b.Context()))
 	return conn
 }
 

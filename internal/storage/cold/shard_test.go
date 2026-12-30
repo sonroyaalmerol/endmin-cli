@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/cold"
 )
 
@@ -14,17 +16,11 @@ func cosine(t *testing.T, stored, query []float32) float64 {
 	t.Helper()
 	dir := t.TempDir()
 	name, err := cold.WriteVectorShard(dir, [][]float32{stored})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	shard, err := cold.LoadVectorShard(dir, name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	got, err := shard.Cosine(query, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return got
 }
 
@@ -48,12 +44,8 @@ func TestRecallRanksAcrossShardsUpToTheLimit(t *testing.T) {
 	f := recallFixture(t)
 	vectors := embedder{"near": {1, 0}, "far": {0, 1}, "unmatched": {1, 0}}
 	recall := cold.NewRecall(f.db, f.dir, vectors)
-	if err := recall.Index(t.Context(), []string{document("words").String()}, []string{"far"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := recall.Index(t.Context(), []string{document("vector").String()}, []string{"near"}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, recall.Index(t.Context(), []string{document("words").String()}, []string{"far"}))
+	must.OK(t, recall.Index(t.Context(), []string{document("vector").String()}, []string{"near"}))
 
 	hits, err := recall.Search(t.Context(), "unmatched", 1)
 

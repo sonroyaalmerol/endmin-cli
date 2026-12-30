@@ -6,6 +6,8 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/ignore"
 )
 
@@ -197,12 +199,8 @@ func TestMatcherConformance(t *testing.T) {
 			sort.Strings(paths)
 			for _, path := range paths {
 				full := filepath.Join(root, filepath.FromSlash(path))
-				if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(full, []byte(item.files[path]), 0o644); err != nil {
-					t.Fatal(err)
-				}
+				must.OK(t, os.MkdirAll(filepath.Dir(full), 0o755))
+				must.OK(t, os.WriteFile(full, []byte(item.files[path]), 0o644))
 			}
 			matcher := ignore.New(root)
 			for _, want := range item.checks {

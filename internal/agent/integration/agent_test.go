@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"log/slog"
 	"slices"
@@ -14,6 +13,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
@@ -104,7 +106,7 @@ func (f *fakeCompleter) Complete(ctx context.Context, req llm.ChatRequest) (llm.
 	if hook != nil {
 		return hook(ctx, req, n)
 	}
-	return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
+	return answered("ok"), nil
 }
 
 func (f *fakeCompleter) Requests() []llm.ChatRequest {
@@ -175,6 +177,52 @@ func pipeDial(handler mcp.Handler) func(ctx context.Context, server acp.McpServe
 	}
 }
 
+type completion = func(context.Context, llm.ChatRequest, int) (llm.ChatResponse, error)
+
+// inTurn answers each request with the next response, and the last from then on.
+func inTurn(responses ...llm.ChatResponse) completion {
+	return func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		return responses[min(n, len(responses))-1], nil
+	}
+}
+
+func answered(text string) llm.ChatResponse {
+	return llm.ChatResponse{Content: text, FinishReason: "stop"}
+}
+
+func calling(calls ...llm.ToolCall) llm.ChatResponse {
+	return llm.ChatResponse{ToolCalls: calls, FinishReason: "tool_calls"}
+}
+
+func returning(text string) func(context.Context, string, json.RawMessage) (mcp.Result, error) {
+	return func(context.Context, string, json.RawMessage) (mcp.Result, error) { return mcp.Result{Text: text}, nil }
+}
+
+func plainSession(t *testing.T, rt *agent.Runtime) *agent.Session {
+	t.Helper()
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
+	must.OK(t, err)
+	return session
+}
+
+// toolSession has the tools of the workflow server.
+func toolSession(t *testing.T, rt *agent.Runtime) *agent.Session {
+	t.Helper()
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	must.OK(t, err)
+	return session
+}
+
+// ask prompts the session and expects its turn to end.
+func ask(t *testing.T, session *agent.Session, text string) {
+	t.Helper()
+	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(text)})
+	must.OK(t, err)
+	if stop != acp.StopEndTurn {
+		t.Fatalf("stop = %q, want end_turn", stop)
+	}
+}
+
 func apiagentNewRuntime(t *testing.T, opts agent.APIOptions, handler mcp.Handler) *agent.Runtime {
 	t.Helper()
 	if opts.Client == nil {
@@ -193,9 +241,7 @@ func apiagentNewRuntime(t *testing.T, opts agent.APIOptions, handler mcp.Handler
 		Starter: agent.APIStarter(opts),
 		Logger:  opts.Logger,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -223,9 +269,7 @@ func drain(sub *agent.Subscription) []agent.Event {
 
 func assertBridgeShape(t *testing.T, call acp.ToolCallUpdate) {
 	t.Helper()
-	if call.Title != "mcp_workflow_read" {
-		t.Fatalf("title = %q, want mcp_workflow_read", call.Title)
-	}
+	must.Equal(t, call.Title, "mcp_workflow_read")
 	if call.Kind != acp.ToolKindRead {
 		t.Fatalf("kind = %q, want read", call.Kind)
 	}
@@ -239,38 +283,19 @@ func assertBridgeShape(t *testing.T, call acp.ToolCallUpdate) {
 }
 
 func TestPromptUsesSystemPromptToolsAndMCP(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
-		if n == 1 {
-			return llm.ChatResponse{
-				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: "read", Arguments: `{"path":"a.go"}`}},
-				FinishReason: "tool_calls",
-			}, nil
-		}
-		return llm.ChatResponse{Content: "finished", FinishReason: "stop"}, nil
-	}}
-	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
-		return mcp.Result{Text: "file contents"}, nil
-	}}
+	comp := &fakeCompleter{hook: inTurn(calling(llm.ToolCall{ID: "call-1", Name: "read", Arguments: `{"path":"a.go"}`}), answered("finished"))}
+	handler := &fakeMCP{tools: testTools(), hook: returning("file contents")}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, Logger: logger}, handler)
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), SystemPrompt: prompt.Content("be brief"), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("do it")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stop != acp.StopEndTurn {
-		t.Fatalf("stop = %q, want end_turn", stop)
-	}
+	must.OK(t, err)
+	ask(t, session, "do it")
 	requests := comp.Requests()
-	if len(requests) != 2 {
-		t.Fatalf("requests = %d, want 2", len(requests))
-	}
+	must.Equal(t, len(requests), 2)
 	first := requests[0]
 	if len(first.Messages) == 0 || first.Messages[0].Role != "system" || first.Messages[0].Content != "be brief" {
 		t.Fatalf("first message = %+v", first.Messages)
@@ -287,9 +312,7 @@ func TestPromptUsesSystemPromptToolsAndMCP(t *testing.T) {
 	if calls := handler.Calls(); len(calls) != 1 || calls[0] != "read" {
 		t.Fatalf("mcp calls = %v", calls)
 	}
-	if got := session.LastAssistantText(); got != "finished" {
-		t.Fatalf("assistant text = %q", got)
-	}
+	must.Equal(t, session.LastAssistantText(), "finished")
 	events := drain(sub)
 	started, updated := false, false
 	for _, event := range events {
@@ -332,28 +355,14 @@ func TestPromptUsesSystemPromptToolsAndMCP(t *testing.T) {
 }
 
 func TestARunToolCallIsShownUnderTheNameOfTheToolItRuns(t *testing.T) {
-	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
-		if n == 1 {
-			return llm.ChatResponse{
-				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: mcp.RunToolName, Arguments: `{"name":"read","arguments":{"path":"a.go"}}`}},
-				FinishReason: "tool_calls",
-			}, nil
-		}
-		return llm.ChatResponse{Content: "finished", FinishReason: "stop"}, nil
-	}}
-	handler := &fakeMCP{tools: []mcp.Tool{{Name: mcp.RunToolName, InputSchema: json.RawMessage(`{"type":"object"}`)}}, hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
-		return mcp.Result{Text: "file contents"}, nil
-	}}
+	t.Parallel()
+	comp := &fakeCompleter{hook: inTurn(calling(llm.ToolCall{ID: "call-1", Name: mcp.RunToolName, Arguments: `{"name":"read","arguments":{"path":"a.go"}}`}), answered("finished"))}
+	handler := &fakeMCP{tools: []mcp.Tool{{Name: mcp.RunToolName, InputSchema: json.RawMessage(`{"type":"object"}`)}}, hook: returning("file contents")}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, handler)
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("do it")}); err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
+	ask(t, session, "do it")
 	var shown []acp.ToolCallUpdate
 	for _, event := range drain(sub) {
 		if call, ok := event.Data.(acp.ToolCallUpdate); ok && event.Type == agent.EventToolCall {
@@ -370,27 +379,17 @@ func TestARunToolCallIsShownUnderTheNameOfTheToolItRuns(t *testing.T) {
 }
 
 func TestPromptCancelDuringToolCall(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	var once sync.Once
-	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
-		if n == 1 {
-			return llm.ChatResponse{
-				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: "read", Arguments: `{}`}},
-				FinishReason: "tool_calls",
-			}, nil
-		}
-		return llm.ChatResponse{Content: "recovered", FinishReason: "stop"}, nil
-	}}
+	comp := &fakeCompleter{hook: inTurn(calling(llm.ToolCall{ID: "call-1", Name: "read", Arguments: `{}`}), llm.ChatResponse{Content: "recovered", FinishReason: "stop"})}
 	handler := &fakeMCP{tools: testTools(), hook: func(ctx context.Context, _ string, _ json.RawMessage) (mcp.Result, error) {
 		once.Do(func() { close(started) })
 		<-ctx.Done()
 		return mcp.Result{}, ctx.Err()
 	}}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, MaxTurns: 4}, handler)
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
 	type outcome struct {
 		stop acp.StopReason
 		err  error
@@ -407,9 +406,7 @@ func TestPromptCancelDuringToolCall(t *testing.T) {
 	case <-startTimer.C:
 		t.Fatal("the tool call never started")
 	}
-	if err := session.Cancel(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, session.Cancel(t.Context()))
 	resultTimer := time.NewTimer(30 * time.Second)
 	defer resultTimer.Stop()
 	select {
@@ -423,17 +420,9 @@ func TestPromptCancelDuringToolCall(t *testing.T) {
 	case <-resultTimer.C:
 		t.Fatal("the prompt did not return")
 	}
-	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("again")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stop != acp.StopEndTurn {
-		t.Fatalf("stop = %q, want end_turn", stop)
-	}
+	ask(t, session, "again")
 	requests := comp.Requests()
-	if len(requests) != 2 {
-		t.Fatalf("requests = %d, want 2", len(requests))
-	}
+	must.Equal(t, len(requests), 2)
 	var cancelled bool
 	var pending string
 	for _, message := range requests[1].Messages {
@@ -450,38 +439,20 @@ func TestPromptCancelDuringToolCall(t *testing.T) {
 }
 
 func TestUnknownToolEmitsNoToolEvents(t *testing.T) {
-	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
-		if n == 1 {
-			return llm.ChatResponse{
-				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: "missing", Arguments: `{}`}},
-				FinishReason: "tool_calls",
-			}, nil
-		}
-		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
-	}}
+	t.Parallel()
+	comp := &fakeCompleter{hook: inTurn(calling(llm.ToolCall{ID: "call-1", Name: "missing", Arguments: `{}`}), answered("done"))}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stop != acp.StopEndTurn {
-		t.Fatalf("stop = %q, want end_turn", stop)
-	}
+	session := toolSession(t, rt)
+	ask(t, session, "go")
 	for _, event := range drain(sub) {
 		if event.Type == agent.EventToolCall || event.Type == agent.EventToolCallUpdate {
 			t.Fatalf("unexpected tool event: %+v", event)
 		}
 	}
 	requests := comp.Requests()
-	if len(requests) != 2 {
-		t.Fatalf("requests = %d, want 2", len(requests))
-	}
+	must.Equal(t, len(requests), 2)
 	second := requests[1]
 	last := second.Messages[len(second.Messages)-1]
 	var minted string
@@ -499,58 +470,38 @@ func TestUnknownToolEmitsNoToolEvents(t *testing.T) {
 }
 
 func TestSetModelAndEffortReachTheRequest(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
+	ask(t, session, "go")
 	requests := comp.Requests()
-	if len(requests) != 1 {
-		t.Fatalf("requests = %d", len(requests))
-	}
+	must.Equal(t, len(requests), 1)
 	if requests[0].ReasoningEffort != "" {
 		t.Fatalf("reasoning effort before set = %q, want empty", requests[0].ReasoningEffort)
 	}
-	if err := session.SetModel(t.Context(), "zai/glm-5"); err != nil {
-		t.Fatal(err)
-	}
-	if err := session.SetEffort(t.Context(), "high"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("again")}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, session.SetModel(t.Context(), "zai/glm-5"))
+	must.OK(t, session.SetEffort(t.Context(), "high"))
+	ask(t, session, "again")
 	requests = comp.Requests()
-	if len(requests) != 2 {
-		t.Fatalf("requests = %d", len(requests))
-	}
+	must.Equal(t, len(requests), 2)
 	second := requests[1]
 	if second.Provider != "zai" || second.Model != "glm-5" {
 		t.Fatalf("provider/model = %q/%q", second.Provider, second.Model)
 	}
-	if second.ReasoningEffort != "high" {
-		t.Fatalf("reasoning effort = %q", second.ReasoningEffort)
-	}
+	must.Equal(t, second.ReasoningEffort, "high")
 }
 
 func TestPromptSkipsUsageUpdateWhenEmpty(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
-		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
+		return answered("ok"), nil
 	}}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
+	ask(t, session, "go")
 	for _, event := range drain(sub) {
 		if event.Type == agent.EventUsage {
 			t.Fatalf("unexpected usage event: %+v", event.Data)
@@ -559,21 +510,14 @@ func TestPromptSkipsUsageUpdateWhenEmpty(t *testing.T) {
 }
 
 func TestPromptStopsAtMaxTurns(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
-		return llm.ChatResponse{
-			ToolCalls:    []llm.ToolCall{{ID: "call-" + string(rune('0'+n)), Name: "read", Arguments: `{}`}},
-			FinishReason: "tool_calls",
-		}, nil
+		return calling(llm.ToolCall{ID: "call-" + string(rune('0'+n)), Name: "read", Arguments: `{}`}), nil
 	}}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, MaxTurns: 2}, &fakeMCP{tools: testTools()})
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
 	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if stop != acp.StopMaxTurnRequests {
 		t.Fatalf("stop = %q, want max_turn_requests", stop)
 	}
@@ -583,21 +527,14 @@ func TestPromptStopsAtMaxTurns(t *testing.T) {
 }
 
 func TestPromptStopsWhenOneCallRepeats(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
-		return llm.ChatResponse{
-			ToolCalls:    []llm.ToolCall{{ID: fmt.Sprintf("call-%d", n), Name: "read", Arguments: `{}`}},
-			FinishReason: "tool_calls",
-		}, nil
+		return calling(llm.ToolCall{ID: fmt.Sprintf("call-%d", n), Name: "read", Arguments: `{}`}), nil
 	}}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
 	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if stop != acp.StopMaxTurnRequests {
 		t.Fatalf("stop = %q, want max_turn_requests", stop)
 	}
@@ -615,30 +552,21 @@ func TestPromptStopsWhenOneCallRepeats(t *testing.T) {
 }
 
 func TestPromptIgnoresRepeatedWaitOnlyTurns(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{toolloop.WaitUntilToolName, "ops_wait", "worker_wait"} {
 		t.Run(name, func(t *testing.T) {
 			tools := append(testTools(), mcp.Tool{Name: name, Description: "Wait", InputSchema: json.RawMessage(`{"type":"object"}`)})
 			comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 				if n <= 3 {
-					return llm.ChatResponse{
-						ToolCalls:    []llm.ToolCall{{ID: fmt.Sprintf("call-%d", n), Name: name, Arguments: `{"seconds":1}`}},
-						FinishReason: "tool_calls",
-					}, nil
+					return calling(llm.ToolCall{ID: fmt.Sprintf("call-%d", n), Name: name, Arguments: `{"seconds":1}`}), nil
 				}
-				return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+				return answered("done"), nil
 			}}
-			handler := &fakeMCP{tools: tools, hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
-				return mcp.Result{Text: "timed out"}, nil
-			}}
+			handler := &fakeMCP{tools: tools, hook: returning("timed out")}
 			rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, handler)
-			session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			session := toolSession(t, rt)
 			stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			if stop != acp.StopEndTurn {
 				t.Fatalf("stop = %q, want end_turn after repeated wait-only turns", stop)
 			}
@@ -657,43 +585,25 @@ func TestPromptIgnoresRepeatedWaitOnlyTurns(t *testing.T) {
 }
 
 func TestPromptCompactionClearsTheStallTrail(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		switch n {
 		case 1:
-			return llm.ChatResponse{
-				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: "read", Arguments: `{"path":"a.go"}`}},
-				FinishReason: "tool_calls",
-			}, nil
+			return calling(llm.ToolCall{ID: "call-1", Name: "read", Arguments: `{"path":"a.go"}`}), nil
 		case 2:
-			return llm.ChatResponse{
-				ToolCalls:    []llm.ToolCall{{ID: "call-2", Name: "read", Arguments: `{"path":"a.go"}`}},
-				FinishReason: "tool_calls",
-			}, nil
+			return calling(llm.ToolCall{ID: "call-2", Name: "read", Arguments: `{"path":"a.go"}`}), nil
 		}
-		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+		return answered("done"), nil
 	}}
-	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
-		return mcp.Result{Text: strings.Repeat("x", 4000)}, nil
-	}}
+	handler := &fakeMCP{tools: testTools(), hook: returning(strings.Repeat("x", 4000))}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 400 }}, handler)
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stop != acp.StopEndTurn {
-		t.Fatalf("stop = %q, want end_turn", stop)
-	}
+	session := toolSession(t, rt)
+	ask(t, session, "go")
 	if got := session.CompactionGen(); got == 0 {
 		t.Fatal("precondition failed: no compaction happened, so the test cannot tell whether a repeat survived it")
 	}
 	requests := comp.Requests()
-	if len(requests) != 3 {
-		t.Fatalf("requests = %d, want 3", len(requests))
-	}
+	must.Equal(t, len(requests), 3)
 	body, _ := json.Marshal(requests[2].Messages)
 	if strings.Contains(string(body), toolloop.StallNotice) {
 		t.Fatal("the repeat after compaction sent a stall notice; the cleared trail must treat the call as fresh")
@@ -701,6 +611,7 @@ func TestPromptCompactionClearsTheStallTrail(t *testing.T) {
 }
 
 func TestPromptFreshCallResetsStaleTurns(t *testing.T) {
+	t.Parallel()
 	calls := []llm.ToolCall{
 		{ID: "1", Name: "read", Arguments: `{"path":"a.go"}`},
 		{ID: "2", Name: "read", Arguments: `{"path":"a.go"}`},
@@ -711,24 +622,17 @@ func TestPromptFreshCallResetsStaleTurns(t *testing.T) {
 		if n <= len(calls) {
 			return llm.ChatResponse{ToolCalls: []llm.ToolCall{calls[n-1]}, FinishReason: "tool_calls"}, nil
 		}
-		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+		return answered("done"), nil
 	}}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
 	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if stop != acp.StopEndTurn {
 		t.Fatalf("stop = %q, want end_turn after a fresh call reset the stale count", stop)
 	}
 	requests := comp.Requests()
-	if len(requests) != len(calls)+1 {
-		t.Fatalf("requests = %d, want %d", len(requests), len(calls)+1)
-	}
+	must.Equal(t, len(requests), len(calls)+1)
 	body, _ := json.Marshal(requests[len(calls)].Messages)
 	if got := strings.Count(string(body), toolloop.StallNotice); got != 2 {
 		t.Fatalf("stall notices = %d, want 2: one per stale turn around the fresh call", got)
@@ -736,6 +640,7 @@ func TestPromptFreshCallResetsStaleTurns(t *testing.T) {
 }
 
 func TestPromptCutCallsCountTowardsAStall(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		if n <= 10 {
 			return llm.ChatResponse{
@@ -743,17 +648,12 @@ func TestPromptCutCallsCountTowardsAStall(t *testing.T) {
 				FinishReason: "length",
 			}, nil
 		}
-		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+		return answered("done"), nil
 	}}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
 	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if stop != acp.StopMaxTurnRequests {
 		t.Fatalf("stop = %q, want max_turn_requests when a cut call repeats", stop)
 	}
@@ -763,6 +663,7 @@ func TestPromptCutCallsCountTowardsAStall(t *testing.T) {
 }
 
 func TestPromptCutWaitCallsCountTowardsAStall(t *testing.T) {
+	t.Parallel()
 	tools := append(testTools(), mcp.Tool{Name: "worker_wait", Description: "Wait", InputSchema: json.RawMessage(`{"type":"object"}`)})
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		if n <= 10 {
@@ -771,17 +672,12 @@ func TestPromptCutWaitCallsCountTowardsAStall(t *testing.T) {
 				FinishReason: "length",
 			}, nil
 		}
-		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+		return answered("done"), nil
 	}}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: tools})
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
 	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if stop != acp.StopMaxTurnRequests {
 		t.Fatalf("stop = %q, want max_turn_requests when a cut wait call repeats", stop)
 	}
@@ -791,14 +687,12 @@ func TestPromptCutWaitCallsCountTowardsAStall(t *testing.T) {
 }
 
 func TestPromptSteeringResetsTheStallTrail(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		if n <= 4 {
-			return llm.ChatResponse{
-				ToolCalls:    []llm.ToolCall{{ID: fmt.Sprintf("call-%d", n), Name: "read", Arguments: `{"path":"a.go"}`}},
-				FinishReason: "tool_calls",
-			}, nil
+			return calling(llm.ToolCall{ID: fmt.Sprintf("call-%d", n), Name: "read", Arguments: `{"path":"a.go"}`}), nil
 		}
-		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+		return answered("done"), nil
 	}}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
 	var mu sync.Mutex
@@ -812,21 +706,14 @@ func TestPromptSteeringResetsTheStallTrail(t *testing.T) {
 		}
 		return nil
 	})
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
 	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if stop != acp.StopEndTurn {
 		t.Fatalf("stop = %q, want end_turn after steering reset the stall trail", stop)
 	}
 	requests := comp.Requests()
-	if len(requests) != 5 {
-		t.Fatalf("requests = %d, want 5", len(requests))
-	}
+	must.Equal(t, len(requests), 5)
 	body, _ := json.Marshal(requests[3].Messages)
 	if !strings.Contains(string(body), "steer now") {
 		t.Fatal("the steering message is missing from the request after it arrived")
@@ -834,25 +721,18 @@ func TestPromptSteeringResetsTheStallTrail(t *testing.T) {
 }
 
 func TestPromptAllowsTwoHundredDistinctCalls(t *testing.T) {
+	t.Parallel()
 	const calls = 200
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		if n <= calls {
-			return llm.ChatResponse{
-				ToolCalls:    []llm.ToolCall{{ID: fmt.Sprintf("call-%d", n), Name: "read", Arguments: fmt.Sprintf(`{"path":"p%d"}`, n)}},
-				FinishReason: "tool_calls",
-			}, nil
+			return calling(llm.ToolCall{ID: fmt.Sprintf("call-%d", n), Name: "read", Arguments: fmt.Sprintf(`{"path":"p%d"}`, n)}), nil
 		}
-		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+		return answered("done"), nil
 	}}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
 	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if stop != acp.StopEndTurn {
 		t.Fatalf("stop = %q, want end_turn after %d distinct calls", stop, calls)
 	}
@@ -862,6 +742,7 @@ func TestPromptAllowsTwoHundredDistinctCalls(t *testing.T) {
 }
 
 func TestNewSessionFailsWhenMCPDialFails(t *testing.T) {
+	t.Parallel()
 	opts := agent.APIOptions{
 		Client: &fakeCompleter{},
 		Dial: func(context.Context, acp.McpServer, string) (io.ReadCloser, io.WriteCloser, func() error, error) {
@@ -879,6 +760,7 @@ func TestNewSessionFailsWhenMCPDialFails(t *testing.T) {
 }
 
 func TestPromptUsageUpdateCarriesContextWindow(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
 		return llm.ChatResponse{
 			Content:      "ok",
@@ -897,10 +779,7 @@ func TestPromptUsageUpdateCarriesContextWindow(t *testing.T) {
 	}, &fakeMCP{tools: testTools()})
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
 	sizes := func() []int64 {
 		t.Helper()
 		var out []int64
@@ -916,18 +795,12 @@ func TestPromptUsageUpdateCarriesContextWindow(t *testing.T) {
 		}
 		return out
 	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
-		t.Fatal(err)
-	}
+	ask(t, session, "go")
 	if got := sizes(); !slices.Equal(got, []int64{200000}) {
 		t.Fatalf("usage sizes = %v, want the configured context window", got)
 	}
-	if err := session.SetModel(t.Context(), "zai/glm-5"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("again")}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, session.SetModel(t.Context(), "zai/glm-5"))
+	ask(t, session, "again")
 	// An unknown window falls back to the assumed default so the gauge and the
 	// compaction watermark still work.
 	if got := sizes(); !slices.Equal(got, []int64{defaultContextWindow}) {
@@ -948,13 +821,9 @@ func toolResults(request llm.ChatRequest) []string {
 // TestReadsOfOneTurnOverlap has every read wait for the other, and cancels
 // nothing: the results still come back in the order of the calls.
 func TestReadsOfOneTurnOverlap(t *testing.T) {
+	t.Parallel()
 	calls := []llm.ToolCall{{ID: "1", Name: "read", Arguments: `{"path":"a"}`}, {ID: "2", Name: "read", Arguments: `{"path":"b"}`}}
-	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
-		if n == 1 {
-			return llm.ChatResponse{ToolCalls: calls, FinishReason: "tool_calls"}, nil
-		}
-		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
-	}}
+	comp := &fakeCompleter{hook: inTurn(llm.ChatResponse{ToolCalls: calls, FinishReason: "tool_calls"}, answered("done"))}
 	met := make(chan struct{})
 	handler := &readers{fakeMCP{tools: testTools(), hook: func(ctx context.Context, _ string, args json.RawMessage) (mcp.Result, error) {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -968,13 +837,8 @@ func TestReadsOfOneTurnOverlap(t *testing.T) {
 		return mcp.Result{Text: string(args)}, nil
 	}}}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, handler)
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("read both")}); err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
+	ask(t, session, "read both")
 	if got := toolResults(comp.Requests()[1]); !slices.Equal(got, []string{`{"path":"a"}`, `{"path":"b"}`}) {
 		t.Fatalf("results = %q", got)
 	}
@@ -985,12 +849,8 @@ type readers struct{ fakeMCP }
 func (*readers) Parallel(string) bool { return true }
 
 func TestCancelKeepsTheReadThatFinished(t *testing.T) {
-	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
-		if n == 1 {
-			return llm.ChatResponse{ToolCalls: []llm.ToolCall{{ID: "1", Name: "read", Arguments: `{"path":"fast"}`}, {ID: "2", Name: "read", Arguments: `{"path":"slow"}`}}, FinishReason: "tool_calls"}, nil
-		}
-		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
-	}}
+	t.Parallel()
+	comp := &fakeCompleter{hook: inTurn(llm.ChatResponse{ToolCalls: []llm.ToolCall{{ID: "1", Name: "read", Arguments: `{"path":"fast"}`}, {ID: "2", Name: "read", Arguments: `{"path":"slow"}`}}, FinishReason: "tool_calls"}, answered("done"))}
 	handler := &readers{fakeMCP{tools: testTools(), hook: func(ctx context.Context, _ string, args json.RawMessage) (mcp.Result, error) {
 		if strings.Contains(string(args), "fast") {
 			return mcp.Result{Text: "fast result"}, nil
@@ -1001,10 +861,7 @@ func TestCancelKeepsTheReadThatFinished(t *testing.T) {
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, handler)
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
 	var watching sync.WaitGroup
 	watching.Go(func() {
 		for event := range sub.Events() {
@@ -1021,40 +878,22 @@ func TestCancelKeepsTheReadThatFinished(t *testing.T) {
 		t.Fatalf("stop = %q, %v", stop, err)
 	}
 	watching.Wait()
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go on")}); err != nil {
-		t.Fatal(err)
-	}
+	ask(t, session, "go on")
 	if got := toolResults(comp.Requests()[1]); !slices.Equal(got, []string{"fast result", "cancelled"}) {
 		t.Fatalf("results = %q", got)
 	}
 }
 
 func TestPromptRecordsToolCallWithScope(t *testing.T) {
-	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
-		if n == 1 {
-			return llm.ChatResponse{
-				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: "read", Arguments: `{"path":"a.go"}`}},
-				FinishReason: "tool_calls",
-			}, nil
-		}
-		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
-	}}
-	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
-		return mcp.Result{Text: "file contents"}, nil
-	}}
+	t.Parallel()
+	comp := &fakeCompleter{hook: inTurn(calling(llm.ToolCall{ID: "call-1", Name: "read", Arguments: `{"path":"a.go"}`}), answered("done"))}
+	handler := &fakeMCP{tools: testTools(), hook: returning("file contents")}
 	rec := &recordingMetrics{}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, Metrics: rec, RunID: "run-1"}, handler)
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
+	ask(t, session, "go")
 	tools := rec.Events("tool")
-	if len(tools) != 1 {
-		t.Fatalf("tool records = %d, want 1", len(tools))
-	}
+	must.Equal(t, len(tools), 1)
 	record, ok := tools[0].data.(metrics.ToolRecord)
 	if !ok || record.Name != "read" || record.Status != "ok" || record.ResultBytes != int64(len("file contents")) {
 		t.Fatalf("tool record = %+v, want read ok with %d result bytes", tools[0].data, len("file contents"))
@@ -1065,31 +904,17 @@ func TestPromptRecordsToolCallWithScope(t *testing.T) {
 }
 
 func TestPromptRecordsToolCallError(t *testing.T) {
-	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
-		if n == 1 {
-			return llm.ChatResponse{
-				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: "read", Arguments: `{}`}},
-				FinishReason: "tool_calls",
-			}, nil
-		}
-		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
-	}}
+	t.Parallel()
+	comp := &fakeCompleter{hook: inTurn(calling(llm.ToolCall{ID: "call-1", Name: "read", Arguments: `{}`}), answered("done"))}
 	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
 		return mcp.Result{}, errors.New("boom")
 	}}
 	rec := &recordingMetrics{}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, Metrics: rec, RunID: "run-1"}, handler)
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
+	ask(t, session, "go")
 	tools := rec.Events("tool")
-	if len(tools) != 1 {
-		t.Fatalf("tool records = %d, want 1", len(tools))
-	}
+	must.Equal(t, len(tools), 1)
 	record, ok := tools[0].data.(metrics.ToolRecord)
 	if !ok || record.Name != "read" || record.Status != "error" {
 		t.Fatalf("tool record = %+v, want read error", tools[0].data)
@@ -1097,25 +922,22 @@ func TestPromptRecordsToolCallError(t *testing.T) {
 }
 
 func TestPromptScopesTheCompleterContext(t *testing.T) {
+	t.Parallel()
 	var got metrics.CallScope
 	comp := &fakeCompleter{hook: func(ctx context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
 		got = metrics.ScopeFromContext(ctx)
-		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
+		return answered("ok"), nil
 	}}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, RunID: "run-1"}, &fakeMCP{tools: testTools()})
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
-		t.Fatal(err)
-	}
+	session := plainSession(t, rt)
+	ask(t, session, "go")
 	if got.RunID != "run-1" || got.SessionID != session.ID() || got.Operation != "chat" {
 		t.Fatalf("completer scope = %+v, want run-1, session %s and operation chat", got, session.ID())
 	}
 }
 
 func TestPromptDoesNotRecordCallMetrics(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(context.Context, llm.ChatRequest, int) (llm.ChatResponse, error) {
 		return llm.ChatResponse{
 			Content:      "ok",
@@ -1125,19 +947,15 @@ func TestPromptDoesNotRecordCallMetrics(t *testing.T) {
 	}}
 	rec := &recordingMetrics{}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, Metrics: rec, RunID: "run-1"}, &fakeMCP{tools: testTools()})
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
-		t.Fatal(err)
-	}
+	session := plainSession(t, rt)
+	ask(t, session, "go")
 	if got := len(rec.Events("call")); got != 0 {
 		t.Fatalf("call records = %d, want 0 because llm.Client is the sole API call recorder", got)
 	}
 }
 
 func TestPromptRecordsWatermarkCompaction(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		if n == 1 {
 			return llm.ChatResponse{
@@ -1146,20 +964,13 @@ func TestPromptRecordsWatermarkCompaction(t *testing.T) {
 				Usage:        json.RawMessage(`{"prompt_tokens":1000,"completion_tokens":5}`),
 			}, nil
 		}
-		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+		return answered("done"), nil
 	}}
-	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
-		return mcp.Result{Text: strings.Repeat("x", 4000)}, nil
-	}}
+	handler := &fakeMCP{tools: testTools(), hook: returning(strings.Repeat("x", 4000))}
 	rec := &recordingMetrics{}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 2400 }, Metrics: rec, RunID: "run-1"}, handler)
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
+	ask(t, session, "go")
 	compactions := rec.Events("compaction")
 	if len(compactions) != 1 {
 		t.Fatalf("compaction records = %d, want 1 at the watermark", len(compactions))
@@ -1185,47 +996,44 @@ func growthSession(t *testing.T, resultBytes int, usage json.RawMessage) *record
 				Usage:        usage,
 			}, nil
 		}
-		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+		return answered("done"), nil
 	}}
-	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
-		return mcp.Result{Text: strings.Repeat("x", resultBytes)}, nil
-	}}
+	handler := &fakeMCP{tools: testTools(), hook: returning(strings.Repeat("x", resultBytes))}
 	rec := &recordingMetrics{}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 10_000 }, Metrics: rec}, handler)
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
+	ask(t, session, "go")
 	return rec
 }
 
 func TestPromptCompactsWhenNewResultsCrossTheWatermark(t *testing.T) {
+	t.Parallel()
 	if got := len(growthSession(t, 16_000, json.RawMessage(reportedUsage)).Events("compaction")); got != 1 {
 		t.Fatalf("compactions = %d, want 1 because the result adds 4000 tokens to the reported 5000", got)
 	}
 }
 
 func TestPromptKeepsTheHistoryWhenNewResultsStayBelowTheWatermark(t *testing.T) {
+	t.Parallel()
 	if got := len(growthSession(t, 4_000, json.RawMessage(reportedUsage)).Events("compaction")); got != 0 {
 		t.Fatalf("compactions = %d, want none because the result adds only 1000 tokens to the reported 5000", got)
 	}
 }
 
 func TestPromptCompactsWhenTheProviderReportsNoUsage(t *testing.T) {
+	t.Parallel()
 	if got := len(growthSession(t, 32_000, nil).Events("compaction")); got != 1 {
 		t.Fatalf("compactions = %d, want 1 because the estimate alone crosses the watermark", got)
 	}
 }
 
 func TestPromptMasksRoutineOutputBeforeAFailedProgram(t *testing.T) {
+	t.Parallel()
 	const turns, window = 12, 30_000
 	failure := "TestDiscountBoundary failed\n" + strings.Repeat("f", 8<<10) + "\nexit code: 1"
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		if n > turns {
-			return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+			return answered("done"), nil
 		}
 		name := "read"
 		if n == 1 {
@@ -1243,13 +1051,8 @@ func TestPromptMasksRoutineOutputBeforeAFailedProgram(t *testing.T) {
 		return mcp.Result{Text: strings.Repeat("x", 8<<10)}, nil
 	}}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return window }}, handler)
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
+	ask(t, session, "go")
 	requests := comp.Requests()
 	var results []string
 	for _, message := range requests[len(requests)-1].Messages {
@@ -1266,11 +1069,12 @@ func TestPromptMasksRoutineOutputBeforeAFailedProgram(t *testing.T) {
 }
 
 func TestPromptRecordsOverflowCompaction(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		if n == 1 {
 			return llm.ChatResponse{}, &llm.HTTPError{Status: 400, Body: overflowBody}
 		}
-		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
+		return answered("ok"), nil
 	}}
 	rec := &recordingMetrics{}
 	rt := apiagentNewRuntime(t, agent.APIOptions{
@@ -1279,13 +1083,8 @@ func TestPromptRecordsOverflowCompaction(t *testing.T) {
 		Metrics:       rec,
 		RunID:         "run-1",
 	}, &fakeMCP{tools: testTools()})
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(strings.Repeat("x", 4000))}); err != nil {
-		t.Fatal(err)
-	}
+	session := plainSession(t, rt)
+	ask(t, session, strings.Repeat("x", 4000))
 	compactions := rec.Events("compaction")
 	if len(compactions) != 1 {
 		t.Fatalf("compaction records = %d, want 1 on a context overflow", len(compactions))
@@ -1297,11 +1096,12 @@ func TestPromptRecordsOverflowCompaction(t *testing.T) {
 }
 
 func TestPromptRecordsFailover(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		if n == 1 {
 			return llm.ChatResponse{}, &llm.HTTPError{Status: 429}
 		}
-		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
+		return answered("ok"), nil
 	}}
 	rec := &recordingMetrics{}
 	rt := apiagentNewRuntime(t, agent.APIOptions{
@@ -1311,24 +1111,13 @@ func TestPromptRecordsFailover(t *testing.T) {
 		Metrics: rec,
 		RunID:   "run-1",
 	}, &fakeMCP{tools: testTools()})
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := plainSession(t, rt)
 	payload, err := json.Marshal([]string{"zai/glm-5"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := session.SetConfig(t.Context(), "model_fallbacks", string(payload)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, session.SetConfig(t.Context(), "model_fallbacks", string(payload)))
+	ask(t, session, "go")
 	failovers := rec.Events("failover")
-	if len(failovers) != 1 {
-		t.Fatalf("failover records = %d, want 1", len(failovers))
-	}
+	must.Equal(t, len(failovers), 1)
 	record, ok := failovers[0].data.(metrics.FailoverRecord)
 	if !ok || record.FromProvider != "openai" || record.FromModel != "gpt-5" || record.ToProvider != "zai" || record.ToModel != "glm-5" || record.Reason != "rate limited" {
 		t.Fatalf("failover record = %+v, want openai/gpt-5 to zai/glm-5 rate limited", failovers[0].data)
@@ -1339,6 +1128,7 @@ func TestPromptRecordsFailover(t *testing.T) {
 }
 
 func TestAccountFailoverKeepsTheModelAndReportsTheSwitch(t *testing.T) {
+	t.Parallel()
 	source := &accountSecretSource{
 		accounts: map[string][]string{"openai": {"default", "work"}},
 		keys: map[string]string{
@@ -1363,20 +1153,11 @@ func TestAccountFailoverKeepsTheModelAndReportsTheSwitch(t *testing.T) {
 	}, &fakeMCP{tools: testTools()})
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := plainSession(t, rt)
 	payload, err := json.Marshal([]string{"zai/glm-5"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := session.SetConfig(t.Context(), "model_fallbacks", string(payload)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, session.SetConfig(t.Context(), "model_fallbacks", string(payload)))
+	ask(t, session, "go")
 	requests := comp.Requests()
 	if len(requests) != 2 {
 		t.Fatalf("requests = %d, want 2 on the same model across two accounts", len(requests))
@@ -1406,21 +1187,16 @@ func TestAccountFailoverKeepsTheModelAndReportsTheSwitch(t *testing.T) {
 			continue
 		}
 		var update acp.AccountUpdate
-		if err := json.Unmarshal(data.Update, &update); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, json.Unmarshal(data.Update, &update))
 		accounts = append(accounts, update)
 	}
-	if len(accounts) != 1 {
-		t.Fatalf("account updates = %d, want 1", len(accounts))
-	}
+	must.Equal(t, len(accounts), 1)
 	want := acp.AccountUpdate{SessionUpdate: acp.UpdateAccount, Provider: "openai", Account: "work", From: "default", Reason: "rate limited"}
-	if accounts[0] != want {
-		t.Fatalf("account update = %+v, want %+v", accounts[0], want)
-	}
+	must.Equal(t, accounts[0], want)
 }
 
 func TestAccountFailoverMarksTheModelAfterEveryAccountFails(t *testing.T) {
+	t.Parallel()
 	source := &accountSecretSource{
 		accounts: map[string][]string{"openai": {"default", "work"}},
 		keys: map[string]string{
@@ -1445,24 +1221,13 @@ func TestAccountFailoverMarksTheModelAfterEveryAccountFails(t *testing.T) {
 		Metrics:  rec,
 		RunID:    "run-1",
 	}, &fakeMCP{tools: testTools()})
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := plainSession(t, rt)
 	payload, err := json.Marshal([]string{"zai/glm-5"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := session.SetConfig(t.Context(), "model_fallbacks", string(payload)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, session.SetConfig(t.Context(), "model_fallbacks", string(payload)))
+	ask(t, session, "go")
 	wantCalls := []string{"openai/gpt-5@default", "openai/gpt-5@work", "zai/glm-5@"}
-	if !slices.Equal(calls, wantCalls) {
-		t.Fatalf("calls = %v, want %v", calls, wantCalls)
-	}
+	must.EqualSlices(t, calls, wantCalls)
 	failovers := rec.Events("failover")
 	if len(failovers) != 1 {
 		t.Fatalf("failover records = %d, want 1 after both accounts failed", len(failovers))
@@ -1473,6 +1238,7 @@ func TestAccountFailoverMarksTheModelAfterEveryAccountFails(t *testing.T) {
 }
 
 func TestAccountFailoverNamesEveryFailedAccountWhenNoFallbackWorks(t *testing.T) {
+	t.Parallel()
 	source := &accountSecretSource{
 		accounts: map[string][]string{"openai": {"default", "work"}},
 		keys: map[string]string{
@@ -1489,11 +1255,8 @@ func TestAccountFailoverNamesEveryFailedAccountWhenNoFallbackWorks(t *testing.T)
 		Models:   []string{"openai/gpt-5"},
 		Default:  "openai/gpt-5",
 	}, &fakeMCP{tools: testTools()})
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
+	session := plainSession(t, rt)
+	_, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
 	if err == nil {
 		t.Fatal("Prompt succeeded, want every account to fail")
 	}
@@ -1501,9 +1264,7 @@ func TestAccountFailoverNamesEveryFailedAccountWhenNoFallbackWorks(t *testing.T)
 	if !errors.As(err, &rpcErr) {
 		t.Fatalf("err = %v, want *acp.RPCError", err)
 	}
-	if rpcErr.Code != acp.CodeInternalError {
-		t.Fatalf("rpc code = %d, want %d", rpcErr.Code, acp.CodeInternalError)
-	}
+	must.Equal(t, rpcErr.Code, acp.CodeInternalError)
 	for _, want := range []string{"default rate limited", "work rate limited"} {
 		if !strings.Contains(rpcErr.Message, want) {
 			t.Fatalf("rpc message = %q, want it to carry %q", rpcErr.Message, want)
@@ -1512,6 +1273,7 @@ func TestAccountFailoverNamesEveryFailedAccountWhenNoFallbackWorks(t *testing.T)
 }
 
 func TestPromptRecordsCacheTransitions(t *testing.T) {
+	t.Parallel()
 	clock := &fakeClock{now: time.Unix(1_000_000, 0)}
 	usages := []string{cachedUsage, cachedUsage, uncachedUsage}
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
@@ -1519,18 +1281,13 @@ func TestPromptRecordsCacheTransitions(t *testing.T) {
 	}}
 	rec := &recordingMetrics{}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, Now: clock.Now, Metrics: rec, RunID: "run-1"}, &fakeMCP{tools: testTools()})
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := plainSession(t, rt)
 	promptNext(t, session)
 	promptNext(t, session)
 	clock.advance(6 * time.Minute)
 	promptNext(t, session)
 	transitions := rec.Events("cache")
-	if len(transitions) != 3 {
-		t.Fatalf("cache transition records = %d, want 3", len(transitions))
-	}
+	must.Equal(t, len(transitions), 3)
 	for i, want := range []string{"cold_to_warm", "warm_hit", "warm_to_cold"} {
 		record, ok := transitions[i].data.(metrics.CacheTransition)
 		if !ok || record.Kind != want {
@@ -1546,6 +1303,7 @@ func TestPromptRecordsCacheTransitions(t *testing.T) {
 }
 
 func TestColdPromptCacheRecordsColdCompaction(t *testing.T) {
+	t.Parallel()
 	rec := &recordingMetrics{}
 	_, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow, metrics: rec, runID: "run-1"})
 	clock.advance(6 * time.Minute)
@@ -1564,36 +1322,27 @@ func TestColdPromptCacheRecordsColdCompaction(t *testing.T) {
 }
 
 func TestOnlySessionsWithoutAPromptAreReportedUnused(t *testing.T) {
+	t.Parallel()
 	var unused []string
 	rt, err := agent.New(t.Context(), agent.Options{
 		Starter: agent.APIStarter(agent.APIOptions{Client: &fakeCompleter{}, Models: []string{"openai/gpt-5"}, Default: "openai/gpt-5"}),
 		Unused:  func(ids []string) { unused = ids },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var ids []string
 	for range 2 {
-		session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
-		if err != nil {
-			t.Fatal(err)
-		}
+		session := plainSession(t, rt)
 		if len(ids) == 0 {
-			if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("hello")}); err != nil {
-				t.Fatal(err)
-			}
+			ask(t, session, "hello")
 		}
 		ids = append(ids, session.ID())
 	}
-	if err := rt.Close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(unused, ids[1:]) {
-		t.Fatalf("unused = %v, want %v", unused, ids[1:])
-	}
+	must.OK(t, rt.Close(t.Context()))
+	must.EqualSlices(t, unused, ids[1:])
 }
 
 func TestCallCutOffByTheOutputLimitIsNotRun(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		if n == 1 {
 			return llm.ChatResponse{
@@ -1604,26 +1353,17 @@ func TestCallCutOffByTheOutputLimitIsNotRun(t *testing.T) {
 				FinishReason: "length",
 			}, nil
 		}
-		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+		return answered("done"), nil
 	}}
-	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
-		return mcp.Result{Text: "file contents"}, nil
-	}}
+	handler := &fakeMCP{tools: testTools(), hook: returning("file contents")}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, handler)
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("do it")}); err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
+	ask(t, session, "do it")
 	if calls := handler.Calls(); len(calls) != 1 {
 		t.Fatalf("mcp calls = %v, want only the complete call run", calls)
 	}
 	requests := comp.Requests()
-	if len(requests) != 2 {
-		t.Fatalf("requests = %d, want 2", len(requests))
-	}
+	must.Equal(t, len(requests), 2)
 	msgs := requests[1].Messages
 	last := msgs[len(msgs)-1]
 	if last.Role != "tool" || !strings.Contains(last.Content, "output limit") || last.ToolCallID != msgs[len(msgs)-3].ToolCalls[1].ID {

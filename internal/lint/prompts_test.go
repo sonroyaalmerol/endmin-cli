@@ -8,12 +8,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 // TestEmbeddedPromptsGoThroughPrompt: every Markdown file the binary embeds
 // is text for a model, so it reaches one through prompt.New or prompt.NewFS,
 // which render the facts it names from code and check it names no other.
 func TestEmbeddedPromptsGoThroughPrompt(t *testing.T) {
+	t.Parallel()
 	root := "../.."
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -30,17 +33,13 @@ func TestEmbeddedPromptsGoThroughPrompt(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 }
 
 func embeddedPromptProblems(t *testing.T, path string) []string {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var problems []string
 	for _, decl := range file.Decls {
 		gen, ok := decl.(*ast.GenDecl)

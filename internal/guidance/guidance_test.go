@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -18,12 +20,8 @@ import (
 
 func write(t *testing.T, path, text string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	must.OK(t, os.WriteFile(path, []byte(text), 0o600))
 }
 
 func skill(t *testing.T, root, dir, front string) {
@@ -42,9 +40,7 @@ func newFixture(t *testing.T) fixture {
 	base := t.TempDir()
 	f := fixture{repo: filepath.Join(base, "repo"), home: filepath.Join(base, "home"), ag: filepath.Join(base, "agent")}
 	store, err := memory.Open(t.Context(), f.ag, memory.RepoIdentity{ID: "guiderepo0000001", CanonicalRoot: f.repo})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
 			t.Error(err)
@@ -84,12 +80,8 @@ func TestTheRepositoryGuidesOnlyOnceTrusted(t *testing.T) {
 	if strings.Contains(text, "make test") || strings.Contains(text, "gRPC") || strings.Contains(text, "deploy") {
 		t.Fatalf("an untrusted repository reached the models, or a hidden skill was listed:\n%s", text)
 	}
-	if brings := strings.Join(f.guide.RepoBrings(), ", "); brings != "AGENTS.md, svc/CLAUDE.md, skill golang" {
-		t.Fatalf("brings = %s", brings)
-	}
-	if err := f.guide.SetTrust(true); err != nil {
-		t.Fatal(err)
-	}
+	must.Equal(t, strings.Join(f.guide.RepoBrings(), ", "), "AGENTS.md, svc/CLAUDE.md, skill golang")
+	must.OK(t, f.guide.SetTrust(true))
 	if s, _ := f.guide.Skill("golang"); s.Description != "the repository's own Go rules" || !s.FromRepo {
 		t.Fatalf("the repository's skill does not come first: %+v", s)
 	}
@@ -104,13 +96,9 @@ func TestTheRepositoryGuidesOnlyOnceTrusted(t *testing.T) {
 func TestInstructionsReachTheirAudienceOnly(t *testing.T) {
 	f := newFixture(t)
 	for audience, text := range map[string]string{"": "everyone", "workflow:ops": "ops only", "role:technician": "technicians", "role:scout": "scouts"} {
-		if err := f.store.SetInstructionsFor(memory.ScopeUser, audience, text); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, f.store.SetInstructionsFor(memory.ScopeUser, audience, text))
 	}
-	if err := f.store.SetInstructionsFor(memory.ScopeRepo, "", "this repo"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.store.SetInstructionsFor(memory.ScopeRepo, "", "this repo"))
 	linux := f.guide.Text(Audience{Workflow: "ops", Role: spec.LinuxTechnician}).String()
 	for _, want := range []string{"everyone", "ops only", "technicians", "this repo"} {
 		if !strings.Contains(linux, want) {
@@ -155,9 +143,7 @@ func TestTheUserRunsSkillsTheModelsMayNotPick(t *testing.T) {
 		t.Fatal("ran a skill that is not user-invocable")
 	}
 	allowed := New(Config{AgentDir: f.ag, Home: f.home, Allow: []string{"deploy"}})
-	if got := names(allowed.Skills()); got != "deploy=Deploys" {
-		t.Fatalf("allowed = %s", got)
-	}
+	must.Equal(t, names(allowed.Skills()), "deploy=Deploys")
 }
 
 func TestTheSkillListStaysSmall(t *testing.T) {
@@ -261,9 +247,7 @@ func TestSkillsActivateAsOtherHarnessesDo(t *testing.T) {
 	}
 
 	text, err := f.guide.Read("fix-issue", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	skillDir := s.Dir
 	for _, want := range []string{`<skill_content name="fix-issue">`, "Skill directory: " + skillDir, "<file>scripts/check.sh</file>", skillDir + "/scripts/check.sh"} {
 		if !strings.Contains(text, want) {
@@ -279,9 +263,7 @@ func TestSkillsActivateAsOtherHarnessesDo(t *testing.T) {
 		t.Fatal("crlf was not found")
 	}
 	text, err = f.guide.Read("crlf", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if strings.Contains(text, "\r\n") {
 		t.Errorf("read_skill kept CRLF:\n%q", text)
 	}
@@ -308,9 +290,7 @@ func TestSkillsActivateAsOtherHarnessesDo(t *testing.T) {
 
 func TestSkillsOfEveryFolderUpToTheRoot(t *testing.T) {
 	f := newFixture(t)
-	if err := f.guide.SetTrust(true); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.guide.SetTrust(true))
 	skill(t, filepath.Join(f.repo, "svc", ".claude", "skills"), "svc-deploy", "name: svc-deploy\ndescription: Deploys the service")
 	if _, ok := f.guide.Skill("svc-deploy"); !ok {
 		t.Fatal("a skill of the folder the session works in was not found")
@@ -352,9 +332,7 @@ func TestSkillCacheSeesNewSkill(t *testing.T) {
 	root := t.TempDir()
 	skill(t, root, "alpha", "name: alpha\ndescription: first")
 	guide := New(Config{Roots: []string{root}})
-	if got := names(guide.Skills()); got != "alpha=first" {
-		t.Fatalf("skills = %q, want %q", got, "alpha=first")
-	}
+	must.Equal(t, names(guide.Skills()), "alpha=first")
 	skill(t, root, "beta", "name: beta\ndescription: second")
 	if got := names(guide.Skills()); got != "alpha=first; beta=second" {
 		t.Fatalf("skills after adding beta = %q, want %q", got, "alpha=first; beta=second")
@@ -368,13 +346,9 @@ func TestSkillCacheSeesEditedSkillSize(t *testing.T) {
 	root := t.TempDir()
 	skill(t, root, "alpha", "name: alpha\ndescription: first")
 	guide := New(Config{Roots: []string{root}})
-	if got := names(guide.Skills()); got != "alpha=first" {
-		t.Fatalf("skills = %q, want %q", got, "alpha=first")
-	}
+	must.Equal(t, names(guide.Skills()), "alpha=first")
 	skill(t, root, "alpha", "name: alpha\ndescription: edited description with a larger size")
-	if got := names(guide.Skills()); got != "alpha=edited description with a larger size" {
-		t.Fatalf("skills after editing alpha = %q, want %q", got, "alpha=edited description with a larger size")
-	}
+	must.Equal(t, names(guide.Skills()), "alpha=edited description with a larger size")
 	if s, ok := guide.Skill("alpha"); !ok || s.Description != "edited description with a larger size" {
 		t.Fatalf("alpha after the edit = %+v, want description %q", s, "edited description with a larger size")
 	}
@@ -384,15 +358,11 @@ func TestSkillCacheSeesEditedSkillModTime(t *testing.T) {
 	root := t.TempDir()
 	skill(t, root, "alpha", "name: alpha\ndescription: first")
 	guide := New(Config{Roots: []string{root}})
-	if got := names(guide.Skills()); got != "alpha=first" {
-		t.Fatalf("skills = %q, want %q", got, "alpha=first")
-	}
+	must.Equal(t, names(guide.Skills()), "alpha=first")
 	path := filepath.Join(root, "alpha", skillFile)
 	write(t, path, "---\nname: alpha\ndescription: third\n---\nbody of alpha\n")
 	mtime := time.Now().Add(2 * time.Second)
-	if err := os.Chtimes(path, mtime, mtime); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Chtimes(path, mtime, mtime))
 	if s, ok := guide.Skill("alpha"); !ok || s.Description != "third" {
 		t.Fatalf("alpha after the same-size edit = %+v, want description %q", s, "third")
 	}
@@ -401,9 +371,7 @@ func TestSkillCacheSeesEditedSkillModTime(t *testing.T) {
 func TestSkillCacheSeesNewImplicitOff(t *testing.T) {
 	root := t.TempDir()
 	skill(t, root, "alpha", "name: alpha\ndescription: first")
-	if err := os.MkdirAll(filepath.Join(root, "alpha", "agents"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Join(root, "alpha", "agents"), 0o700))
 	guide := New(Config{Roots: []string{root}})
 	if s, ok := guide.Skill("alpha"); !ok || s.ModelHidden {
 		t.Fatalf("alpha ModelHidden = %v, want false before agents/openai.yaml exists", s.ModelHidden)
@@ -424,13 +392,9 @@ func BenchmarkGuideSkills(b *testing.B) {
 	home := b.TempDir()
 	for i := range 8 {
 		dir := filepath.Join(home, ".agents", "skills", fmt.Sprintf("skill-%d", i))
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, os.MkdirAll(dir, 0o700))
 		text := fmt.Sprintf("---\nname: skill-%d\ndescription: skill number %d\n---\nbody\n", i, i)
-		if err := os.WriteFile(filepath.Join(dir, skillFile), []byte(text), 0o600); err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, os.WriteFile(filepath.Join(dir, skillFile), []byte(text), 0o600))
 	}
 	guide := New(Config{Home: home})
 	b.ReportAllocs()
@@ -442,14 +406,10 @@ func BenchmarkGuideSkills(b *testing.B) {
 
 func BenchmarkReadSkill(b *testing.B) {
 	dir := filepath.Join(b.TempDir(), "read")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, os.MkdirAll(dir, 0o700))
 	path := filepath.Join(dir, skillFile)
 	text := "---\nname: read\ndescription: a skill to read\n---\n" + strings.Repeat("word ", 400) + "\n"
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, os.WriteFile(path, []byte(text), 0o600))
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -460,24 +420,16 @@ func BenchmarkReadSkill(b *testing.B) {
 func BenchmarkGuideRead(b *testing.B) {
 	home := b.TempDir()
 	dir := filepath.Join(home, ".agents", "skills", "bench")
-	if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0o700); err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, os.MkdirAll(filepath.Join(dir, "scripts"), 0o700))
 	text := "---\nname: bench\ndescription: a skill to read\n---\n" + strings.Repeat("word ", 400) + "\n"
-	if err := os.WriteFile(filepath.Join(dir, skillFile), []byte(text), 0o600); err != nil {
-		b.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "scripts", "check.sh"), []byte("true\n"), 0o600); err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, os.WriteFile(filepath.Join(dir, skillFile), []byte(text), 0o600))
+	must.OK(b, os.WriteFile(filepath.Join(dir, "scripts", "check.sh"), []byte("true\n"), 0o600))
 	guide := New(Config{Home: home})
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		got, err := guide.Read("bench", "")
-		if err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, err)
 		benchText = got
 	}
 }
@@ -494,9 +446,7 @@ func TestSkillMatchesRespectVisibilityAndTask(t *testing.T) {
 	if !strings.Contains(hint, "my-tool, alpha, beta.") || strings.Contains(hint, "hidden") || strings.Contains(hint, "excluded") {
 		t.Fatalf("unexpected matches %q", hint)
 	}
-	if got := g.Matches("memory memory memory", nil).String(); got != "" {
-		t.Fatalf("one term matched repeatedly: %q", got)
-	}
+	must.Equal(t, g.Matches("memory memory memory", nil).String(), "")
 	for _, text := range []string{g.Text(Audience{Task: task}).String(), g.AgentText(Audience{Task: task}).String()} {
 		if !strings.Contains(text, hint) || strings.Contains(text, "body of") {
 			t.Fatalf("worker guidance = %q", text)
@@ -514,9 +464,7 @@ func TestSkillToolReportsReferenceReadsToInsights(t *testing.T) {
 		Builtins: []string{}, Tools: []toolloop.Tool{f.guide.Tool()},
 	}
 	server, err := loop.Serve()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	ctx := metrics.WithScope(t.Context(), metrics.CallScope{RunID: "run-1"})
 	for _, args := range []string{`{"name":"golang"}`, `{"name":"golang","path":"ref.md"}`} {
 		if result, err := server.Call(ctx, ReadSkillName, []byte(args), nil); err != nil || result.IsError {

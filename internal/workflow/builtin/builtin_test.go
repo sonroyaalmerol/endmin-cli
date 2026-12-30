@@ -4,13 +4,13 @@ import (
 	"io/fs"
 	"slices"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func TestEveryBuiltInWorkflowIsNamed(t *testing.T) {
 	entries, err := fs.ReadDir(files, ".")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var dirs []string
 	for _, entry := range entries {
 		dirs = append(dirs, entry.Name())

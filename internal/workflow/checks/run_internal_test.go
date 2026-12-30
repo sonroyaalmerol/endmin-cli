@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 )
@@ -53,9 +55,7 @@ func isolatedCheckTempRoot(t *testing.T) string {
 		t.Setenv(name, "")
 	}
 	cacheDir, err := os.UserCacheDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return filepath.Join(cacheDir, "endmin", "checktmp") + string(filepath.Separator)
 }
 
@@ -64,18 +64,14 @@ func TestRerunHelper(t *testing.T) {
 	if record == "" {
 		t.Skip("runs only as the child of another test")
 	}
-	if err := os.WriteFile(record, []byte(childTemp(t)), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(record, []byte(childTemp(t)), 0600))
 	fmt.Printf("{\"Action\":\"pass\",\"Package\":%q,\"Test\":%q}\n", rerunTestPackage, rerunTestName)
 }
 
 func TestRerunGivesTheCommandTemporaryDirectoriesInTheUserCacheAndRemovesThem(t *testing.T) {
 	under := isolatedCheckTempRoot(t)
 	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	record := filepath.Join(t.TempDir(), "checktmp")
 	result := Result{Kind: CheckTest, Source: CheckSourceProject, Argv: []string{executable, "-test.run=^TestRerunHelper$", "--"}}
 	env := append(os.Environ(), rerunRecordEnv+"="+record)
@@ -83,9 +79,7 @@ func TestRerunGivesTheCommandTemporaryDirectoriesInTheUserCacheAndRemovesThem(t 
 		t.Fatal("rerunPasses = false, want true for a child that reports the test passed")
 	}
 	dir, err := os.ReadFile(record)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.HasPrefix(string(dir), under) {
 		t.Errorf("temporary directory = %q, want one under %q", dir, under)
 	}
@@ -102,18 +96,14 @@ func TestRunCheckInAProcessThatTookATempStillGivesTheCommandDirectoriesInTheUser
 	}
 	t.Cleanup(func() { process.UseTemp("") })
 	taken, err := scratch.TakeTemp()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := taken.Close(); err != nil {
 			t.Error(err)
 		}
 	})
 	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	check := Check{Name: "helper", Kind: CheckTest, Source: CheckSourceProject, Argv: []string{executable, "-test.run=^TestCheckTempHelper$"}}
 	result := runCheck(t.Context(), t.TempDir(), check, Options{Env: append(os.Environ(), checkTempHelperGuard+"=1")})
 	if !result.Passed || result.Error != "" {
@@ -146,9 +136,7 @@ func TestFlakyConfirmationNeedsTheSameTestToPass(t *testing.T) {
 		t.Skip("go is unavailable")
 	}
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.org/project\n\ngo 1.22\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.org/project\n\ngo 1.22\n"), 0600))
 	source := `package project
 import "testing"
 func TestItem(t *testing.T) {
@@ -157,9 +145,7 @@ func TestItem(t *testing.T) {
  t.Run("skipped",func(t *testing.T){t.Skip()})
 }
 `
-	if err := os.WriteFile(filepath.Join(root, "item_test.go"), []byte(source), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "item_test.go"), []byte(source), 0600))
 	result := Result{Name: "go-test", Kind: CheckTest, Source: CheckSourceAuto, Argv: []string{"go", "test", "-json", "-count=1", "./...", "-coverprofile=stale.out"}}
 	for _, tc := range []struct {
 		pkg, name string
@@ -182,9 +168,7 @@ func TestItem(t *testing.T) {
 
 func TestRerunStaysWithinTheModule(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.org/project\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.org/project\n"), 0600))
 	result := Result{Source: CheckSourceAuto, Argv: []string{"go", "test", "./..."}}
 	for pkg, want := range map[string]string{"pkg/sub": "./pkg/sub", "../outside": "./...", "...": "./...", "pkg/../../elsewhere": "./..."} {
 		args := rerunArgs(root, result, Failure{Check: "go-test", Pkg: "example.org/project/" + pkg, Name: "TestItem"})

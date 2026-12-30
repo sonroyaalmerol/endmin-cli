@@ -3,6 +3,8 @@ package core
 import (
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 )
@@ -31,9 +33,7 @@ func TestObserveUsageSkipsAPISessionByRuntimeKeyFallback(t *testing.T) {
 	host := newPoolHost(t, mgr)
 	host.sess.setModel("zai/glm-5")
 	hr, _, err := host.runtimeForModel(t.Context(), "zai/glm-5")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	host.sess.swap(nil, hr)
 	host.observe(agent.Event{
 		Type: agent.EventUsage,
@@ -83,7 +83,5 @@ func TestATurnWhoseUsageUpdatesCarriedTokensIsNotCountedTwice(t *testing.T) {
 	f.host.observe(agent.Event{Type: agent.EventTurnStart, SessionID: id})
 	f.host.observe(agent.Event{Type: agent.EventUsage, SessionID: id, Data: acp.UsageUpdate{Used: 100, Size: 200000, Meta: &acp.UsageMeta{PromptTokens: 100, CompletionTokens: 20}}})
 	f.host.observe(agent.Event{Type: agent.EventTurnEnd, SessionID: id, Data: agent.TurnEnd{Usage: &acp.PromptUsage{InputTokens: 100, OutputTokens: 20}}})
-	if calls := f.host.Metrics().Snapshot().Totals.Calls; calls != 1 {
-		t.Fatalf("calls = %d, want 1", calls)
-	}
+	must.Equal(t, f.host.Metrics().Snapshot().Totals.Calls, 1)
 }

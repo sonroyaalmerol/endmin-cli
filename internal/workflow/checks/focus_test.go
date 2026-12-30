@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/checks"
@@ -41,9 +43,7 @@ func selectAfterEditing(t *testing.T, scope projectcheck.Scope, kind, file, body
 	root := focusRepo(t)
 	write(t, filepath.Join(root, filepath.FromSlash(file)), body)
 	selection, err := checks.Focus{Root: root}.Select(t.Context(), projectcheck.Request{Kind: kind, Scope: scope})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return selection
 }
 
@@ -98,9 +98,7 @@ func TestAChangeTheImpactCannotFollowNarrowsNothing(t *testing.T) {
 
 func TestADeletedPackageNarrowsNothing(t *testing.T) {
 	root := focusRepo(t)
-	if err := os.Remove(filepath.Join(root, "a", "a.go")); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Remove(filepath.Join(root, "a", "a.go")))
 	got, err := checks.Focus{Root: root}.Select(t.Context(), projectcheck.Request{Kind: projectcheck.KindTest, Scope: projectcheck.ScopeChangedPackages})
 	if err != nil || got.Narrows() || !strings.Contains(got.Fallback, "no Go package is left") {
 		t.Errorf("selection = %+v, err = %v, want no narrowing since ./a no longer exists", got, err)
@@ -129,9 +127,7 @@ func selectWithTests(t *testing.T, count int, suffix string) projectcheck.Select
 	testkit.GitCommitAll(t, root, "tests")
 	write(t, filepath.Join(root, "a", "a.go"), usedSource+"\n")
 	got, err := checks.Focus{Root: root}.Select(t.Context(), projectcheck.Request{Kind: projectcheck.KindTest, Scope: projectcheck.ScopeImpacted})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return got
 }
 
@@ -163,9 +159,7 @@ func previouslyFailed(t *testing.T, kind string, failed ...projectcheck.TestID) 
 	t.Helper()
 	focus := checks.Focus{Failed: func() []projectcheck.TestID { return failed }}
 	got, err := focus.Select(t.Context(), projectcheck.Request{Kind: kind, Scope: projectcheck.ScopePreviouslyFailed})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return got
 }
 

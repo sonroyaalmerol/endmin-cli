@@ -4,14 +4,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
 func TestTheHandoverTellsTheNextWorkflowWhatTheRunDid(t *testing.T) {
 	e := newEnv(t)
-	if text := e.engine.Handover(t.Context()); text != "" {
-		t.Fatalf("a session without a run hands over %q", text)
-	}
+	must.Equal(t, e.engine.Handover(t.Context()), "")
 	id := e.startResearch(startPrompt)
 	e.advanceTo(workflow.StageExecute)
 	text := e.engine.Handover(t.Context())

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	external "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui/editor"
 
 	tea "charm.land/bubbletea/v2"
@@ -373,9 +375,7 @@ func TestCommandsAndFilesAreCompleted(t *testing.T) {
 
 func TestFilesGoByPathOrByWhatIsInThem(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.txt")
-	if err := os.WriteFile(path, []byte("milk"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, []byte("milk"), 0o600))
 	for _, local := range []bool{true, false} {
 		tm := newTerm(t, func(o *Options) { o.Local = local })
 		tm.send(tea.PasteMsg{Content: path})
@@ -565,9 +565,7 @@ func TestEndFollowsOnlyWithAnEmptyComposer(t *testing.T) {
 		t.Error("end follows while the composer holds text")
 	}
 	tm.press("ctrl+u")
-	if tm.ed.value() != "" {
-		t.Fatalf("ctrl+u leaves %q", tm.ed.value())
-	}
+	must.Equal(t, tm.ed.value(), "")
 	tm.press("end")
 	if !tm.follow {
 		t.Error("end does not follow with an empty composer")
@@ -601,9 +599,7 @@ func TestTheRuleKeepsItsTagBesideALongStatus(t *testing.T) {
 	tm.show(put(view.Doing, view.Node{Kind: view.Status, Label: "Working…", State: view.Running, Detail: strings.Repeat("running a long command ", 4), Actions: []view.Action{{Do: "interrupt", Key: "esc", Label: "interrupt"}}}),
 		view.Patch{Op: view.Keys, Keys: []view.Action{{Do: "interrupt", Key: "esc"}}})
 	tm.send(tea.WindowSizeMsg{Width: 40, Height: 20})
-	if !strings.Contains(tm.screen(), "↓") {
-		t.Fatalf("no ↓ on the screen at width 40\n%s", tm.screen())
-	}
+	must.Contain(t, tm.screen(), "↓")
 	tm.fits()
 }
 
@@ -615,9 +611,7 @@ func TestTheRuleShortensItsTagOnANarrowTerminal(t *testing.T) {
 		t.Fatal("pgup still follows")
 	}
 	tm.send(tea.WindowSizeMsg{Width: 12, Height: 20})
-	if !strings.Contains(tm.screen(), "↓") {
-		t.Fatalf("no ↓ on the screen at width 12\n%s", tm.screen())
-	}
+	must.Contain(t, tm.screen(), "↓")
 	if strings.Contains(tm.screen(), "ctrl+end") {
 		t.Fatalf("the full key shows at width 12\n%s", tm.screen())
 	}
@@ -662,9 +656,7 @@ func TestClickingTheScrollbarJumps(t *testing.T) {
 	if tm.follow {
 		t.Fatal("clicking the top of the scrollbar still follows")
 	}
-	if tm.top != 0 {
-		t.Fatalf("clicking the top of the scrollbar set top to %d", tm.top)
-	}
+	must.Equal(t, tm.top, 0)
 }
 
 func TestAScrollbarShowsWhereTheViewIs(t *testing.T) {

@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
@@ -130,15 +132,11 @@ func copyInput(paths []string) error {
 func readRows(t *testing.T) []parityRow {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "parity.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var rows []parityRow
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&rows); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, decoder.Decode(&rows))
 	names := make([]string, 0, len(rows))
 	for _, row := range rows {
 		names = append(names, row.Construct)
@@ -152,9 +150,7 @@ func readRows(t *testing.T) []parityRow {
 		}
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, constructs) {
-		t.Fatalf("parity.json covers %q, want %q", names, constructs)
-	}
+	must.EqualSlices(t, names, constructs)
 	return rows
 }
 
@@ -162,17 +158,13 @@ func stepArguments(t *testing.T, step parityStep, helper, root string) json.RawM
 	t.Helper()
 	if step.Script != "" {
 		code, err := os.ReadFile(filepath.Join("testdata", step.Script))
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if step.Args["code"], err = json.Marshal(string(code)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	raw, err := json.Marshal(step.Args)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return json.RawMessage(strings.NewReplacer("{helper}", helper, "{root}", filepath.ToSlash(root)).Replace(string(raw)))
 }
 
@@ -180,12 +172,8 @@ func writeFiles(t *testing.T, root string, files map[string]string) {
 	t.Helper()
 	for name, content := range files {
 		path := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		must.OK(t, os.WriteFile(path, []byte(content), 0o600))
 	}
 }
 
@@ -197,25 +185,17 @@ func installPrograms(t *testing.T, root, executable string, names []string) stri
 	}
 	for _, name := range append(names, helperMode) {
 		binary, err := os.ReadFile(executable)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		path := filepath.Join(root, filepath.FromSlash(name)+suffix)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, binary, 0o700); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		must.OK(t, os.WriteFile(path, binary, 0o700))
 	}
 	return filepath.ToSlash(filepath.Join(root, helperMode+suffix))
 }
 
 func TestEveryBashConstructHasAnEquivalentWithoutBash(t *testing.T) {
 	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 
 	for _, row := range readRows(t) {
 		t.Run(row.Construct, func(t *testing.T) {
@@ -229,9 +209,7 @@ func TestEveryBashConstructHasAnEquivalentWithoutBash(t *testing.T) {
 				}
 			})
 			tools, err := toolloop.WorkspaceTools(root, toolloop.WithBackground(jobs))
-			if err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, err)
 			run := func(ctx context.Context, name string, args json.RawMessage) (string, error) {
 				at := slices.IndexFunc(tools, func(tool toolloop.Tool) bool { return tool.Name == name })
 				if at < 0 {
@@ -280,16 +258,12 @@ func TestEveryBashConstructHasAnEquivalentWithoutBash(t *testing.T) {
 
 func TestScriptRunReturnsStdoutThatReadsLikeAReportVerbatim(t *testing.T) {
 	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	root := t.TempDir()
 	const printed = "before\nexit code: 5\nafter"
 	writeFiles(t, root, map[string]string{"report.txt": printed})
 	tools, err := toolloop.WorkspaceTools(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	named := func(name string) toolloop.Tool {
 		return tools[slices.IndexFunc(tools, func(tool toolloop.Tool) bool { return tool.Name == name })]
 	}
@@ -304,9 +278,7 @@ func TestScriptRunReturnsStdoutThatReadsLikeAReportVerbatim(t *testing.T) {
 		Code: "out, code, err := run(os.Args[1], \"parity-helper\", \"cat\", \"report.txt\")\nfmt.Printf(\"%q %d %v\", out, code, err)",
 		Args: []string{installPrograms(t, root, executable, nil)},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	got, err := named(toolloop.RunScriptToolName).Run(ctx, args)
 	if want := fmt.Sprintf("%q 0 <nil>", printed); err != nil || !strings.HasPrefix(got, want+"\n") {
 		t.Fatalf("run_script = %q with error %v, want run to give %s", got, err, want)

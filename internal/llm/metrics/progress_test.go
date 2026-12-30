@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -116,9 +118,7 @@ func TestAHandoffAfterAnEditThatFollowedTheCheckIsStale(t *testing.T) {
 	accept(c, spec.OutcomeDone)
 	events := c.Events(metrics.CallScope{})
 	var got metrics.HarnessEvent
-	if err := json.Unmarshal(events[len(events)-1].Data, &got); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, json.Unmarshal(events[len(events)-1].Data, &got))
 	if got.Verification != metrics.VerificationStale {
 		t.Fatalf("verification = %q, want stale because the edit came after the check", got.Verification)
 	}
@@ -216,9 +216,7 @@ func TestReadOverlapSeparatesWorkersAndRecoveryWithoutStoringLines(t *testing.T)
 			t.Fatal("read content persisted")
 		}
 		var r metrics.ToolRecord
-		if err := json.Unmarshal(e.Data, &r); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, json.Unmarshal(e.Data, &r))
 		shared += r.SharedBytes
 		recovered += r.RecoveredBytes
 	}

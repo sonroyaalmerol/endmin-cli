@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -31,7 +33,7 @@ func TestLoopAsksAgainWithoutAForcedToolWhenTheModelRefusesIt(t *testing.T) {
 			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"tool_choice: type \"tool\" and \"any\" are not supported for this model."}}`)
 			return
 		}
-		reply := submitValueReply(discoverMarkdown(), "advance", discoverValue)
+		reply := discoverDone
 		if index < 2 {
 			reply = textReply("I am done thinking.")
 		}
@@ -39,9 +41,7 @@ func TestLoopAsksAgainWithoutAForcedToolWhenTheModelRefusesIt(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	output, err := testLoop(t, srv.URL, t.TempDir(), spec.StageDiscover, nil).Run(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if output.Outcome != spec.OutcomeAdvance {
 		t.Fatalf("output = %+v", output)
 	}

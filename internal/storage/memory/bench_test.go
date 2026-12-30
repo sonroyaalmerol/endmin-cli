@@ -4,22 +4,20 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func BenchmarkTopicLookup(b *testing.B) {
 	store, err := Open(b.Context(), b.TempDir(), RepoIdentity{ID: "benchrepo0000001"})
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	b.Cleanup(func() {
 		if err := store.Close(); err != nil {
 			b.Error(err)
 		}
 	})
 	for i := range MaxTopics {
-		if err := store.SetTopic(ScopeRepo, Topic{Slug: fmt.Sprintf("topic-%d", i), Content: strings.Repeat("x", MaxTopicBytes)}); err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, store.SetTopic(ScopeRepo, Topic{Slug: fmt.Sprintf("topic-%d", i), Content: strings.Repeat("x", MaxTopicBytes)}))
 	}
 	b.ReportAllocs()
 	for b.Loop() {
@@ -31,21 +29,15 @@ func BenchmarkTopicLookup(b *testing.B) {
 
 func BenchmarkSnapshotUnchanged(b *testing.B) {
 	store, err := Open(b.Context(), b.TempDir(), RepoIdentity{ID: "benchrepo0000001"})
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	b.Cleanup(func() {
 		if err := store.Close(); err != nil {
 			b.Error(err)
 		}
 	})
 	for i := range 16 {
-		if err := store.SetRule(ScopeRepo, Rule{Name: fmt.Sprintf("rule-%d", i), Content: "be careful"}); err != nil {
-			b.Fatal(err)
-		}
-		if err := store.SetTopic(ScopeRepo, Topic{Slug: fmt.Sprintf("topic-%d", i), Content: "note"}); err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, store.SetRule(ScopeRepo, Rule{Name: fmt.Sprintf("rule-%d", i), Content: "be careful"}))
+		must.OK(b, store.SetTopic(ScopeRepo, Topic{Slug: fmt.Sprintf("topic-%d", i), Content: "note"}))
 	}
 	b.ReportAllocs()
 	for b.Loop() {

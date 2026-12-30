@@ -5,6 +5,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
@@ -57,13 +59,9 @@ func TestQueuedRPCOwnsData(t *testing.T) {
 		var frame wire.Frame
 		err := wire.Unmarshal(buf.Bytes(), &frame)
 		base.Buffers.Put(buf)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		var params wire.RPCParams
-		if err := wire.Unmarshal(frame.Params, &params); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, wire.Unmarshal(frame.Params, &params))
 		if string(params.Data) != want {
 			t.Fatalf("queued data = %q, want %q", params.Data, want)
 		}

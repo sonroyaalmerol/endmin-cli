@@ -10,6 +10,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
@@ -37,9 +39,7 @@ func writeCallHistory(arguments string) []llm.Message {
 func encodedArguments(t *testing.T, arguments map[string]any) string {
 	t.Helper()
 	encoded, err := json.Marshal(arguments)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return string(encoded)
 }
 
@@ -179,9 +179,7 @@ func replayedRequest(t *testing.T, dialect, reply string) []byte {
 		Model:    "model",
 		Messages: compactedToTokens(writeCallHistory(arguments), 400),
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return doer.body
 }
 
@@ -196,9 +194,7 @@ func TestCompactedArgumentsReplayThroughAnthropic(t *testing.T) {
 			} `json:"content"`
 		} `json:"messages"`
 	}
-	if err := json.Unmarshal(body, &request); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, json.Unmarshal(body, &request))
 	call := request.Messages[1].Content[0]
 	if call.Type != "tool_use" || call.ID != "call_7" || call.Input["path"] != writtenPath {
 		t.Fatalf("replayed call = %+v, want the compacted input rather than an empty object", call)
@@ -217,9 +213,7 @@ func TestCompactedArgumentsReplayThroughChatCompletions(t *testing.T) {
 			} `json:"tool_calls"`
 		} `json:"messages"`
 	}
-	if err := json.Unmarshal(body, &request); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, json.Unmarshal(body, &request))
 	call := request.Messages[1].ToolCalls[0]
 	if call.ID != "call_7" || decodedArguments(t, call.Function.Arguments)["path"] != writtenPath {
 		t.Fatalf("replayed call = %+v, want valid arguments that keep the path", call)

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/cli"
 )
 
@@ -34,9 +36,7 @@ func TestACPFlagsBuildAnEphemeralProvider(t *testing.T) {
 	if err != nil || option == nil {
 		t.Fatalf("acpOption = %v, %v", option, err)
 	}
-	if defaultModelKey() != "acp/default" {
-		t.Fatalf("defaultModelKey() = %q, want acp/default", defaultModelKey())
-	}
+	must.Equal(t, defaultModelKey(), "acp/default")
 }
 
 func TestACPOptionNeedsACommand(t *testing.T) {

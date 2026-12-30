@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -349,9 +351,7 @@ func TestDerivedRatiosAndContextStats(t *testing.T) {
 	if !closeTo(s.AvgContextFillRatio, (0.1+0.3)/2) {
 		t.Fatalf("AvgContextFillRatio = %v, want %v", s.AvgContextFillRatio, (0.1+0.3)/2)
 	}
-	if s.PeakContextTokens != 3000 {
-		t.Fatalf("PeakContextTokens = %d, want 3000", s.PeakContextTokens)
-	}
+	must.Equal(t, s.PeakContextTokens, 3000)
 	if !closeTo(s.TokensPerSecond, 300.0/10) {
 		t.Fatalf("TokensPerSecond = %v, want %v", s.TokensPerSecond, 300.0/10)
 	}

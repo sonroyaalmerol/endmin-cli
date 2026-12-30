@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -33,9 +35,7 @@ func TestTurnFallsBackToAToolCall(t *testing.T) {
 	}
 	checker := classifier.NewScopeChecker(scopeConfig("zai/scope-model"), models)
 	inScope, reason, err := checker.Turn(t.Context(), "execute", turnContract, turnSummary)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if inScope || reason != "replans in Execute" {
 		t.Fatalf("turn = %v %q, want the tool-call drift", inScope, reason)
 	}
@@ -49,9 +49,7 @@ func TestTurnFallsBackToAToolCall(t *testing.T) {
 
 func TestAToolWithoutADescriptionSendsNoDescriptionKey(t *testing.T) {
 	wire, err := json.Marshal(spec.ToolSpec{Name: classifier.AnswersTool})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if want := `{"name":"` + classifier.AnswersTool + `"}`; string(wire) != want {
 		t.Fatalf("wire = %s, want %s with the description key omitted", wire, want)
 	}
@@ -72,9 +70,7 @@ func TestTurnFallsBackWhenTheModelRefusesOutputConfig(t *testing.T) {
 	}
 	checker := classifier.NewScopeChecker(scopeConfig("zai/scope-model"), models)
 	inScope, reason, err := checker.Turn(t.Context(), "execute", turnContract, turnSummary)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if inScope || reason != "replans in Execute" {
 		t.Fatalf("turn = %v %q, want the tool-call drift", inScope, reason)
 	}
@@ -90,9 +86,7 @@ func TestTurnIsInScopeAndNotifiesOnceWithoutAScopeModel(t *testing.T) {
 	checker.Notify = func(msg string) { notices = append(notices, msg) }
 	for call := range 2 {
 		inScope, reason, err := checker.Turn(t.Context(), "plan", turnContract, turnSummary)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if !inScope || reason != classifier.ScopeVerdictReasonUnavailable {
 			t.Fatalf("call %d: turn = %v %q, want in-scope with the unavailable reason", call, inScope, reason)
 		}
@@ -125,9 +119,7 @@ func TestATurnCheckWalksPastARateLimitedModel(t *testing.T) {
 	}
 	checker := classifier.NewScopeChecker(scopeConfig("zai/rate-limited", "zai/working"), models)
 	inScope, reason, err := checker.Turn(t.Context(), "plan", turnContract, turnSummary)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !inScope || reason != "fits the contract" {
 		t.Fatalf("in scope = %v %q, want the second model's answer", inScope, reason)
 	}
@@ -188,9 +180,7 @@ func TestATurnCheckStopsWhenTheSameProblemRepeats(t *testing.T) {
 	}
 	checker := classifier.NewScopeChecker(scopeConfig("zai/working"), models)
 	inScope, reason, err := checker.Turn(t.Context(), "plan", turnContract, turnSummary)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !inScope || reason != classifier.ScopeVerdictReasonUnavailable {
 		t.Fatalf("in scope = %v %q, want the unavailable reason after the same problem repeats", inScope, reason)
 	}

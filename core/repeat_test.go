@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
@@ -16,9 +18,7 @@ func repeatFixture(t testing.TB, mutate func(*Options)) *hostFixture {
 	f := newFixture(t, mutate)
 	f.host.setEntries(stageEntries(workflow.StageExecute))
 	f.host.SetActive([]string{"read"})
-	if err := os.WriteFile(filepath.Join(f.host.Cwd(), "notes.txt"), []byte("normal tool output"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(f.host.Cwd(), "notes.txt"), []byte("normal tool output"), 0o600))
 	return f
 }
 
@@ -58,9 +58,7 @@ func searchAroundAnOutsideWrite(t *testing.T, f *hostFixture) mcp.Result {
 		return result
 	}
 	search()
-	if err := os.WriteFile(filepath.Join(f.host.Cwd(), "outside.txt"), []byte("written by another program"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(f.host.Cwd(), "outside.txt"), []byte("written by another program"), 0o600))
 	return search()
 }
 

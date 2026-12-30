@@ -15,6 +15,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/probe"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
@@ -24,9 +26,7 @@ import (
 func waitToolAt(t *testing.T, root string, opts ...toolloop.WorkspaceOption) toolloop.Tool {
 	t.Helper()
 	tools, err := toolloop.WorkspaceTools(root, opts...)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, tool := range tools {
 		if tool.Name == toolloop.WaitUntilToolName {
 			return tool
@@ -53,9 +53,7 @@ func TestWaitUntilSucceedsOnURL(t *testing.T) {
 
 func TestWaitUntilSucceedsOnTCP(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := listener.Close(); err != nil {
 			t.Errorf("close listener: %v", err)
@@ -153,14 +151,10 @@ func TestWaitUntilRejectsNegativeTimes(t *testing.T) {
 func TestWaitUntilRefusesAgentSettingsDatabase(t *testing.T) {
 	root, agent := t.TempDir(), t.TempDir()
 	db := filepath.Join(agent, "settings.db")
-	if err := os.WriteFile(db, []byte("private"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(db, []byte("private"), 0o600))
 	tool := waitToolAt(t, root, toolloop.WithAgentDir(agent))
 	args, err := json.Marshal(map[string]string{"command": "strings '" + db + "'"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	_, err = tool.Run(t.Context(), args)
 	if err == nil {
 		t.Fatal("wait_until read the agent settings database")
@@ -194,9 +188,7 @@ func TestWaitUntilEnforcesStrictShellGuard(t *testing.T) {
 func TestWaitUntilRefusesMutatingCommand(t *testing.T) {
 	root := t.TempDir()
 	keep := filepath.Join(root, "keep")
-	if err := os.WriteFile(keep, []byte("keep"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(keep, []byte("keep"), 0o644))
 	tool := waitToolAt(t, root)
 	if _, err := tool.Run(t.Context(), json.RawMessage(`{"command":"rm keep"}`)); !errors.Is(err, toolloop.ErrWaitReadOnly) {
 		t.Fatalf("err = %v, want ErrWaitReadOnly", err)

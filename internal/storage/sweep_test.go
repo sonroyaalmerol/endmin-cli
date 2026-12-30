@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 )
 
@@ -16,20 +18,14 @@ const day = 24 * time.Hour
 
 func write(t testing.TB, path, text string, at time.Time) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(path, at, at); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(path, []byte(text), 0o600))
+	must.OK(t, os.Chtimes(path, at, at))
 }
 
 func names(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var out []string
 	for _, entry := range entries {
 		out = append(out, entry.Name())
@@ -44,14 +40,10 @@ func TestSweepCompressesThenDeletes(t *testing.T) {
 	write(t, filepath.Join(dir, "old.log"), text, now.Add(-2*day))
 	write(t, filepath.Join(dir, "ancient.log"), text, now.Add(-40*day))
 	write(t, filepath.Join(dir, "other.txt"), text, now.Add(-40*day))
-	if err := os.Mkdir(filepath.Join(dir, "dir.log"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(filepath.Join(dir, "dir.log"), 0o700))
 	rule := storage.Rule{Dir: dir, Pattern: "*.log", Compress: day, Keep: 30 * day}
 	freed, err := storage.Sweep(t.Context(), now, rule, storage.Rule{Dir: filepath.Join(dir, "missing"), Pattern: "*"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if freed.Removed != 1 || freed.Compressed != 1 || freed.Bytes <= int64(len(text)) {
 		t.Fatalf("freed = %+v", freed)
 	}
@@ -107,9 +99,7 @@ func TestADamagedFileIsAnErrorNotACrash(t *testing.T) {
 	if _, err := storage.Compress(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(path+storage.Suffix, 60); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Truncate(path+storage.Suffix, 60))
 	if _, err := storage.ReadFile(path + storage.Suffix); err == nil {
 		t.Error("a cut file was read")
 	}
@@ -119,17 +109,13 @@ func TestRotate(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "endmin-cli.log")
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	if err := storage.Rotate(path, 5, now); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, storage.Rotate(path, 5, now))
 	write(t, path, "12345", now)
 	if err := storage.Rotate(path, 5, now); err != nil || len(names(t, dir)) != 1 {
 		t.Fatalf("rotated a small log: %v", err)
 	}
 	write(t, path, "123456", now)
-	if err := storage.Rotate(path, 5, now); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, storage.Rotate(path, 5, now))
 	if got := names(t, dir); !slices.Equal(got, []string{"endmin-cli-20260102T030405.log"}) {
 		t.Fatalf("files = %v", got)
 	}

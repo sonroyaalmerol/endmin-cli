@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
 
@@ -66,9 +68,7 @@ func TestBridgeJobWaitLimitCancelsJob(t *testing.T) {
 	job := slowJob(f.host, "job-limit", make(chan struct{}))
 
 	first, err := handler.Await(context.Background(), job)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if first.IsError || !strings.Contains(first.Text, "End your turn") {
 		t.Fatalf("first pending result = %+v", first)
 	}
@@ -125,13 +125,9 @@ func TestBridgeJobOutlivesCallBudget(t *testing.T) {
 	job := slowJob(f.host, "job-1", release)
 	job.Progress("Backing up 300 files")
 	job.Progress("")
-	if got := f.host.Activity().Doing; !strings.Contains(got, "Backing up 300 files") {
-		t.Fatalf("activity = %q", got)
-	}
+	must.Contain(t, f.host.Activity().Doing, "Backing up 300 files")
 	res, err := handler.Await(context.Background(), job)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.Contains(res.Text, "Backing up 300 files") || res.IsError || toolbridge.JobID(res.Text) != "job-1" || !strings.Contains(res.Text, "End your turn") {
 		t.Fatalf("pending result = %+v", res)
 	}
@@ -142,9 +138,7 @@ func TestBridgeJobOutlivesCallBudget(t *testing.T) {
 	}
 
 	busy, err := handler.Call(context.Background(), "read_file", json.RawMessage(`{"path":"x"}`), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !busy.IsError || !strings.Contains(busy.Text, "job-1") {
 		t.Fatalf("busy result = %+v", busy)
 	}
@@ -158,9 +152,7 @@ func TestBridgeJobOutlivesCallBudget(t *testing.T) {
 		t.Fatal("finished job still tracked")
 	}
 	again, err := handler.Call(context.Background(), WaitToolName, json.RawMessage(`{"job":"job-1"}`), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !again.IsError {
 		t.Fatalf("wait after the result came = %+v, want an error", again)
 	}
@@ -179,9 +171,7 @@ func TestAWaitTakesAResultStillWaitingToComeAsAMessage(t *testing.T) {
 	close(release)
 	testkit.WaitFor(t, 5*time.Second, func() bool { return f.host.jobs.Get("job-late") == nil && f.host.queue.Pending() > 0 }, "the queued result")
 	res, err := handler.Call(context.Background(), WaitToolName, json.RawMessage(`{"job":"job-late"}`), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if res.IsError || !strings.Contains(res.Text, "implemented") {
 		t.Fatalf("wait = %+v, want the queued result", res)
 	}
@@ -272,9 +262,7 @@ func TestAbortCancelsAJobThatOutlivedItsTurn(t *testing.T) {
 	stopDriver(t, f.host)
 	job := slowJob(f.host, "job-4", make(chan struct{}))
 	f.host.endPrompt()
-	if err := f.host.Abort(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, f.host.Abort(context.Background()))
 	<-job.Done
 	time.Sleep(20 * time.Millisecond)
 	if item, ok := f.host.queue.Next(); ok {
@@ -290,9 +278,7 @@ func TestBridgeJobWaitDeliversSteeringToAnAgentThatCannotPullIt(t *testing.T) {
 	f.host.callBudget = time.Minute
 	handler := newBridgeHandler(f.host)
 	session, err := f.host.sess.currentSession()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	f.host.queue.BeginPrompt(session)
 	defer f.host.queue.EndPrompt()
 	release := make(chan struct{})
@@ -355,18 +341,14 @@ func TestAStageDoesNotEndBeforeItHeardWhatTheUserWrote(t *testing.T) {
 	stopDriver(t, f.host)
 	handler := newBridgeHandler(f.host)
 	session, err := f.host.sess.currentSession()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	f.host.queue.BeginPrompt(session)
 	defer f.host.queue.EndPrompt()
 	f.host.queue.Push(conversation.Item{Text: "keep it to one flag", Steer: true, User: true})
 	f.host.queue.Push(conversation.Item{Text: "and document it", Steer: true, User: true})
 	f.host.queue.Push(conversation.Item{Text: "then add a /wine command", User: true})
 	held, err := handler.Call(t.Context(), "workflow_handoff", json.RawMessage(`{"markdown":"# Plan","outcome":"advance"}`), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !held.IsError || !strings.Contains(held.Text, "keep it to one flag") || !strings.Contains(held.Text, "and document it") || !strings.Contains(held.Text, "jump") {
 		t.Fatalf("handoff = %+v, want it held with both messages and the way back", held)
 	}
@@ -399,9 +381,7 @@ func TestBackgroundJobAnswersAtOnceAndLeavesReadsFree(t *testing.T) {
 
 	close(release)
 	done, err := handler.Call(context.Background(), WaitToolName, json.RawMessage(`{"job":"scout-1"}`), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if done.IsError || !strings.HasPrefix(done.Text, "implemented") {
 		t.Fatalf("wait result = %+v, want the job's result", done)
 	}
@@ -455,9 +435,7 @@ func TestDiscoverWorkerMayRunInTheBackground(t *testing.T) {
 		var schema struct {
 			Properties map[string]json.RawMessage `json:"properties"`
 		}
-		if err := json.Unmarshal(tool.Parameters, &schema); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, json.Unmarshal(tool.Parameters, &schema))
 		if _, ok := schema.Properties[toolbridge.BackgroundParam]; !ok {
 			t.Fatalf("%s does not declare %s", tool.Name, toolbridge.BackgroundParam)
 		}
@@ -533,7 +511,7 @@ func TestALongWorkspaceCallGoesOnInTheBackground(t *testing.T) {
 	f.host.callBudget = 200 * time.Millisecond
 	f.host.maxJobWaits = 1 << 20
 	handler := newBridgeHandler(f.host)
-	if err := os.WriteFile(filepath.Join(f.host.Cwd(), "slow.sh"), []byte("sleep 2; echo finished k3y-9fA2bC7d\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.host.Cwd(), "slow.sh"), []byte("sleep 0.5; echo finished k3y-9fA2bC7d\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

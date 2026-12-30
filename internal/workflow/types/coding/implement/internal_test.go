@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
@@ -129,16 +131,12 @@ func goWorkspace(t *testing.T) string {
 
 func writeWorkspaceFile(t *testing.T, dir, name, text string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600))
 }
 
 func renameWorkspaceFile(t *testing.T, dir, from, to string) {
 	t.Helper()
-	if err := os.Rename(filepath.Join(dir, from), filepath.Join(dir, to)); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Rename(filepath.Join(dir, from), filepath.Join(dir, to)))
 }
 
 func observeSuccessfulRun(g *ProjectChecked, command string) {
@@ -321,9 +319,7 @@ func TestACommandThatChangesNothingKeepsThePassingCheck(t *testing.T) {
 
 func TestACommandChangeToAnUncommittedFileIsSeenFromASubdirectory(t *testing.T) {
 	module := filepath.Join(goWorkspace(t), "module")
-	if err := os.Mkdir(module, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(module, 0o755))
 	writeWorkspaceFile(t, module, moduleFile, moduleText)
 	g := NewProjectChecked(t.Context(), module)
 	passProjectCheck(g, "p1")
@@ -557,9 +553,7 @@ type programInput struct {
 func toolCall(t *testing.T, tool string, args programInput) llm.ToolCall {
 	t.Helper()
 	encoded, err := json.Marshal(args)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return llm.ToolCall{Name: tool, Arguments: string(encoded)}
 }
 
@@ -572,16 +566,10 @@ func linkedWorktree(t *testing.T) (main, admin, worktree string) {
 	t.Helper()
 	main = repoDir(t)
 	admin = filepath.Join(main, ".git", "worktrees", "wt")
-	if err := os.MkdirAll(admin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(admin, "commondir"), []byte("../..\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(admin, 0o755))
+	must.OK(t, os.WriteFile(filepath.Join(admin, "commondir"), []byte("../..\n"), 0o644))
 	worktree = t.TempDir()
-	if err := os.WriteFile(filepath.Join(worktree, ".git"), []byte("gitdir: "+admin+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(worktree, ".git"), []byte("gitdir: "+admin+"\n"), 0o644))
 	return main, admin, worktree
 }
 
@@ -590,13 +578,9 @@ func repoDir(t *testing.T) string {
 	dir := t.TempDir()
 	gitDir := filepath.Join(dir, ".git")
 	for _, name := range []string{"objects", "refs"} {
-		if err := os.MkdirAll(filepath.Join(gitDir, name), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Join(gitDir, name), 0o755))
 	}
-	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
 	return dir
 }
 
@@ -648,9 +632,7 @@ func TestImplementerGateRefusesGitCommitInTheCurrentRepository(t *testing.T) {
 func TestImplementerGateRefusesGitCommitWhenTheGitEntryIsNotARepository(t *testing.T) {
 	workspace := repoDir(t)
 	stray := filepath.Join(workspace, "stray")
-	if err := os.MkdirAll(filepath.Join(stray, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Join(stray, ".git"), 0o755))
 	gate := implementerGate(workspace, nil)
 	command := `git -C ` + stray + ` commit -m "msg"`
 	if err := gate(t.Context(), shellScriptCall(t, command)); err != errImplementerCommit {
@@ -661,13 +643,9 @@ func TestImplementerGateRefusesGitCommitWhenTheGitEntryIsNotARepository(t *testi
 func TestImplementerGateRefusesGitCommitBelowAStrayGitDirectory(t *testing.T) {
 	workspace := repoDir(t)
 	stray := filepath.Join(workspace, "stray")
-	if err := os.MkdirAll(filepath.Join(stray, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Join(stray, ".git"), 0o755))
 	child := filepath.Join(stray, "child")
-	if err := os.Mkdir(child, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(child, 0o755))
 	gate := implementerGate(workspace, nil)
 	command := `git -C ` + child + ` commit -m "msg"`
 	if err := gate(t.Context(), shellScriptCall(t, command)); err != errImplementerCommit {
@@ -678,12 +656,8 @@ func TestImplementerGateRefusesGitCommitBelowAStrayGitDirectory(t *testing.T) {
 func TestImplementerGateRefusesGitCommitInARepositoryBelowAMalformedGitFile(t *testing.T) {
 	other := repoDir(t)
 	sub := filepath.Join(other, "sub")
-	if err := os.Mkdir(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(sub, ".git"), []byte("not a gitdir\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(sub, 0o755))
+	must.OK(t, os.WriteFile(filepath.Join(sub, ".git"), []byte("not a gitdir\n"), 0o644))
 	gate := implementerGate(repoDir(t), nil)
 	command := `git -C ` + sub + ` commit -m "msg"`
 	if err := gate(t.Context(), shellScriptCall(t, command)); err != errImplementerCommit {
@@ -694,9 +668,7 @@ func TestImplementerGateRefusesGitCommitInARepositoryBelowAMalformedGitFile(t *t
 func TestImplementerGateRefusesGitCommitInAnOuterRepositoryBelowAStrayGitDirectory(t *testing.T) {
 	outer := repoDir(t)
 	workspace := filepath.Join(outer, "sub")
-	if err := os.MkdirAll(filepath.Join(workspace, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Join(workspace, ".git"), 0o755))
 	gate := implementerGate(workspace, nil)
 	command := `git -C .. commit -m "msg"`
 	if err := gate(t.Context(), shellScriptCall(t, command)); err != errImplementerCommit {
@@ -708,12 +680,8 @@ func TestImplementerGateRefusesGitCommitBelowAGitDirectoryWithoutRefs(t *testing
 	workspace := repoDir(t)
 	child := filepath.Join(workspace, "sub")
 	gitDir := filepath.Join(child, ".git")
-	if err := os.MkdirAll(filepath.Join(gitDir, "objects"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Join(gitDir, "objects"), 0o755))
+	must.OK(t, os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
 	gate := implementerGate(workspace, nil)
 	command := `git -C ` + child + ` commit -m "msg"`
 	if err := gate(t.Context(), shellScriptCall(t, command)); err != errImplementerCommit {
@@ -726,9 +694,7 @@ func TestImplementerGateRefusesGitCommitInBackground(t *testing.T) {
 		Action string   `json:"action"`
 		Argv   []string `json:"argv"`
 	}{toolloop.BackgroundStart, []string{"git", "commit", "-m", "msg"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	call := llm.ToolCall{Name: toolloop.BackgroundToolName, Arguments: string(args)}
 	gate := implementerGate(repoDir(t), nil)
 	if err := gate(t.Context(), call); err != errImplementerCommit {
@@ -739,9 +705,7 @@ func TestImplementerGateRefusesGitCommitInBackground(t *testing.T) {
 func TestImplementerGateRefusesGitCommitWhenTargetRepoSharesWorkspaceOrAddDir(t *testing.T) {
 	workspace := repoDir(t)
 	sub := filepath.Join(workspace, "sub")
-	if err := os.Mkdir(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(sub, 0o755))
 	addDir := repoDir(t)
 	gate := implementerGate(sub, []string{addDir})
 	commands := []string{
@@ -797,14 +761,10 @@ func TestImplementerGateRefusesEnvWrappedCommit(t *testing.T) {
 func TestImplementerGateRefusesGitCommitThroughASymlinkedTarget(t *testing.T) {
 	workspace := repoDir(t)
 	sub := filepath.Join(workspace, "sub")
-	if err := os.Mkdir(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(sub, 0o755))
 	other := repoDir(t)
 	link := filepath.Join(other, "link")
-	if err := os.Symlink(sub, link); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Symlink(sub, link))
 	gate := implementerGate(workspace, nil)
 	commands := []string{
 		`git -C ` + link + ` commit -m "msg"`,
@@ -858,9 +818,7 @@ func TestImplementerGateRefusesACommitByRunProgramWhereItRuns(t *testing.T) {
 			Argv []string `json:"argv"`
 			Cwd  string   `json:"cwd"`
 		}{[]string{"git", "commit", "-m", "msg"}, cwd})
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		return gate(t.Context(), llm.ToolCall{Name: toolloop.RunProgramToolName, Arguments: string(args)})
 	}
 	if err := commit(""); err != errImplementerCommit {
@@ -947,13 +905,9 @@ func TestAShellScriptNeverCountsAsAPassingCheck(t *testing.T) {
 func TestImplementerGateRefusesADirectGitCommitArgv(t *testing.T) {
 	workspace, other, addDir := repoDir(t), repoDir(t), repoDir(t)
 	sub := filepath.Join(workspace, "sub")
-	if err := os.Mkdir(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Mkdir(sub, 0o755))
 	link := filepath.Join(other, "link")
-	if err := os.Symlink(sub, link); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Symlink(sub, link))
 	gate := implementerGate(workspace, []string{addDir})
 	cases := [][]string{
 		{"git", "commit", "-m", `"msg`},
@@ -1042,9 +996,7 @@ func TestImplementerGateRefusesACommitNamedByArgvAndEnv(t *testing.T) {
 	}
 	for _, call := range cases {
 		args, err := json.Marshal(call)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		if err := gate(t.Context(), llm.ToolCall{Name: toolloop.RunProgramToolName, Arguments: string(args)}); err != errImplementerCommit {
 			t.Errorf("%s = %v, want errImplementerCommit because argv and env can reach the workspace repository", args, err)
 		}

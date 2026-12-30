@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -21,10 +20,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -227,6 +228,7 @@ func modelKeys(models []specpkg.Model) []string {
 }
 
 func TestRegistryResolveAndWireModel(t *testing.T) {
+	t.Parallel()
 	cfg := specpkg.ModelConfig{Providers: map[string]specpkg.Provider{
 		"acpagent": {Kind: specpkg.ProviderKindACP, Command: "agent-bin", Models: []string{"fast"}},
 	}}
@@ -332,6 +334,7 @@ func TestRegistryResolveAndWireModel(t *testing.T) {
 }
 
 func TestPolicyGating(t *testing.T) {
+	t.Parallel()
 	cfg := specpkg.ModelConfig{Providers: map[string]specpkg.Provider{
 		"acpagent": {Kind: specpkg.ProviderKindACP, Command: "agent-bin", Models: []string{"fast"}},
 		"openai":   {Models: []string{"gpt-x"}},
@@ -393,9 +396,7 @@ func TestPolicyGating(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Models err = %v", err)
 			}
-			if got := modelKeys(models); !slices.Equal(got, tc.wantModels) {
-				t.Fatalf("Models = %v, want %v", got, tc.wantModels)
-			}
+			must.EqualSlices(t, modelKeys(models), tc.wantModels)
 			// The policy must gate runtime preparation and worker execution too,
 			// not just the catalog, or a disabled backend could still spawn.
 			for _, name := range []string{"antigravity", "acpagent", "zai"} {
@@ -424,6 +425,7 @@ func TestPolicyGating(t *testing.T) {
 }
 
 func TestRegistryModelsParallelAndRunnable(t *testing.T) {
+	t.Parallel()
 	const parallelBackends = 2 // one api catalog and one agy catalog
 	catalogs := newGate(parallelBackends)
 	cfg := specpkg.ModelConfig{Providers: map[string]specpkg.Provider{
@@ -458,9 +460,7 @@ func TestRegistryModelsParallelAndRunnable(t *testing.T) {
 		t.Fatal("Models listed backends one after another, want parallel")
 	}
 	want := []string{"acpagent/fast", "acpagent/slow", "antigravity/agy-1", "antigravity/agy-2", "zai/glm-4"}
-	if got := modelKeys(models); !slices.Equal(got, want) {
-		t.Fatalf("Models = %v, want %v", got, want)
-	}
+	must.EqualSlices(t, modelKeys(models), want)
 	for _, model := range models {
 		if model.Provider == "" || model.ID == "" {
 			t.Fatalf("model %+v has an incomplete key", model)
@@ -515,6 +515,7 @@ func failingModelsRegistry(logger *slog.Logger, err error) *agent.BackendRegistr
 }
 
 func TestRegistryModelsSuppressesWarningForCanceledContext(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var logs bytes.Buffer
@@ -528,6 +529,7 @@ func TestRegistryModelsSuppressesWarningForCanceledContext(t *testing.T) {
 }
 
 func TestRegistryModelsSuppressesWarningForCanceledBackendError(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	registry := failingModelsRegistry(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})), context.Canceled)
 	if _, err := registry.Models(context.Background()); !errors.Is(err, context.Canceled) {
@@ -539,6 +541,7 @@ func TestRegistryModelsSuppressesWarningForCanceledBackendError(t *testing.T) {
 }
 
 func TestRegistryModelsLogsWarningForLiveFailure(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	registry := failingModelsRegistry(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})), errors.New("agy offline"))
 	if _, err := registry.Models(context.Background()); err == nil {
@@ -550,6 +553,7 @@ func TestRegistryModelsLogsWarningForLiveFailure(t *testing.T) {
 }
 
 func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
+	t.Parallel()
 	cfg := specpkg.ModelConfig{
 		MaxTokens: map[string]int{"zai/model-x": 256},
 		Providers: map[string]specpkg.Provider{
@@ -571,9 +575,7 @@ func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
 
 	t.Run("prepare api runtime", func(t *testing.T) {
 		b, ref, err := registry.Resolve("zai/model-x")
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		spec, err := b.PrepareRuntime(ctx, agent.RuntimeEnv{})
 		if err != nil {
 			t.Fatalf("PrepareRuntime err = %v", err)
@@ -744,12 +746,8 @@ func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
 	t.Run("execute antigravity worker pinned account", func(t *testing.T) {
 		dir := t.TempDir()
 		tokenPath := agent.AgyAccountTokenPath(dir, "work")
-		if err := os.MkdirAll(filepath.Dir(tokenPath), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(tokenPath, []byte(`{"token":{"access_token":"work"}}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.MkdirAll(filepath.Dir(tokenPath), 0o700))
+		must.OK(t, os.WriteFile(tokenPath, []byte(`{"token":{"access_token":"work"}}`), 0o600))
 		pinned := agent.NewBackendRegistry(agent.BackendDeps{
 			Config:   cfg,
 			AgentDir: dir,
@@ -768,13 +766,9 @@ func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
 		}
 		link := filepath.Join(dir, "agy", "gemini", "antigravity-cli")
 		current, err := os.Readlink(link)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		want := filepath.Join(dir, "agy", "accounts", "work", "antigravity-cli")
-		if current != want {
-			t.Fatalf("app data link = %q, want %q", current, want)
-		}
+		must.Equal(t, current, want)
 		calls := agy.Calls()
 		if last := calls[len(calls)-1]; slices.Contains(last.Args, "--gemini-dir") {
 			t.Fatalf("agy argv %v must not pass --gemini-dir", last.Args)
@@ -783,6 +777,7 @@ func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
 }
 
 func TestAPIWorkerWalksAccounts(t *testing.T) {
+	t.Parallel()
 	cfg := specpkg.ModelConfig{
 		MaxTokens: map[string]int{"zai/model-x": 256},
 		Providers: map[string]specpkg.Provider{
@@ -814,12 +809,11 @@ func TestAPIWorkerWalksAccounts(t *testing.T) {
 		t.Fatalf("worker result = %+v, want account ok from zai/model-x", result)
 	}
 	want := []string{"Bearer key-default", "Bearer key-work"}
-	if got := httpDoer.Auths(); !slices.Equal(got, want) {
-		t.Fatalf("auth headers = %v, want %v", got, want)
-	}
+	must.EqualSlices(t, httpDoer.Auths(), want)
 }
 
 func TestAPIWorkerPinnedAccountDoesNotWalk(t *testing.T) {
+	t.Parallel()
 	cfg := specpkg.ModelConfig{
 		MaxTokens: map[string]int{"zai/model-x": 256},
 		Providers: map[string]specpkg.Provider{
@@ -882,6 +876,7 @@ func permissionScript() testkit.Script {
 }
 
 func TestPolicyRejectSelectsRejectOption(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, func(o *agent.Options) {
 		o.Policy = agent.PolicyFunc(func(_ context.Context, _ agent.PermissionRequest) (agent.Decision, error) {
 			return agent.Decision{Verdict: agent.VerdictReject}, nil
@@ -899,6 +894,7 @@ func TestPolicyRejectSelectsRejectOption(t *testing.T) {
 }
 
 func TestPolicyInvalidOptionIsRejected(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, func(o *agent.Options) {
 		o.Policy = agent.PolicyFunc(func(_ context.Context, _ agent.PermissionRequest) (agent.Decision, error) {
 			return agent.Decision{Verdict: agent.VerdictAllow, OptionID: "bogus"}, nil
@@ -915,6 +911,7 @@ func TestPolicyInvalidOptionIsRejected(t *testing.T) {
 }
 
 func TestPermissionTimeoutRejects(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, func(o *agent.Options) {
 		o.PermissionTimeout = 50 * time.Millisecond
 	})
@@ -938,6 +935,7 @@ func TestPermissionTimeoutRejects(t *testing.T) {
 }
 
 func TestRespondPermissionFlow(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, nil)
 	session := newSession(t, rt)
 	fake.SetScript(permissionScript())
@@ -966,9 +964,7 @@ func TestRespondPermissionFlow(t *testing.T) {
 	if err := rt.RespondPermission("missing", "allow-once"); !errors.Is(err, agent.ErrNotFound) {
 		t.Fatalf("error = %v", err)
 	}
-	if err := rt.RespondPermission(prompt.RequestID, "allow-once"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, rt.RespondPermission(prompt.RequestID, "allow-once"))
 	out := <-results
 	if out.err != nil || out.stop != acp.StopEndTurn {
 		t.Fatalf("result = %+v", out)
@@ -991,46 +987,32 @@ func allowAll() agent.PermissionPolicy {
 }
 
 func TestFileSystemReadAndWrite(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, func(o *agent.Options) { o.Policy = allowAll() })
 	session := newSession(t, rt)
 	source := filepath.Join(session.Cwd(), "notes.txt")
-	if err := os.WriteFile(source, []byte("a\nb\nc\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(source, []byte("a\nb\nc\n"), 0o644))
 	var read acp.ReadTextFileResult
-	if err := fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: "notes.txt"}, &read); err != nil {
-		t.Fatal(err)
-	}
-	if read.Content != "a\nb\nc\n" {
-		t.Fatalf("content = %q", read.Content)
-	}
+	must.OK(t, fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: "notes.txt"}, &read))
+	must.Equal(t, read.Content, "a\nb\nc\n")
 	line, limit := 2, 1
-	if err := fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: "notes.txt", Line: &line, Limit: &limit}, &read); err != nil {
-		t.Fatal(err)
-	}
-	if read.Content != "b" {
-		t.Fatalf("content = %q", read.Content)
-	}
-	if err := fake.Call(context.Background(), acp.MethodWriteTextFile, acp.WriteTextFileParams{SessionID: session.ID(), Path: "sub/new.txt", Content: "hi"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: "notes.txt", Line: &line, Limit: &limit}, &read))
+	must.Equal(t, read.Content, "b")
+	must.OK(t, fake.Call(context.Background(), acp.MethodWriteTextFile, acp.WriteTextFileParams{SessionID: session.ID(), Path: "sub/new.txt", Content: "hi"}, nil))
 	written, err := os.ReadFile(filepath.Join(session.Cwd(), "sub", "new.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if string(written) != "hi" {
 		t.Fatalf("written = %q", written)
 	}
 }
 
 func TestFileSystemDeniesPathEscape(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, func(o *agent.Options) { o.Policy = allowAll() })
 	session := newSession(t, rt)
 	outside := t.TempDir()
 	secret := filepath.Join(outside, "secret.txt")
-	if err := os.WriteFile(secret, []byte("secret"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(secret, []byte("secret"), 0o644))
 	var read acp.ReadTextFileResult
 	if err := fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: secret}, &read); err == nil {
 		t.Fatal("absolute escape allowed")
@@ -1060,26 +1042,20 @@ func TestFileSystemDeniesPathEscape(t *testing.T) {
 }
 
 func TestFileSystemAllowsAddDirs(t *testing.T) {
+	t.Parallel()
 	shared := t.TempDir()
 	file := filepath.Join(shared, "shared.txt")
-	if err := os.WriteFile(file, []byte("shared"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(file, []byte("shared"), 0o644))
 	rt, fake := newRuntime(t, func(o *agent.Options) { o.Policy = allowAll() })
 	session, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir(), AddDirs: []string{shared}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	var read acp.ReadTextFileResult
-	if err := fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: file}, &read); err != nil {
-		t.Fatal(err)
-	}
-	if read.Content != "shared" {
-		t.Fatalf("content = %q", read.Content)
-	}
+	must.OK(t, fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: file}, &read))
+	must.Equal(t, read.Content, "shared")
 }
 
 func TestWriteRequiresPermission(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, func(o *agent.Options) {
 		o.PermissionTimeout = 50 * time.Millisecond
 	})
@@ -1114,6 +1090,7 @@ func TestMCPEnvHelperProcess(t *testing.T) {
 }
 
 func TestStarterPassesEnvToMCPDial(t *testing.T) {
+	t.Parallel()
 	out := filepath.Join(t.TempDir(), "env")
 	rt, err := agent.New(t.Context(), agent.Options{
 		Starter: agent.APIStarter(agent.APIOptions{
@@ -1123,9 +1100,7 @@ func TestStarterPassesEnvToMCPDial(t *testing.T) {
 		}),
 		Env: []string{"TMPDIR=/scratch-tmp"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -1158,6 +1133,7 @@ func TestStarterPassesEnvToMCPDial(t *testing.T) {
 }
 
 func TestScratchRedirectsTempFileSystem(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, func(o *agent.Options) {
 		o.Policy = allowAll()
 		o.ScratchDir = t.TempDir()
@@ -1169,34 +1145,22 @@ func TestScratchRedirectsTempFileSystem(t *testing.T) {
 	session := newSession(t, rt)
 	unique := fmt.Sprintf("endmin-scratch-%d", time.Now().UnixNano())
 	real := filepath.Join(os.TempDir(), unique, "a.txt")
-	if err := fake.Call(context.Background(), acp.MethodWriteTextFile, acp.WriteTextFileParams{SessionID: session.ID(), Path: real, Content: "hello"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, fake.Call(context.Background(), acp.MethodWriteTextFile, acp.WriteTextFileParams{SessionID: session.ID(), Path: real, Content: "hello"}, nil))
 	if _, err := os.Stat(filepath.Join(os.TempDir(), unique)); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the real temp path was written: %v", err)
 	}
 	data, err := os.ReadFile(filepath.Join(root, unique, "a.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if string(data) != "hello" {
 		t.Fatalf("content = %q", data)
 	}
 	var read acp.ReadTextFileResult
-	if err := fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: real}, &read); err != nil {
-		t.Fatal(err)
-	}
-	if read.Content != "hello" {
-		t.Fatalf("content = %q", read.Content)
-	}
+	must.OK(t, fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: real}, &read))
+	must.Equal(t, read.Content, "hello")
 	local := filepath.Join(session.Cwd(), "local.txt")
-	if err := fake.Call(context.Background(), acp.MethodWriteTextFile, acp.WriteTextFileParams{SessionID: session.ID(), Path: local, Content: "workspace"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, fake.Call(context.Background(), acp.MethodWriteTextFile, acp.WriteTextFileParams{SessionID: session.ID(), Path: local, Content: "workspace"}, nil))
 	localData, err := os.ReadFile(local)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if string(localData) != "workspace" {
 		t.Fatalf("workspace content = %q", localData)
 	}
@@ -1218,24 +1182,21 @@ func TestScratchRedirectsTempFileSystem(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := rt.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, rt.Close(ctx))
 	if _, err := os.Stat(root); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the scratch dir survived close: %v", err)
 	}
 }
 
 func TestScratchRejectsSymlinkEscape(t *testing.T) {
+	t.Parallel()
 	rt, fake := newRuntime(t, func(o *agent.Options) {
 		o.Policy = allowAll()
 		o.ScratchDir = t.TempDir()
 	})
 	session := newSession(t, rt)
 	unique := fmt.Sprintf("endmin-scratch-%d", time.Now().UnixNano())
-	if err := os.MkdirAll(filepath.Join(rt.ScratchDir(), unique), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Join(rt.ScratchDir(), unique), 0o700))
 	outside := t.TempDir()
 	if err := os.Symlink(outside, filepath.Join(rt.ScratchDir(), unique, "escape")); err != nil {
 		if runtime.GOOS == "windows" {
@@ -1254,6 +1215,7 @@ func TestScratchRejectsSymlinkEscape(t *testing.T) {
 }
 
 func TestScratchCleanedOnSpawnFailure(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	starter := func(context.Context, acp.Config, []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
 		return nil, nil, nil, errors.New("spawn failed")
@@ -1262,9 +1224,7 @@ func TestScratchCleanedOnSpawnFailure(t *testing.T) {
 		t.Fatal("spawn failure was ignored")
 	}
 	entries, err := os.ReadDir(parent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(entries) != 0 {
 		t.Fatalf("scratch entries remain after a spawn failure: %v", entries)
 	}
@@ -1275,23 +1235,17 @@ func failoverSession(t *testing.T, comp agent.Completer, models, fallbacks []str
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, Models: models, Default: models[0]}, &fakeMCP{tools: testTools()})
 	sub := rt.Subscribe()
 	t.Cleanup(sub.Unsubscribe)
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := plainSession(t, rt)
 	if fallbacks != nil {
 		payload, err := json.Marshal(fallbacks)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := session.SetConfig(t.Context(), "model_fallbacks", string(payload)); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
+		must.OK(t, session.SetConfig(t.Context(), "model_fallbacks", string(payload)))
 	}
 	return rt, session, sub
 }
 
 func TestPromptFailsOverOnClassifiedErrors(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		err    error
@@ -1309,7 +1263,7 @@ func TestPromptFailsOverOnClassifiedErrors(t *testing.T) {
 				if n == 1 {
 					return llm.ChatResponse{}, tc.err
 				}
-				return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
+				return answered("ok"), nil
 			}}
 			_, session, sub := failoverSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"})
 			stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
@@ -1320,9 +1274,7 @@ func TestPromptFailsOverOnClassifiedErrors(t *testing.T) {
 				t.Fatalf("stop = %q, want end_turn", stop)
 			}
 			requests := comp.Requests()
-			if len(requests) != 2 {
-				t.Fatalf("requests = %d, want 2", len(requests))
-			}
+			must.Equal(t, len(requests), 2)
 			if requests[1].Provider != "zai" || requests[1].Model != "glm-5" {
 				t.Fatalf("retry provider/model = %q/%q, want zai/glm-5", requests[1].Provider, requests[1].Model)
 			}
@@ -1365,14 +1317,13 @@ func TestPromptFailsOverOnClassifiedErrors(t *testing.T) {
 			if option := updates[0].ConfigOptions[0]; option.ID != "model" || option.CurrentValue != "zai/glm-5" {
 				t.Fatalf("config option = %+v", option)
 			}
-			if got := session.Model(); got != "zai/glm-5" {
-				t.Fatalf("session model = %q, want zai/glm-5", got)
-			}
+			must.Equal(t, session.Model(), "zai/glm-5")
 		})
 	}
 }
 
 func TestPromptFailoverStopsAtExhaustion(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
 		return llm.ChatResponse{}, &llm.HTTPError{Status: 429, Body: "slow down"}
 	}}
@@ -1385,12 +1336,11 @@ func TestPromptFailoverStopsAtExhaustion(t *testing.T) {
 	if !strings.Contains(err.Error(), want) {
 		t.Fatalf("err = %q, want it to hold %q", err.Error(), want)
 	}
-	if got := len(comp.Requests()); got != 2 {
-		t.Fatalf("requests = %d, want 2", got)
-	}
+	must.Equal(t, len(comp.Requests()), 2)
 }
 
 func TestPromptWithoutFallbacksKeepsTheError(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
 		return llm.ChatResponse{}, &llm.HTTPError{Status: 429}
 	}}
@@ -1399,12 +1349,11 @@ func TestPromptWithoutFallbacksKeepsTheError(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "all models exhausted") {
 		t.Fatalf("err = %v", err)
 	}
-	if got := len(comp.Requests()); got != 1 {
-		t.Fatalf("requests = %d, want 1", got)
-	}
+	must.Equal(t, len(comp.Requests()), 1)
 }
 
 func TestPromptDoesNotFailOverWhenCancelled(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(ctx context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
 		return llm.ChatResponse{}, context.Canceled
 	}}
@@ -1414,9 +1363,7 @@ func TestPromptDoesNotFailOverWhenCancelled(t *testing.T) {
 	if _, err := session.Prompt(ctx, []acp.ContentBlock{acp.TextBlock("go")}); err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatalf("prompt err = %v", err)
 	}
-	if got := len(comp.Requests()); got != 0 {
-		t.Fatalf("requests = %d, want 0", got)
-	}
+	must.Equal(t, len(comp.Requests()), 0)
 }
 
 // overflowBody is the provider wording that both failover.Classify and
@@ -1442,18 +1389,11 @@ func clippingSession(t *testing.T, comp agent.Completer, models, fallbacks []str
 	}, &fakeMCP{tools: testTools()})
 	sub := rt.Subscribe()
 	t.Cleanup(sub.Unsubscribe)
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := plainSession(t, rt)
 	if fallbacks != nil {
 		payload, err := json.Marshal(fallbacks)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := session.SetConfig(t.Context(), "model_fallbacks", string(payload)); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
+		must.OK(t, session.SetConfig(t.Context(), "model_fallbacks", string(payload)))
 	}
 	return rt, session, sub
 }
@@ -1487,11 +1427,12 @@ func sameCacheKey(t *testing.T, requests []llm.ChatRequest) {
 }
 
 func TestPromptCompactsAndRetriesTheSameModelOnContextOverflow(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		if n == 1 {
 			return llm.ChatResponse{}, &llm.HTTPError{Status: 400, Body: overflowBody}
 		}
-		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
+		return answered("ok"), nil
 	}}
 	_, session, sub := clippingSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"}, overflowWindow)
 	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(strings.Repeat("x", 4000))})
@@ -1522,6 +1463,7 @@ func TestPromptCompactsAndRetriesTheSameModelOnContextOverflow(t *testing.T) {
 }
 
 func TestPromptExhaustsAfterARepeatedContextOverflow(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
 		return llm.ChatResponse{}, &llm.HTTPError{Status: 400, Body: overflowBody}
 	}}
@@ -1541,11 +1483,12 @@ func TestPromptExhaustsAfterARepeatedContextOverflow(t *testing.T) {
 }
 
 func TestPromptFailsOverWithoutCompactingOnANonOverflowRejection(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		if n == 1 {
 			return llm.ChatResponse{}, &llm.HTTPError{Status: 400, Body: rejectedBody}
 		}
-		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
+		return answered("ok"), nil
 	}}
 	_, session, _ := clippingSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"}, overflowWindow)
 	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(strings.Repeat("x", 4000))})
@@ -1556,13 +1499,9 @@ func TestPromptFailsOverWithoutCompactingOnANonOverflowRejection(t *testing.T) {
 		t.Fatalf("stop = %q, want end_turn", stop)
 	}
 	requests := comp.Requests()
-	if len(requests) != 2 {
-		t.Fatalf("requests = %d, want 2", len(requests))
-	}
+	must.Equal(t, len(requests), 2)
 	wire, err := json.Marshal([]any{requests[0].Messages, requests[0].Tools})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if least, most := requestBytes(requests[0])/4, len(wire)/4; least <= overflowWindow/2 || most >= overflowWindow*80/100 {
 		t.Fatalf("precondition: prompt = %d to %d tokens, want it above the compaction target and below the watermark of the %d window", least, most, overflowWindow)
 	}
@@ -1581,6 +1520,7 @@ func TestPromptFailsOverWithoutCompactingOnANonOverflowRejection(t *testing.T) {
 }
 
 func TestUsageAfterFailoverDescribesTheFallbackRequest(t *testing.T) {
+	t.Parallel()
 	const fallbackWindow = 1000
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		if n == 1 {
@@ -1598,25 +1538,16 @@ func TestUsageAfterFailoverDescribesTheFallbackRequest(t *testing.T) {
 	}, &fakeMCP{tools: testTools()})
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := session.SetConfig(t.Context(), "model_fallbacks", `["zai/glm-5"]`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(strings.Repeat("x", 40_000))}); err != nil {
-		t.Fatal(err)
-	}
+	session := plainSession(t, rt)
+	must.OK(t, session.SetConfig(t.Context(), "model_fallbacks", `["zai/glm-5"]`))
+	ask(t, session, strings.Repeat("x", 40_000))
 	var reported []acp.UsageUpdate
 	for _, event := range drain(sub) {
 		if usage, ok := event.Data.(acp.UsageUpdate); ok {
 			reported = append(reported, usage)
 		}
 	}
-	if len(reported) != 1 {
-		t.Fatalf("usage updates = %d, want 1", len(reported))
-	}
+	must.Equal(t, len(reported), 1)
 	if reported[0].Size != fallbackWindow {
 		t.Fatalf("usage size = %d, want the fallback window of %d", reported[0].Size, fallbackWindow)
 	}
@@ -1626,6 +1557,7 @@ func TestUsageAfterFailoverDescribesTheFallbackRequest(t *testing.T) {
 }
 
 func TestPromptExhaustsOnANonOverflowRejectionWithoutFallbacks(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
 		return llm.ChatResponse{}, &llm.HTTPError{Status: 400, Body: rejectedBody}
 	}}
@@ -1640,6 +1572,7 @@ func TestPromptExhaustsOnANonOverflowRejectionWithoutFallbacks(t *testing.T) {
 }
 
 func TestPromptCompactsProactivelyAtTheWatermark(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		if n == 1 {
 			return llm.ChatResponse{
@@ -1648,16 +1581,11 @@ func TestPromptCompactsProactivelyAtTheWatermark(t *testing.T) {
 				Usage:        json.RawMessage(`{"prompt_tokens":1000,"completion_tokens":5}`),
 			}, nil
 		}
-		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+		return answered("done"), nil
 	}}
-	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
-		return mcp.Result{Text: strings.Repeat("x", 4000)}, nil
-	}}
+	handler := &fakeMCP{tools: testTools(), hook: returning(strings.Repeat("x", 4000))}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 2400 }}, handler)
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := toolSession(t, rt)
 	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
 	if err != nil {
 		t.Fatalf("prompt: %v", err)
@@ -1666,9 +1594,7 @@ func TestPromptCompactsProactivelyAtTheWatermark(t *testing.T) {
 		t.Fatalf("stop = %q, want end_turn", stop)
 	}
 	requests := comp.Requests()
-	if len(requests) != 2 {
-		t.Fatalf("requests = %d, want 2", len(requests))
-	}
+	must.Equal(t, len(requests), 2)
 	sameCacheKey(t, requests)
 	toolOutput := ""
 	for _, message := range requests[1].Messages {
@@ -1694,14 +1620,12 @@ func TestPromptCompactsProactivelyAtTheWatermark(t *testing.T) {
 // across a compaction, and the session reports the compaction generation so a
 // client can tell the prompt it injected may be gone.
 func TestCompactionKeepsThePinnedPromptAndBumpsTheGeneration(t *testing.T) {
+	t.Parallel()
 	pinned := "standing instructions: follow the rules"
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		switch n {
 		case 1:
-			return llm.ChatResponse{
-				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: "read", Arguments: `{"path":"a.go"}`}},
-				FinishReason: "tool_calls",
-			}, nil
+			return calling(llm.ToolCall{ID: "call-1", Name: "read", Arguments: `{"path":"a.go"}`}), nil
 		case 2:
 			return llm.ChatResponse{
 				ToolCalls:    []llm.ToolCall{{ID: "call-2", Name: "read", Arguments: `{"path":"b.go"}`}},
@@ -1709,26 +1633,18 @@ func TestCompactionKeepsThePinnedPromptAndBumpsTheGeneration(t *testing.T) {
 				Usage:        json.RawMessage(`{"prompt_tokens":1000,"completion_tokens":5}`),
 			}, nil
 		}
-		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+		return answered("done"), nil
 	}}
-	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
-		return mcp.Result{Text: strings.Repeat("x", 4000)}, nil
-	}}
+	handler := &fakeMCP{tools: testTools(), hook: returning(strings.Repeat("x", 4000))}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 2400 }}, handler)
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{
 		Cwd:          t.TempDir(),
 		SystemPrompt: prompt.Content(pinned),
 		McpServers:   []acp.McpServer{{Name: "workflow", Command: "bridge"}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := session.CompactionGen(); got != 0 {
-		t.Fatalf("CompactionGen before any compaction = %d, want 0", got)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
-		t.Fatalf("prompt: %v", err)
-	}
+	must.OK(t, err)
+	must.Equal(t, session.CompactionGen(), 0)
+	ask(t, session, "go")
 	requests := comp.Requests()
 	if len(requests) != 3 {
 		t.Fatalf("requests = %d, want 3 (two tool turns, one compacted turn)", len(requests))
@@ -1749,6 +1665,7 @@ func TestCompactionKeepsThePinnedPromptAndBumpsTheGeneration(t *testing.T) {
 }
 
 func TestSetModelRejectsUnlistedModels(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{}
 	_, session, _ := failoverSession(t, comp, []string{"openai/gpt-5"}, nil)
 	err := session.SetModel(t.Context(), "nobody/model")
@@ -1761,6 +1678,7 @@ func TestSetModelRejectsUnlistedModels(t *testing.T) {
 }
 
 func TestSetConfigRejectsUnlistedModelsAndBadFallbacks(t *testing.T) {
+	t.Parallel()
 	comp := &fakeCompleter{}
 	_, session, _ := failoverSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"})
 	if err := session.SetConfig(t.Context(), "model", "nobody/model"); err == nil {
@@ -1787,6 +1705,7 @@ func contains(values []string, want string) bool {
 }
 
 func TestPromptDiscardsPartialReplyOnFailover(t *testing.T) {
+	t.Parallel()
 	comp := &fakeStreamer{hook: func(_ context.Context, req llm.ChatRequest, onDelta func(llm.Delta)) (llm.ChatResponse, error) {
 		if req.Provider == "openai" {
 			onDelta(llm.Delta{Content: "Hel"})
@@ -1813,6 +1732,7 @@ func TestPromptDiscardsPartialReplyOnFailover(t *testing.T) {
 }
 
 func TestAntigravityWorkerPassesAnEffortTheModelLists(t *testing.T) {
+	t.Parallel()
 	catalog := func(context.Context) ([]specpkg.Model, error) {
 		return []specpkg.Model{{ID: "gemini-4-carbon", Efforts: []string{"low", "medium", "high"}}, {ID: "orchestrator"}}, nil
 	}
@@ -1845,6 +1765,7 @@ func TestAntigravityWorkerPassesAnEffortTheModelLists(t *testing.T) {
 }
 
 func TestARegistryWithASourceFollowsTheConfig(t *testing.T) {
+	t.Parallel()
 	cfg := specpkg.ModelConfig{}
 	registry := agent.NewBackendRegistry(agent.BackendDeps{
 		Config:   cfg,
@@ -1861,9 +1782,7 @@ func TestARegistryWithASourceFollowsTheConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a provider added to the config: %v", err)
 	}
-	if b.Kind() != agent.KindACP {
-		t.Fatalf("kind = %v", b.Kind())
-	}
+	must.Equal(t, b.Kind(), agent.KindACP)
 	cfg.ExcludeProviders = []string{"acpagent"}
 	if ok, _ := registry.Runnable(t.Context())("acpagent/fast"); ok {
 		t.Fatal("an excluded provider is still runnable")

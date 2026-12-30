@@ -4,14 +4,14 @@ import (
 	"io"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func twoRecordReader(t *testing.T, size int64) *reader {
 	t.Helper()
 	log, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() {
 		if err := log.Close(); err != nil {
 			t.Error(err)
@@ -25,9 +25,7 @@ func twoRecordReader(t *testing.T, size int64) *reader {
 		t.Fatal(err)
 	}
 	content, err := log.Reader(id, size)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	out, ok := content.(*reader)
 	if !ok || len(out.chunks) != 2 {
 		t.Fatalf("reader = %#v, want one over two chunks", content)

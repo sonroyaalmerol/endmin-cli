@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings/agy"
@@ -563,9 +565,7 @@ func TestUpdateHonoursTheInterval(t *testing.T) {
 			t.Fatalf("commands = %v, want one agy update", calls)
 		}
 		assertArgv(t, calls[0].argv, "/usr/bin/agy", "update")
-		if calls[0].timeout != agy.DefaultUpdateTimeout {
-			t.Fatalf("update timeout = %v, want %v", calls[0].timeout, agy.DefaultUpdateTimeout)
-		}
+		must.Equal(t, calls[0].timeout, agy.DefaultUpdateTimeout)
 		state := readStateFile(t, h.agent)
 		if !state.LastAttemptAt.Equal(h.currentTime()) || !state.LastSuccessAt.Equal(h.currentTime()) {
 			t.Fatalf("state = %+v, want both timestamps at %v", state, h.currentTime())

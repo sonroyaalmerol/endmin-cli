@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
@@ -20,9 +22,7 @@ func TestWriteMissingDir(t *testing.T) {
 		t.Fatalf("read dir: %v", err)
 	}
 	for _, e := range entries {
-		if e.Name() != "missing" {
-			t.Fatalf("leftover entry: %s", e.Name())
-		}
+		must.Equal(t, e.Name(), "missing")
 	}
 }
 

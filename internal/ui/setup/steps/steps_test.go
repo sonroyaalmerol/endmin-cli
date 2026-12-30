@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -54,9 +56,7 @@ func newHome(t *testing.T, program string) *home {
 		t.Setenv(name, "")
 	}
 	store, err := settings.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -73,12 +73,8 @@ func newHome(t *testing.T, program string) *home {
 	}))
 	t.Cleanup(api.Close)
 	doc, err := json.Marshal(map[string]any{"providers": map[string]any{"openai": map[string]any{"baseURL": api.URL + "/v1"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SetModelConfig(doc); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, store.SetModelConfig(doc))
 	cfg := settings.NewConfigService(store, dir, dir, nil)
 	h := &home{store: store, cfg: cfg, api: api.URL, gh: &github.GitHub{Store: store, Program: program, API: api.URL}, net: &place{}}
 	h.engine = setup.New(t.Context(), dir, All(Deps{Config: cfg, GitHub: h.gh, Tailnet: h.net}), nil, nil)
@@ -119,18 +115,14 @@ func (h *home) answer(t *testing.T, id, prompt, problem, value string) setup.Que
 		return true
 	})
 	if value != "" {
-		if err := h.engine.Answer(id, q.ID, value); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, h.engine.Answer(id, q.ID, value))
 	}
 	return q
 }
 
 func TestModelsAreSetUpInOneGo(t *testing.T) {
 	h := newHome(t, "no-such-gh")
-	if err := h.engine.Start(Models); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, h.engine.Start(Models))
 	q := h.answer(t, Models, "How should endmin reach an AI model", "", "key:openai")
 	if !slices.ContainsFunc(q.Options, func(o setup.Option) bool { return o.ID == "key:openrouter" }) {
 		t.Errorf("options = %+v", q.Options)
@@ -156,9 +148,7 @@ func TestModelsAreSetUpInOneGo(t *testing.T) {
 
 func TestClaudeSignInWaysAreOfferedAndHideTheirKeyRow(t *testing.T) {
 	h := newHome(t, "no-such-gh")
-	if err := h.engine.Start(Models); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, h.engine.Start(Models))
 	q := h.answer(t, Models, "How should endmin reach an AI model", "", "")
 	byID := map[string]setup.Option{}
 	for _, o := range q.Options {
@@ -202,12 +192,8 @@ func TestGitHubIsSignedInWithACode(t *testing.T) {
 	}))
 	t.Cleanup(site.Close)
 	h.gh.Site = site.URL
-	if err := h.store.Set("github.client_id", "app-1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.engine.Start(GitHub); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, h.store.Set("github.client_id", "app-1"))
+	must.OK(t, h.engine.Start(GitHub))
 	h.answer(t, GitHub, "How do you want to sign in", "", "browser")
 	q := h.answer(t, GitHub, "Sign in to GitHub", "", "")
 	if q.Code != "AB12-CD34" || q.URL != "https://github.com/login/device" || q.Kind != setup.Link {
@@ -215,12 +201,8 @@ func TestGitHubIsSignedInWithACode(t *testing.T) {
 	}
 	approved.Store(true)
 	waitFor(t, "the sign-in", func() bool { return h.step(GitHub).State == setup.Done })
-	if got := h.step(GitHub).Detail; got != "signed in as ada" {
-		t.Fatalf("detail = %q", got)
-	}
-	if err := h.engine.Start(Identity); err != nil {
-		t.Fatal(err)
-	}
+	must.Equal(t, h.step(GitHub).Detail, "signed in as ada")
+	must.OK(t, h.engine.Start(Identity))
 	if q := h.answer(t, Identity, "Your name", "", "Ada L"); q.Default != "Ada L" {
 		t.Errorf("name proposed = %q", q.Default)
 	}
@@ -266,14 +248,10 @@ func TestGitAsksTheUserAndGoesOn(t *testing.T) {
 		t.Fatalf("git got %+v", g)
 	}
 	// The server turned it down: the user is asked anew, and may say no.
-	if err := c.Refused(t.Context(), "git.acme.test", "t0ken"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, c.Refused(t.Context(), "git.acme.test", "t0ken"))
 	other = ask("git.acme.test", "x/y")
 	h.answer(t, "git:git.acme.test", "user name", "", "")
-	if err := h.engine.Leave("git:git.acme.test", true); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, h.engine.Leave("git:git.acme.test", true))
 	if g := <-other; !errors.Is(g.err, setup.ErrSkipped) {
 		t.Fatalf("git got %+v, want that the user said no", g)
 	}
@@ -284,9 +262,7 @@ func TestGitAsksTheUserAndGoesOn(t *testing.T) {
 
 func TestTheTailnetIsJoinedWithOneLink(t *testing.T) {
 	h := newHome(t, "no-such-gh")
-	if err := h.engine.Start(Tailscale); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, h.engine.Start(Tailscale))
 	if q := h.answer(t, Tailscale, "Let endmin into your tailnet", "", ""); q.URL != "https://login.tailscale.com/a/1" || q.Paste != "" {
 		t.Fatalf("question = %+v", q)
 	}
@@ -304,15 +280,9 @@ func TestASecondAccountCanBeAddedDuringSetup(t *testing.T) {
 		spec.ProviderOpenAI:     {BaseURL: h.api + "/v1"},
 		spec.ProviderOpenRouter: {BaseURL: h.api + "/v1"},
 	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.SetModelConfig(doc); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.SetSecret(settings.AccountSecretName(spec.ProviderOpenRouter, settings.DefaultAccount), "good-key"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, h.store.SetModelConfig(doc))
+	must.OK(t, h.store.SetSecret(settings.AccountSecretName(spec.ProviderOpenRouter, settings.DefaultAccount), "good-key"))
 	h.cfg.Doer = doerFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host != "openrouter.ai" {
 			return http.DefaultClient.Do(r)
@@ -326,9 +296,7 @@ func TestASecondAccountCanBeAddedDuringSetup(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader(`{"key":"second-key"}`)),
 		}, nil
 	})
-	if err := h.engine.Start(Models); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, h.engine.Start(Models))
 	q := h.answer(t, Models, "How should endmin reach an AI model", "", "")
 	var add setup.Option
 	for _, option := range q.Options {
@@ -348,9 +316,7 @@ func TestASecondAccountCanBeAddedDuringSetup(t *testing.T) {
 	h.answer(t, Models, "Which model should lead the workflows", "", sameModel)
 	waitFor(t, "models", func() bool { return h.step(Models).State == setup.Done })
 	accounts, err := h.cfg.Accounts(spec.ProviderOpenRouter)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(accounts) != 2 || accounts[0].Slug != settings.DefaultAccount || !accounts[0].Default || accounts[1].Slug != "work" || accounts[1].Default {
 		t.Fatalf("accounts = %+v, want the default first and work second", accounts)
 	}
@@ -364,9 +330,7 @@ func TestASecondAccountCanBeAddedDuringSetup(t *testing.T) {
 
 func TestAClaudeAccountIsAddedUnderClaudeOAuthDuringSetup(t *testing.T) {
 	h := newHome(t, "no-such-gh")
-	if err := h.store.SetSecret(settings.AccountSecretName(spec.ProviderClaudeOAuth, settings.DefaultAccount), "first-token"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, h.store.SetSecret(settings.AccountSecretName(spec.ProviderClaudeOAuth, settings.DefaultAccount), "first-token"))
 	h.cfg.Doer = doerFunc(func(r *http.Request) (*http.Response, error) {
 		if r.Body != nil {
 			if err := r.Body.Close(); err != nil {
@@ -390,9 +354,7 @@ func TestAClaudeAccountIsAddedUnderClaudeOAuthDuringSetup(t *testing.T) {
 			return http.DefaultClient.Do(r)
 		}
 	})
-	if err := h.engine.Start(Models); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, h.engine.Start(Models))
 	q := h.answer(t, Models, "How should endmin reach an AI model", "", "")
 	addID := signInAddPrefix + spec.ProviderClaudeOAuth
 	var add setup.Option
@@ -417,9 +379,7 @@ func TestAClaudeAccountIsAddedUnderClaudeOAuthDuringSetup(t *testing.T) {
 	h.answer(t, Models, "Which model should lead the workflows", "", sameModel)
 	waitFor(t, "models", func() bool { return h.step(Models).State == setup.Done })
 	accounts, err := h.cfg.Accounts(spec.ProviderClaudeOAuth)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(accounts) != 2 || accounts[0].Slug != settings.DefaultAccount || !accounts[0].Default || accounts[1].Slug != "work" || accounts[1].Default {
 		t.Fatalf("accounts = %+v, want the default first and work second", accounts)
 	}
@@ -433,9 +393,7 @@ func TestAClaudeAccountIsAddedUnderClaudeOAuthDuringSetup(t *testing.T) {
 
 func TestAProviderWithNoAccountOffersNoAddOption(t *testing.T) {
 	h := newHome(t, "no-such-gh")
-	if err := h.engine.Start(Models); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, h.engine.Start(Models))
 	q := h.answer(t, Models, "How should endmin reach an AI model", "", "")
 	var signedIn bool
 	for _, option := range q.Options {
@@ -453,30 +411,20 @@ func TestAProviderWithNoAccountOffersNoAddOption(t *testing.T) {
 
 func TestCommandCodeIsOfferedAsAnAPIKey(t *testing.T) {
 	h := newHome(t, "no-such-gh")
-	if err := h.engine.Start(Models); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, h.engine.Start(Models))
 	q := h.answer(t, Models, "How should endmin reach an AI model", "", "")
 	index := slices.IndexFunc(q.Options, func(o setup.Option) bool { return o.ID == keyPrefix+spec.ProviderCommandCode })
 	if index < 0 {
 		t.Fatalf("options = %+v, want the Command Code API key among them", q.Options)
 	}
-	if label := q.Options[index].Label; label != "Command Code" {
-		t.Fatalf("label = %q, want Command Code", label)
-	}
+	must.Equal(t, q.Options[index].Label, "Command Code")
 }
 
 func TestAProviderWithSeveralAccountsOffersNoAddOption(t *testing.T) {
 	h := newHome(t, "no-such-gh")
-	if err := h.store.SetSecret(settings.AccountSecretName(spec.ProviderOpenRouter, settings.DefaultAccount), "first-key"); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.SetSecret(settings.AccountSecretName(spec.ProviderOpenRouter, "work"), "second-key"); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.engine.Start(Models); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, h.store.SetSecret(settings.AccountSecretName(spec.ProviderOpenRouter, settings.DefaultAccount), "first-key"))
+	must.OK(t, h.store.SetSecret(settings.AccountSecretName(spec.ProviderOpenRouter, "work"), "second-key"))
+	must.OK(t, h.engine.Start(Models))
 	q := h.answer(t, Models, "How should endmin reach an AI model", "", "")
 	for _, option := range q.Options {
 		if strings.HasPrefix(option.ID, signInAddPrefix) {
@@ -487,9 +435,7 @@ func TestAProviderWithSeveralAccountsOffersNoAddOption(t *testing.T) {
 
 func TestASignInThatEndedIsRenewedWhereItIsNeeded(t *testing.T) {
 	h := newHome(t, "no-such-gh")
-	if err := h.store.SetSecret(settings.SecretGitHub, "old-token"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, h.store.SetSecret(settings.SecretGitHub, "old-token"))
 	c := &Credentials{Engine: h.engine, GitHub: h.gh, Store: h.store}
 	done := make(chan error, 1)
 	go func() {
@@ -500,7 +446,5 @@ func TestASignInThatEndedIsRenewedWhereItIsNeeded(t *testing.T) {
 		done <- err
 	}()
 	h.answer(t, GitHub, "Make a token", "", "good-token")
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, <-done)
 }

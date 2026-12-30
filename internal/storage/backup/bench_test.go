@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/filesystem"
 )
@@ -30,9 +32,7 @@ func benchFiles(b *testing.B) string {
 				b.Fatal(err)
 			}
 		}
-		if err := os.WriteFile(filepath.Join(dir, string(rune('a'+i))), data, 0o600); err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, os.WriteFile(filepath.Join(dir, string(rune('a'+i))), data, 0o600))
 	}
 	return filepath.ToSlash(dir)
 }
@@ -45,9 +45,7 @@ func BenchmarkBackupNew(b *testing.B) {
 	for b.Loop() {
 		b.StopTimer()
 		repo, err := backup.Init(b.Context(), fsys, filepath.ToSlash(b.TempDir())+"/repo", password)
-		if err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, err)
 		b.StartTimer()
 		if _, err := repo.Backup(b.Context(), fsys, backup.Options{Paths: []string{src}}); err != nil {
 			b.Fatal(err)
@@ -59,13 +57,9 @@ func BenchmarkRestore(b *testing.B) {
 	src := benchFiles(b)
 	fsys := &filesystem.Local{}
 	repo, err := backup.Init(b.Context(), fsys, filepath.ToSlash(b.TempDir())+"/repo", password)
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	result, err := repo.Backup(b.Context(), fsys, backup.Options{Paths: []string{src}})
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	b.SetBytes(64 << 20)
 	b.ReportAllocs()
 	for b.Loop() {
@@ -83,16 +77,12 @@ func manyFiles(b *testing.B) string {
 	data := make([]byte, 2048)
 	for d := range 80 {
 		folder := filepath.Join(dir, "d"+strconv.Itoa(d))
-		if err := os.MkdirAll(folder, 0o755); err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, os.MkdirAll(folder, 0o755))
 		for f := range 50 {
 			if _, err := rand.Read(data[:64]); err != nil {
 				b.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(folder, "f"+strconv.Itoa(f)+".conf"), data, 0o644); err != nil {
-				b.Fatal(err)
-			}
+			must.OK(b, os.WriteFile(filepath.Join(folder, "f"+strconv.Itoa(f)+".conf"), data, 0o644))
 		}
 	}
 	return filepath.ToSlash(dir)
@@ -103,9 +93,7 @@ func filledRepository(b *testing.B, src string, times int) (*backup.Repository, 
 	fsys := &filesystem.Local{}
 	root := filepath.ToSlash(b.TempDir()) + "/repo"
 	repo, err := backup.Init(b.Context(), fsys, root, "")
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	for range times {
 		if _, err := repo.Backup(b.Context(), fsys, backup.Options{Paths: []string{src}}); err != nil {
 			b.Fatal(err)
@@ -131,9 +119,7 @@ func BenchmarkBackupManyFiles(b *testing.B) {
 	for b.Loop() {
 		b.StopTimer()
 		repo, err := backup.Init(b.Context(), &filesystem.Local{}, filepath.ToSlash(b.TempDir())+"/repo", "")
-		if err != nil {
-			b.Fatal(err)
-		}
+		must.OK(b, err)
 		b.StartTimer()
 		if _, err := repo.Backup(b.Context(), &filesystem.Local{}, backup.Options{Paths: []string{src}}); err != nil {
 			b.Fatal(err)
@@ -145,9 +131,7 @@ func BenchmarkRestoreManyFiles(b *testing.B) {
 	src := manyFiles(b)
 	repo, _ := filledRepository(b, src, 1)
 	snap, err := repo.FindSnapshot(b.Context(), "latest", "")
-	if err != nil {
-		b.Fatal(err)
-	}
+	must.OK(b, err)
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := repo.Restore(b.Context(), snap, &filesystem.Local{}, backup.RestoreOptions{Target: filepath.ToSlash(b.TempDir())}); err != nil {

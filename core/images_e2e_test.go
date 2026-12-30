@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -33,9 +35,7 @@ func redSquare(t *testing.T) []byte {
 		}
 	}
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, png.Encode(&buf, img))
 	return buf.Bytes()
 }
 
@@ -51,27 +51,19 @@ func TestAgySeesAnImageItIsSent(t *testing.T) {
 		t.Fatal(string(out))
 	}
 	c, err := New(WithAgentDir(t.TempDir()), WithAgyPath("agy"), WithBridgeCommand(BridgeCommand{Path: bin, Args: []string{"mcp-bridge"}}), WithLogger(slog.New(slog.NewTextHandler(os.Stderr, nil))))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
 	models := spec.ModelConfig{Roles: map[spec.Role][]string{spec.Home: {"antigravity/gemini-4-neon-medium"}}}
 	m := &runtimeManager{core: c, reg: c.registry(models), runID: "e2e", cwd: dir}
 	h, err := NewHost(t.Context(), nil, Options{AgentDir: c.opts.agentDir, Cwd: dir, Runtimes: m, Registry: m.reg, Models: models, BridgeCommand: c.opts.bridge, Logger: c.opts.logger, WorkflowType: ops.Name, TypeChosen: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	t.Cleanup(func() { _ = h.Close(context.Background()) })
 	if !h.agentSeesImages() {
 		t.Fatal("agy does not say it takes images in prompts")
 	}
 	img, err := llm.PrepareImage(redSquare(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h.StartWith("What single color fills the attached image? Answer with one word and use no tools.", Attached{Images: []llm.Image{img}}); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, h.StartWith("What single color fills the attached image? Answer with one word and use no tools.", Attached{Images: []llm.Image{img}}))
 	testkit.WaitFor(t, 3*time.Minute, func() bool { return strings.Contains(h.stack.log.Render(), "You:") && h.queue.IsIdle() }, "agy's answer")
 	said := h.stack.log.Render()
 	t.Log(said)
@@ -84,9 +76,7 @@ func TestAgySeesAnImageItIsSent(t *testing.T) {
 // through the harness's read_file.
 func TestAgyWorkerSeesAnImageItReads(t *testing.T) {
 	dir := testkit.GitRepo(t)
-	if err := os.WriteFile(filepath.Join(dir, "shot.png"), redSquare(t), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(dir, "shot.png"), redSquare(t), 0o600))
 	h := liveHost(t, dir, spec.ModelConfig{})
 	out, err := h.runAgentLoop(t.Context(), "antigravity/gemini-4-neon-medium", &toolloop.Loop{
 		Client:       h.client(),
@@ -100,9 +90,7 @@ func TestAgyWorkerSeesAnImageItReads(t *testing.T) {
 		OnEvent:      func(event toolloop.LoopEvent) { t.Logf("%s %s %.200s", event.Kind, event.Name, event.Text) },
 	})
 	t.Logf("%v\n%s", err, out.Markdown)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !strings.Contains(strings.ToLower(out.Markdown), "red") {
 		t.Fatalf("the worker did not see the image:\n%s", out.Markdown)
 	}

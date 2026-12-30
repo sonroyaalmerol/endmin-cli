@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 type yes struct{}
@@ -48,9 +50,7 @@ func TestTheBrowserReadsAndUsesAPage(t *testing.T) {
 	run := func(args map[string]any) string {
 		t.Helper()
 		raw, err := json.Marshal(args)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		out, err := tool.Run(t.Context(), raw)
 		if err != nil {
 			t.Fatalf("%v: %v", args, err)
@@ -78,12 +78,8 @@ func TestTheBrowserReadsAndUsesAPage(t *testing.T) {
 		t.Fatalf("click did not answer with only the change: %s", clicked)
 	}
 	filled := run(map[string]any{"action": "fill", "ref": ref(whole, "textbox"), "text": "Ana", "submit": true})
-	if !strings.Contains(filled, "Hello, Ana") {
-		t.Fatalf("fill = %s", filled)
-	}
-	if console := run(map[string]any{"action": "console"}); !strings.Contains(console, "clicked 1") {
-		t.Fatalf("console = %s", console)
-	}
+	must.Contain(t, filled, "Hello, Ana")
+	must.Contain(t, run(map[string]any{"action": "console"}), "clicked 1")
 	_, narrow, err := tool.Call(t.Context(), json.RawMessage(`{"action":"screenshot","width":390,"theme":"dark"}`))
 	if err != nil || len(narrow) != 1 {
 		t.Fatalf("phone screenshot: %d images, %v", len(narrow), err)

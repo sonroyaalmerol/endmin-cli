@@ -118,12 +118,6 @@ func (s *stackState) top() frame {
 	return s.frames[len(s.frames)-1]
 }
 
-func (s *stackState) depth() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.frames)
-}
-
 func (s *stackState) holds(workflow string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

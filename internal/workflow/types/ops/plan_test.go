@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/targets"
@@ -107,12 +109,8 @@ func TestATechnicianWaitsForTheRunningWorker(t *testing.T) {
 	default:
 	}
 	close(release)
-	if err := <-first; err != nil {
-		t.Fatal(err)
-	}
-	if err := <-second; err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, <-first)
+	must.OK(t, <-second)
 	select {
 	case <-secondModel:
 	default:
@@ -156,20 +154,14 @@ func TestAQueuedWorkerReportsItsWaitUntilItRuns(t *testing.T) {
 	for range 2 {
 		select {
 		case notice := <-statuses:
-			if notice != gateWaitingNotice {
-				t.Fatalf("status while waiting = %q, want %q", notice, gateWaitingNotice)
-			}
+			must.Equal(t, notice, gateWaitingNotice)
 		case <-timer.C:
 			t.Fatal("the queued worker did not report its wait again while the other technician ran")
 		}
 	}
 	close(release)
-	if err := <-first; err != nil {
-		t.Fatal(err)
-	}
-	if err := <-second; err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, <-first)
+	must.OK(t, <-second)
 }
 
 func TestAWaitingWorkerStopsWhenItsContextIsCanceled(t *testing.T) {
@@ -216,7 +208,5 @@ func TestAWaitingWorkerStopsWhenItsContextIsCanceled(t *testing.T) {
 	default:
 	}
 	close(release)
-	if err := <-first; err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, <-first)
 }

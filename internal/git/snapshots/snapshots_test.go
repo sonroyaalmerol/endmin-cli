@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
+
 	gitrepo "github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -116,9 +118,7 @@ func contents(t testing.TB, root string, skip func(string) bool) map[string]stri
 		out[filepath.ToSlash(rel)] = string(data)
 		return err
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	return out
 }
 
@@ -269,12 +269,8 @@ func TestUndoAndRedoPutBackEveryKindOfChange(t *testing.T) {
 		f.remove("gone/deep/c.txt")
 		if runtime.GOOS != "windows" {
 			f.write("odd \"name\"\t\n.txt", "odd\n")
-			if err := os.Chmod(filepath.Join(f.root, ".gitignore"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink("a.txt", filepath.Join(f.root, "link")); err != nil {
-				t.Fatal(err)
-			}
+			must.OK(t, os.Chmod(filepath.Join(f.root, ".gitignore"), 0o755))
+			must.OK(t, os.Symlink("a.txt", filepath.Join(f.root, "link")))
 		}
 	})
 	after := f.files()
@@ -312,9 +308,7 @@ func TestUndoTakesBackAWholeRequestAndThenTheOneBefore(t *testing.T) {
 	f.undo()
 	f.want(middle)
 	f.undo()
-	if got := f.files()["a.txt"]; got != "one\n" {
-		t.Fatalf("a.txt = %q", got)
-	}
+	must.Equal(t, f.files()["a.txt"], "one\n")
 }
 
 func TestUndoLeavesWhatTheUserChangedSince(t *testing.T) {
@@ -350,9 +344,7 @@ func TestApplyDoesNothingWhenAFileChangedMeanwhile(t *testing.T) {
 	f := newFixture(t)
 	f.turn("1", func() { f.write("a.txt", "model\n"); f.write("dir/b.txt", "model\n") })
 	plan, err := f.work.Undo(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	f.write("a.txt", "typed while the question was on screen\n")
 	if err := f.work.Apply(t.Context(), plan, false); err == nil {
 		t.Fatal("it overwrote the user's change")
@@ -367,9 +359,7 @@ func TestApplyDoesNothingWhenAFileChangedMeanwhile(t *testing.T) {
 
 func TestUndoCoversWhatMattersOfTheIgnoredFiles(t *testing.T) {
 	f := newFixture(t)
-	if err := os.WriteFile(filepath.Join(f.root, ".git", "info", "exclude"), []byte("private/\n.env\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(f.root, ".git", "info", "exclude"), []byte("private/\n.env\n"), 0o600))
 	f.write(".env", "KEY=mine\n")
 	f.write("private/note", "mine")
 	f.write("forced.log", "tracked although ignored\n")
@@ -436,18 +426,14 @@ func TestUndoCoversRepositoriesWithinAndAddedDirectories(t *testing.T) {
 	added := t.TempDir()
 	f.dirs = []string{added, filepath.Join(f.root, "dir")}
 	other := filepath.Join(added, "o.txt")
-	if err := os.WriteFile(other, []byte("o\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(other, []byte("o\n"), 0o600))
 	f.open()
 	before := f.files()
 	f.edit("1", filepath.Join(nested, "n.txt"), func() { f.write("nested/n.txt", "model\n") })
 	f.turn("1", func() {
 		f.write("a.txt", "model\n")
 		f.write("nested/deep/new.txt", "model\n")
-		if err := os.WriteFile(other, []byte("model\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(other, []byte("model\n"), 0o600))
 	})
 	_, diff, err := f.work.Diff(t.Context())
 	if err != nil || !strings.Contains(diff, "+++ b/nested/deep/new.txt") || !strings.Contains(diff, "+++ b/a.txt") {
@@ -478,9 +464,7 @@ func TestUndoOfNamedFilesReachesARepositoryWithin(t *testing.T) {
 	git(t, filepath.Join(f.root, "sub"), "init", "-q")
 	outside := filepath.Join(t.TempDir(), "d.txt")
 	window, err := f.work.BeginFiles(t.Context(), outside, filepath.Join(f.root, "a.txt"), filepath.Join(f.root, "sub", "c.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	f.write("a.txt", "model a\n")
 	f.write("sub/c.txt", "model c\n")
 	f.end(window, "1")
@@ -523,9 +507,7 @@ func TestUndoWithoutGit(t *testing.T) {
 	git(t, f.root, "init", "-q")
 	f.open()
 	f.undo()
-	if f.files()["a.txt"] != "one\n" {
-		t.Fatalf("a.txt = %q", f.files()["a.txt"])
-	}
+	must.Equal(t, f.files()["a.txt"], "one\n")
 }
 
 func TestTheHomeDirectoryIsRecordedOnlyWhereAToolWrites(t *testing.T) {
@@ -590,9 +572,7 @@ func TestUndoTakesBackTheFirstCommitOfARepository(t *testing.T) {
 	f.open()
 	f.turn("1", func() { git(t, f.root, "add", "-A"); git(t, f.root, "commit", "-qm", "init") })
 	f.undo()
-	if f.staged() != "?? a.txt" {
-		t.Fatalf("status = %q", f.staged())
-	}
+	must.Equal(t, f.staged(), "?? a.txt")
 	f.redo()
 	if f.staged() != "" || git(t, f.root, "log", "--format=%s") != "init" {
 		t.Fatalf("status = %q", f.staged())
@@ -629,9 +609,7 @@ func TestUndoLeavesCommitsItCannotTakeBack(t *testing.T) {
 func TestEmptyGitDirectoryDoesNotOwnDescendants(t *testing.T) {
 	root := t.TempDir()
 	for _, dir := range []string{".git", "child"} {
-		if err := os.Mkdir(filepath.Join(root, dir), 0700); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.Mkdir(filepath.Join(root, dir), 0700))
 	}
 	if _, err := snapshots.Open(t.Context(), t.TempDir(), filepath.Join(root, "child"), nil); !errors.Is(err, snapshots.ErrNoRepository) {
 		t.Fatalf("want no repository, got %v", err)
@@ -691,24 +669,16 @@ func TestTidyForgetsOldEditsAndGoneProjects(t *testing.T) {
 	f := newFixture(t)
 	f.turn("1", func() { f.write("a.txt", "model\n") })
 	now, day := time.Now(), 24*time.Hour
-	if err := snapshots.Tidy(t.Context(), f.agent, nil, now, 30*day, 0); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, snapshots.Tidy(t.Context(), f.agent, nil, now, 30*day, 0))
 	if _, err := f.work.Undo(t.Context()); err != nil {
 		t.Fatalf("a recent edit is gone: %v", err)
 	}
-	if err := snapshots.Tidy(t.Context(), f.agent, nil, now.Add(31*day), 30*day, 0); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, snapshots.Tidy(t.Context(), f.agent, nil, now.Add(31*day), 30*day, 0))
 	if _, err := f.work.Undo(t.Context()); !errors.Is(err, snapshots.ErrNothing) {
 		t.Fatalf("an old edit is there: %v", err)
 	}
-	if err := os.RemoveAll(f.root); err != nil {
-		t.Fatal(err)
-	}
-	if err := snapshots.Tidy(t.Context(), f.agent, nil, now.Add(62*day), 30*day, 0); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.RemoveAll(f.root))
+	must.OK(t, snapshots.Tidy(t.Context(), f.agent, nil, now.Add(62*day), 30*day, 0))
 	if entries, err := os.ReadDir(snapshots.Dir(f.agent)); err != nil || len(entries) != 0 {
 		t.Fatalf("left %v, %v", entries, err)
 	}
@@ -735,9 +705,7 @@ func TestTidyPacksWhatNoEditNeedsAndGoneProjects(t *testing.T) {
 		t.Fatal("nothing to pack")
 	}
 	keep := 30 * 24 * time.Hour
-	if err := snapshots.Tidy(t.Context(), f.agent, nil, time.Now(), keep, 0); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, snapshots.Tidy(t.Context(), f.agent, nil, time.Now(), keep, 0))
 	if left := f.looseObjects(); left != 0 {
 		t.Fatalf("%d objects are still files of their own", left)
 	}
@@ -746,18 +714,12 @@ func TestTidyPacksWhatNoEditNeedsAndGoneProjects(t *testing.T) {
 		t.Fatalf("a.txt = %.20q after packing and an undo", got)
 	}
 	f.turn("2", func() { f.write("a.txt", "last\n") })
-	if err := os.Rename(f.root, f.root+"-moved"); err != nil {
-		t.Fatal(err)
-	}
-	if err := snapshots.Tidy(t.Context(), f.agent, nil, time.Now(), keep, 0); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Rename(f.root, f.root+"-moved"))
+	must.OK(t, snapshots.Tidy(t.Context(), f.agent, nil, time.Now(), keep, 0))
 	if left := f.looseObjects(); left != 0 {
 		t.Fatalf("%d objects of a project that moved are still files of their own", left)
 	}
-	if err := os.Rename(f.root+"-moved", f.root); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Rename(f.root+"-moved", f.root))
 	f.undo()
 	if got := f.files()["a.txt"]; got != "one\n" {
 		t.Fatalf("a.txt = %.20q after the project came back and an undo", got)
@@ -786,9 +748,7 @@ func TestTidyForcedToPureGoLeavesLooseObjectsOfAMovedProject(t *testing.T) {
 	if f.looseObjects() == 0 {
 		t.Fatal("nothing to pack")
 	}
-	if err := os.Rename(f.root, f.root+"-moved"); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.Rename(f.root, f.root+"-moved"))
 	if err := snapshots.Tidy(t.Context(), f.agent, nil, time.Now(), 30*24*time.Hour, 0); err != nil {
 		t.Fatalf("Tidy of a moved project without the git program should succeed: %v", err)
 	}
@@ -804,9 +764,7 @@ func TestBuiltProgramsAreNotRecorded(t *testing.T) {
 		f.write("app", "\x7fELF"+strings.Repeat("x", 2<<20))
 	})
 	objects, err := filepath.Glob(filepath.Join(snapshots.Dir(f.agent), "*", "files.git", "objects", "??", "*"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	for _, object := range objects {
 		if out := git(t, filepath.Dir(filepath.Dir(filepath.Dir(object))), "cat-file", "-s", filepath.Base(filepath.Dir(object))+filepath.Base(object)); len(out) > 6 {
 			t.Fatalf("an object of %s bytes was recorded", out)
@@ -839,9 +797,7 @@ func plainFixture(t *testing.T) *fixture {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
-	if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[user]\n\tname = Ada L\n\temail = ada@example.com\n[init]\n\tdefaultBranch = trunk\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[user]\n\tname = Ada L\n\temail = ada@example.com\n[init]\n\tdefaultBranch = trunk\n"), 0o600))
 	return &fixture{t: t, agent: t.TempDir(), root: t.TempDir()}
 }
 
@@ -864,13 +820,9 @@ func TestADirectoryBecomesARepositoryWithItsHistory(t *testing.T) {
 	f.open()
 	turn := func(hours int, request, name, text string) {
 		window, err := f.work.Begin(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, err)
 		f.write(name, text)
-		if err := window.End(t.Context(), snapshots.Edit{Request: request, Text: request, At: at(hours)}); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, window.End(t.Context(), snapshots.Edit{Request: request, Text: request, At: at(hours)}))
 	}
 	turn(-48, "Add a greeting\nand be nice", "a.txt", "hello\n")
 	turn(-47, "/workflow-next", "b.txt", "b\n")
@@ -881,21 +833,15 @@ func TestADirectoryBecomesARepositoryWithItsHistory(t *testing.T) {
 	f.writeAt("last.txt", "last\n", at(-1))
 
 	history, err := f.work.History(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	seen := map[string]int{}
-	if err := history.Inspect(t.Context(), func(path string, data []byte) { seen[path+"="+string(data)]++ }); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, history.Inspect(t.Context(), func(path string, data []byte) { seen[path+"="+string(data)]++ }))
 	if seen["a.txt=one\n"] != 1 || seen["a.txt=hello\n"] != 1 || seen["key.pem=secret"] != 1 || seen["c.txt=oops\n"] != 0 {
 		t.Fatalf("inspected %v", seen)
 	}
 	files := f.files()
 	made, err := f.work.Adopt(t.Context(), history, []string{"key.pem"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := []string{
 		"Ada L ada@example.com " + at(-50).Format(time.RFC3339) + " Initial files",
 		"Ada L ada@example.com " + at(-48).Format(time.RFC3339) + " Add a greeting",
@@ -912,9 +858,7 @@ func TestADirectoryBecomesARepositoryWithItsHistory(t *testing.T) {
 	}
 	files[".gitignore"] = "node_modules/\n/key.pem\n"
 	f.want(files)
-	if f.staged() != "" {
-		t.Fatalf("status = %q", f.staged())
-	}
+	must.Equal(t, f.staged(), "")
 	if all := git(t, f.root, "log", "--all", "--name-only", "--format="); strings.Contains(all, "key.pem") || strings.Contains(all, "node_modules") {
 		t.Fatalf("history has %s", all)
 	}
@@ -939,19 +883,13 @@ func TestAdoptLeavesTheDirectoryAsItWasWhenItFails(t *testing.T) {
 	f.open()
 	before := f.files()
 	history, err := f.work.History(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(os.Getenv("HOME"), ".gitconfig")); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
+	must.OK(t, os.Remove(filepath.Join(os.Getenv("HOME"), ".gitconfig")))
 	if _, err := f.work.Adopt(t.Context(), history, []string{"a.txt"}); !errors.Is(err, snapshots.ErrNoIdentity) {
 		t.Fatalf("err = %v", err)
 	}
 	// A template that cannot be read fails git init itself.
-	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), ".gitconfig"), []byte("[user]\n\tname = A\n\temail = a@example.com\n[init]\n\tdefaultBranch = \"not a branch..\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(os.Getenv("HOME"), ".gitconfig"), []byte("[user]\n\tname = A\n\temail = a@example.com\n[init]\n\tdefaultBranch = \"not a branch..\"\n"), 0o600))
 	if _, err := f.work.Adopt(t.Context(), history, []string{"a.txt"}); err == nil {
 		t.Fatal("it did not fail")
 	}
@@ -968,9 +906,7 @@ func TestPutBackTakesBackWhatACallMayNotChange(t *testing.T) {
 	f.write("gone.txt", "gone\n")
 	before := f.files()
 	window, err := f.work.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	f.write("a.txt", "changed by the model\n")
 	f.write("new.txt", "made by the model\n")
 	f.remove("gone.txt")
@@ -981,9 +917,7 @@ func TestPutBackTakesBackWhatACallMayNotChange(t *testing.T) {
 		asked = append(asked, path)
 		return filepath.Base(path) == "cover.out"
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(put) != 3 || len(asked) != 4 {
 		t.Fatalf("put back %q, asked about %q", put, asked)
 	}
@@ -996,19 +930,13 @@ func TestPutBackTakesBackWhatACallMayNotChange(t *testing.T) {
 func TestSinceAMark(t *testing.T) {
 	f := newFixture(t)
 	repo, err := snapshots.Open(t.Context(), f.agent, f.root, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	mark, err := repo.Mark(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	f.write("a.txt", "changed\n")
 	f.write("added.txt", "fresh\n")
 	changes, err := repo.Since(t.Context(), mark)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	got := map[string]byte{}
 	for _, c := range changes {
 		got[c.Path] = c.Status
@@ -1028,7 +956,5 @@ func TestWithHeadPreservesNestedProject(t *testing.T) {
 		}
 		return err
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 }

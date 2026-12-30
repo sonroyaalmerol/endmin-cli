@@ -8,14 +8,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 )
 
 func goRoot(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module m\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module m\n"), 0o600))
 	return root
 }
 
@@ -56,9 +56,7 @@ func TestAScopedCheckRunsEverythingWhenTheSelectionCannotNarrowIt(t *testing.T) 
 func TestAScopedCheckOfAnotherToolchainNamesItsTests(t *testing.T) {
 	root := goRoot(t)
 	for _, name := range []string{"Cargo.toml", "Makefile"} {
-		if err := os.WriteFile(filepath.Join(root, name), []byte("test:\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, os.WriteFile(filepath.Join(root, name), []byte("test:\n"), 0o600))
 	}
 	for runner, want := range map[string][]string{
 		"node":   {"node", "--test", "a", "b"},

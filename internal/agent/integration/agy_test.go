@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"io/fs"
 	"os"
@@ -18,6 +17,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
@@ -36,10 +38,9 @@ func testSpec() agent.AgyAgentSpec {
 }
 
 func TestRenderGolden(t *testing.T) {
+	t.Parallel()
 	got, err := agent.RenderAgyAgent(testSpec())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	want := `---
 name: endmin
 description: "Endmin harness driver."
@@ -66,6 +67,7 @@ Only the mcp_workflow_* tools are available.
 }
 
 func TestRenderRejectsInvalidSpecs(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		mutate func(*agent.AgyAgentSpec)
@@ -90,28 +92,24 @@ func TestRenderRejectsInvalidSpecs(t *testing.T) {
 }
 
 func TestRenderDeduplicatesTools(t *testing.T) {
+	t.Parallel()
 	spec := testSpec()
 	spec.Tools = []string{"read", "read", "run_program"}
 	out, err := agent.RenderAgyAgent(spec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if strings.Count(string(out), "read: {eager: true}") != 1 {
 		t.Fatalf("render =\n%s", out)
 	}
 }
 
 func TestInstallReplacesStaleSymlink(t *testing.T) {
+	t.Parallel()
 	agentDir := t.TempDir()
 	home := t.TempDir()
 	target := filepath.Join(home, ".gemini", "antigravity-cli")
-	if err := os.MkdirAll(target, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(target, 0o700))
 	link := filepath.Join(agentDir, "agy", "gemini", "antigravity-cli")
-	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(link), 0o700))
 	if err := os.Symlink(filepath.Join(home, "elsewhere"), link); err != nil {
 		if runtime.GOOS == "windows" {
 			t.Skipf("symlink unsupported: %v", err)
@@ -119,65 +117,40 @@ func TestInstallReplacesStaleSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	profile, err := agent.InstallAgyAgent(agentDir, home, "", testSpec(), "run-2")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	current, err := os.Readlink(filepath.Join(profile.GeminiDir, "antigravity-cli"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if current != target {
-		t.Fatalf("symlink = %q, want %q", current, target)
-	}
+	must.OK(t, err)
+	must.Equal(t, current, target)
 }
 
 func TestInstallLinksTheChosenAccountToken(t *testing.T) {
+	t.Parallel()
 	agentDir := t.TempDir()
 	home := t.TempDir()
 	const token = `{"token":{"access_token":"work-token"}}`
 	workToken := agent.AgyAccountTokenPath(agentDir, "work")
-	if err := os.MkdirAll(filepath.Dir(workToken), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(workToken, []byte(token), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(workToken), 0o700))
+	must.OK(t, os.WriteFile(workToken, []byte(token), 0o600))
 	homeApp := filepath.Join(home, ".gemini", "antigravity-cli")
-	if err := os.MkdirAll(homeApp, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(homeApp, 0o700))
 	settingsPath := filepath.Join(homeApp, "settings.json")
-	if err := os.WriteFile(settingsPath, []byte(`{"theme":"dark"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(homeApp, "antigravity-oauth-token"), []byte("home-token"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(settingsPath, []byte(`{"theme":"dark"}`), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(homeApp, "antigravity-oauth-token"), []byte("home-token"), 0o600))
 	profile, err := agent.InstallAgyAgent(agentDir, home, "work", testSpec(), "run-work")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	accountApp := filepath.Join(agentDir, "agy", "accounts", "work", "antigravity-cli")
 	link := filepath.Join(profile.GeminiDir, "antigravity-cli")
 	current, err := os.Readlink(link)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if current != accountApp {
-		t.Fatalf("symlink = %q, want %q", current, accountApp)
-	}
+	must.OK(t, err)
+	must.Equal(t, current, accountApp)
 	accountToken := filepath.Join(accountApp, "antigravity-oauth-token")
 	copied, err := os.ReadFile(accountToken)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if string(copied) != token {
 		t.Fatalf("account token = %q, want %q", copied, token)
 	}
 	info, err := os.Lstat(accountToken)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !info.Mode().IsRegular() {
 		t.Fatalf("account token mode = %v, want a regular file", info.Mode())
 	}
@@ -185,56 +158,46 @@ func TestInstallLinksTheChosenAccountToken(t *testing.T) {
 		t.Fatalf("account token mode = %v, want 0600", info.Mode().Perm())
 	}
 	settingsLink, err := os.Readlink(filepath.Join(accountApp, "settings.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if settingsLink != settingsPath {
-		t.Fatalf("settings link = %q, want %q", settingsLink, settingsPath)
-	}
+	must.OK(t, err)
+	must.Equal(t, settingsLink, settingsPath)
 	profile, err = agent.InstallAgyAgent(agentDir, home, "", testSpec(), "run-default")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	current, err = os.Readlink(filepath.Join(profile.GeminiDir, "antigravity-cli"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if current != homeApp {
-		t.Fatalf("default symlink = %q, want %q", current, homeApp)
-	}
+	must.OK(t, err)
+	must.Equal(t, current, homeApp)
 }
 
 func TestInstallRejectsRealPath(t *testing.T) {
+	t.Parallel()
 	agentDir := t.TempDir()
 	home := t.TempDir()
 	link := filepath.Join(agentDir, "agy", "gemini", "antigravity-cli")
-	if err := os.MkdirAll(link, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(link, 0o700))
 	if _, err := agent.InstallAgyAgent(agentDir, home, "", testSpec(), "run-3"); err == nil {
 		t.Fatal("expected an error")
 	}
 }
 
 func TestInstallAllowsDanglingSymlink(t *testing.T) {
+	t.Parallel()
 	agentDir := t.TempDir()
 	home := t.TempDir()
 	profile, err := agent.InstallAgyAgent(agentDir, home, "", testSpec(), "run-4")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if len(profile.Warnings) != 1 || !strings.Contains(profile.Warnings[0], "antigravity-cli") {
 		t.Fatalf("warnings = %v", profile.Warnings)
 	}
 }
 
 func TestInstallRejectsInvalidRunID(t *testing.T) {
+	t.Parallel()
 	if _, err := agent.InstallAgyAgent(t.TempDir(), t.TempDir(), "", testSpec(), "../escape"); err == nil {
 		t.Fatal("expected an error")
 	}
 }
 
 func TestInstallConcurrent(t *testing.T) {
+	t.Parallel()
 	agentDir := t.TempDir()
 	home := t.TempDir()
 	const agents = 16
@@ -263,13 +226,9 @@ func TestInstallConcurrent(t *testing.T) {
 	}
 	wantAgent := filepath.Join(agentDir, "agy", "gemini", "config", "agents", "endmin", "agent.md")
 	rendered, err := agent.RenderAgyAgent(testSpec())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	installed, err := os.ReadFile(wantAgent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if string(installed) != string(rendered) {
 		t.Fatalf("installed =\n%s\nwant\n%s", installed, rendered)
 	}
@@ -364,12 +323,8 @@ func (r *agyWorkerRunner) MaxActive() int {
 func createAgyTestToken(t *testing.T, agentDir, slug string) {
 	t.Helper()
 	path := agent.AgyAccountTokenPath(agentDir, slug)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(`{"token":{"access_token":"`+slug+`"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	must.OK(t, os.WriteFile(path, []byte(`{"token":{"access_token":"`+slug+`"}}`), 0o600))
 }
 
 func executeAgyTestWorker(b agent.Backend, ctx context.Context) error {
@@ -390,6 +345,7 @@ func awaitAgyTest[T any](t *testing.T, ch <-chan T, what string) T {
 }
 
 func TestAGyWorkerWaitsForAnotherAccountToFinish(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	createAgyTestToken(t, dir, "work")
 	createAgyTestToken(t, dir, "me")
@@ -438,12 +394,11 @@ func TestAGyWorkerWaitsForAnotherAccountToFinish(t *testing.T) {
 	if got := runner.Targets(); !slices.Equal(got, []string{workTarget, meTarget}) {
 		t.Fatalf("link targets = %v, want %v", got, []string{workTarget, meTarget})
 	}
-	if got := runner.MaxActive(); got != 1 {
-		t.Fatalf("max active agy runs = %d, want 1", got)
-	}
+	must.Equal(t, runner.MaxActive(), 1)
 }
 
 func TestAGyWorkerAllowsTwoRunsOnTheSameAccount(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	createAgyTestToken(t, dir, "work")
 	source := &accountSecretSource{accounts: map[string][]string{"antigravity": {"work", "me"}}}
@@ -477,6 +432,7 @@ func TestAGyWorkerAllowsTwoRunsOnTheSameAccount(t *testing.T) {
 }
 
 func TestAGyWorkerUsesTheDefaultAccountWhenUnset(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	createAgyTestToken(t, dir, "work")
 	createAgyTestToken(t, dir, "me")
@@ -497,6 +453,7 @@ func TestAGyWorkerUsesTheDefaultAccountWhenUnset(t *testing.T) {
 }
 
 func TestAGyWorkerUsesTheDefaultAccountForAnUnknownChoice(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	createAgyTestToken(t, dir, "work")
 	createAgyTestToken(t, dir, "me")
@@ -518,6 +475,7 @@ func TestAGyWorkerUsesTheDefaultAccountForAnUnknownChoice(t *testing.T) {
 }
 
 func TestAGyRuntimeUsesTheDefaultAccountWhenUnset(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	createAgyTestToken(t, dir, "work")
 	createAgyTestToken(t, dir, "me")
@@ -545,6 +503,7 @@ func TestAGyRuntimeUsesTheDefaultAccountWhenUnset(t *testing.T) {
 }
 
 func TestAGyWorkerRejectsAMissingAccountToken(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	createAgyTestToken(t, dir, "work")
 	source := &accountSecretSource{accounts: map[string][]string{"antigravity": {"work", "me"}}}
@@ -577,6 +536,7 @@ func TestAGyWorkerRejectsAMissingAccountToken(t *testing.T) {
 }
 
 func TestProfileArgs(t *testing.T) {
+	t.Parallel()
 	profile := agent.AgyProfile{
 		Name:      agent.AgyAgentName,
 		GeminiDir: "/tmp/agent/gemini",
@@ -584,44 +544,36 @@ func TestProfileArgs(t *testing.T) {
 	}
 	got := strings.Join(profile.Args(), " ")
 	want := "--agent endmin --gemini-dir /tmp/agent/gemini --log-file /tmp/agent/logs/acp-run.log"
-	if got != want {
-		t.Fatalf("args = %q, want %q", got, want)
-	}
+	must.Equal(t, got, want)
 	if args := (agent.AgyProfile{}).Args(); len(args) != 0 {
 		t.Fatalf("empty profile args = %v", args)
 	}
 }
 
 func TestFallbackSince(t *testing.T) {
+	t.Parallel()
 	const line = "some log\nAgent \"endmin\" not found, falling back to default\nmore\n"
 	dir := t.TempDir()
 	logFile := filepath.Join(dir, "acp.log")
-	if err := os.WriteFile(logFile, []byte(line), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(logFile, []byte(line), 0o600))
 	fell, next, err := agent.AgyFallbackSince(logFile, agent.AgyAgentName, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if !fell {
 		t.Fatal("fallback not detected")
 	}
 	if next != int64(len(line)) {
 		t.Fatalf("next = %d, want %d", next, len(line))
 	}
-	if err := os.WriteFile(logFile, []byte("Agent \"other\" not found, falling back to default\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, os.WriteFile(logFile, []byte("Agent \"other\" not found, falling back to default\n"), 0o600))
 	fell, _, err = agent.AgyFallbackSince(logFile, agent.AgyAgentName, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must.OK(t, err)
 	if fell {
 		t.Fatal("unexpected fallback")
 	}
 }
 
 func TestFallbackSinceMissingFile(t *testing.T) {
+	t.Parallel()
 	logFile := filepath.Join(t.TempDir(), "missing.log")
 	fell, next, err := agent.AgyFallbackSince(logFile, agent.AgyAgentName, 7)
 	if err == nil {
@@ -939,6 +891,7 @@ func spawnCount(t *testing.T, path string) int {
 }
 
 func TestACPBackendSubprocessModelsProbeAndCache(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
@@ -965,6 +918,7 @@ func TestACPBackendSubprocessModelsProbeAndCache(t *testing.T) {
 }
 
 func TestACPBackendSubprocessModelsProbeFailureFallback(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
@@ -982,6 +936,7 @@ func TestACPBackendSubprocessModelsProbeFailureFallback(t *testing.T) {
 }
 
 func TestACPBackendSubprocessExecuteWorker(t *testing.T) {
+	t.Parallel()
 	workDir := t.TempDir()
 	outsideDir := t.TempDir()
 	insidePath := filepath.Join(workDir, "ok.txt")
@@ -1055,9 +1010,7 @@ func TestACPBackendSubprocessExecuteWorker(t *testing.T) {
 			if err != nil {
 				t.Fatalf("second ExecuteWorker err = %v", err)
 			}
-			if !strings.Contains(second.Text, "model=beta") {
-				t.Fatalf("second worker text = %q", second.Text)
-			}
+			must.Contain(t, second.Text, "model=beta")
 		})
 	}
 }

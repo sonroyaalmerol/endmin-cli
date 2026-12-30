@@ -4,9 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/must"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -21,7 +22,7 @@ func TestHandoffRejectsInvalidOutput(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
 	res, err := e.execute("workflow_handoff", `{"markdown":"# Findings","outcome":"advance"}`)
-	must(t, err)
+	must.OK(t, err)
 	if !res.IsError || res.Terminate {
 		t.Fatalf("invalid handoff = %+v, want an error result that keeps the turn open", res)
 	}
@@ -30,9 +31,7 @@ func TestHandoffRejectsInvalidOutput(t *testing.T) {
 		"Required ## headings: Findings, Evidence, Open questions",
 		"Allowed outcomes: advance, fast, done, blocked",
 	} {
-		if !strings.Contains(res.Text, want) {
-			t.Fatalf("rejection text = %q, want %q", res.Text, want)
-		}
+		must.Contain(t, res.Text, want)
 	}
 	if _, err := e.store.Stat(e.store.ArtifactPath(id, 0)); !os.IsNotExist(err) {
 		t.Fatalf("a rejected handoff must not write the output: %v", err)
@@ -48,7 +47,7 @@ func TestFastResearchRejectionListsPlanHeading(t *testing.T) {
 	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
 	doc := handoffMarkdown(t, workflow.StageResearch, "# Findings")
 	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"fast"}`, doc))
-	must(t, err)
+	must.OK(t, err)
 	if !res.IsError || res.Terminate {
 		t.Fatalf("fast handoff without a plan = %+v, want a rejection", res)
 	}
@@ -56,9 +55,7 @@ func TestFastResearchRejectionListsPlanHeading(t *testing.T) {
 		`missing heading "Plan"`,
 		"Required ## headings: Findings, Evidence, Open questions, Plan",
 	} {
-		if !strings.Contains(res.Text, want) {
-			t.Fatalf("rejection text = %q, want %q", res.Text, want)
-		}
+		must.Contain(t, res.Text, want)
 	}
 }
 
@@ -67,7 +64,7 @@ func TestHandoffRejectBudget(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
 	res, err := e.execute("workflow_handoff", `{"markdown":"# Findings","outcome":"advance"}`)
-	must(t, err)
+	must.OK(t, err)
 	if !res.IsError {
 		t.Fatalf("first refusal = %+v, want a rejection", res)
 	}
@@ -83,11 +80,11 @@ func TestHandoffRejectBudgetAllowsTheSameProblemOnANewTree(t *testing.T) {
 	if res, err := e.execute("workflow_handoff", `{"markdown":"# Findings","outcome":"blocked"}`); err != nil || !res.IsError {
 		t.Fatalf("first refusal = %+v %v, want a rejection", res, err)
 	}
-	must(t, os.WriteFile(filepath.Join(e.project, "changed.go"), []byte("package changed\n"), 0o600))
+	must.OK(t, os.WriteFile(filepath.Join(e.project, "changed.go"), []byte("package changed\n"), 0o600))
 	_, err := e.store.WriteNote(id, "touched.txt", "changed.go\n")
-	must(t, err)
+	must.OK(t, err)
 	res, err := e.execute("workflow_handoff", `{"markdown":"# Findings","outcome":"blocked"}`)
-	must(t, err)
+	must.OK(t, err)
 	if !res.IsError || strings.Contains(res.Text, workflow.ErrHandoffBudget) {
 		t.Fatalf("same problem on a new tree = %+v, want a rejection", res)
 	}
@@ -137,42 +134,6 @@ func TestHandoffRepairsAreScopedToTheStageAttempt(t *testing.T) {
 	}
 }
 
-func TestMissingHandoffRepairsAgainAfterANewToolCall(t *testing.T) {
-	e := newEnv(t)
-	e.fake.SetCurrentModel(&spec.Current{Provider: "fake", ID: "echo"})
-	id := e.startResearch(startPrompt)
-	base := len(e.messages())
-	e.settle()
-	e.expectMessage(e.repairMessage(), false)
-	e.pathCall("read", "retry.go")
-	e.settle()
-	if got := len(e.messages()) - base; got != 2 {
-		t.Fatalf("repairs = %d, want a second after a new tool call", got)
-	}
-	e.expectMessage(e.repairMessage(), false)
-	if st := e.readState(id); st.Escalated || st.Outcome != "" {
-		t.Fatalf("state after a new tool call = %+v, want another repair", st)
-	}
-}
-
-func TestMissingHandoffDoesNotRepairAgainForARepeatedToolCall(t *testing.T) {
-	e := newEnv(t)
-	e.fake.SetCurrentModel(&spec.Current{Provider: "fake", ID: "echo"})
-	id := e.startResearch(startPrompt)
-	base := len(e.messages())
-	e.pathCall("read", "retry.go")
-	e.settle()
-	e.expectMessage(e.repairMessage(), false)
-	e.pathCall("read", "retry.go")
-	e.settle()
-	if got := len(e.messages()) - base; got != 1 {
-		t.Fatalf("repairs = %d, want no repair for a repeated tool call", got)
-	}
-	if st := e.readState(id); !st.Escalated {
-		t.Fatalf("state after a repeated tool call = %+v, want the halt", st)
-	}
-}
-
 func TestMissingHandoffHonoursZeroMaxNudges(t *testing.T) {
 	models := testkit.TestPrefs()
 	models.Presets = append(models.Presets, spec.Preset{Name: "fake", Match: []string{"fake/*"}, MaxNudges: new(0)})
@@ -189,63 +150,10 @@ func TestMissingHandoffHonoursZeroMaxNudges(t *testing.T) {
 	}
 }
 
-func TestMissingHandoffHonoursMaxNudgesDespiteNewToolCalls(t *testing.T) {
-	models := testkit.TestPrefs()
-	models.Presets = append(models.Presets, spec.Preset{Name: "fake", Match: []string{"fake/*"}, MaxNudges: new(2)})
-	e := newEnvWithModels(t, models)
-	e.fake.SetCurrentModel(&spec.Current{Provider: "fake", ID: "echo"})
-	id := e.startResearch(startPrompt)
-	base := len(e.messages())
-	e.settle()
-	e.pathCall("read", "retry.go")
-	e.settle()
-	e.pathCall("read", "second.go")
-	e.settle()
-	if got := len(e.messages()) - base; got != 2 {
-		t.Fatalf("repairs = %d, want maxNudges 2", got)
-	}
-	if st := e.readState(id); !st.Escalated {
-		t.Fatalf("state after maxNudges repairs = %+v, want the halt", st)
-	}
-}
-
 type repairEntry struct {
 	ID      string `json:"id"`
 	Stage   int    `json:"stage"`
 	Attempt int    `json:"attempt"`
-}
-
-func TestMissingHandoffRepairsAfterARestartWithANewCall(t *testing.T) {
-	e := newEnv(t)
-	e.fake.SetCurrentModel(&spec.Current{Provider: "fake", ID: "echo"})
-	id := e.startResearch(startPrompt)
-	base := len(e.messages())
-	saved := e.readState(id)
-	e.fake.AppendEntry(workflow.HandoffRepairType, repairEntry{ID: id, Stage: saved.Stage, Attempt: saved.Attempt})
-	e.pathCall("read", "retry.go")
-	e.settle()
-	if got := len(e.messages()) - base; got != 1 {
-		t.Fatalf("repairs = %d, want a repair after a restart with a new tool call", got)
-	}
-	if st := e.readState(id); st.Escalated {
-		t.Fatalf("state = %+v, want another repair", st)
-	}
-}
-
-func TestMissingHandoffHaltsAfterARestartWithoutANewCall(t *testing.T) {
-	e := newEnv(t)
-	e.fake.SetCurrentModel(&spec.Current{Provider: "fake", ID: "echo"})
-	id := e.startResearch(startPrompt)
-	base := len(e.messages())
-	saved := e.readState(id)
-	e.fake.AppendEntry(workflow.HandoffRepairType, repairEntry{ID: id, Stage: saved.Stage, Attempt: saved.Attempt})
-	e.settle()
-	if got := len(e.messages()) - base; got != 0 {
-		t.Fatalf("messages = %d, want no repair without a new call", got)
-	}
-	if st := e.readState(id); !st.Escalated {
-		t.Fatalf("state = %+v, want the halt", st)
-	}
 }
 
 func TestAdvanceRequiresAcceptedOutput(t *testing.T) {
@@ -253,9 +161,7 @@ func TestAdvanceRequiresAcceptedOutput(t *testing.T) {
 		e := newEnv(t)
 		id := e.startResearch(startPrompt)
 		e.advanceWithReceipt("advance")
-		if err := e.store.Remove(e.store.ArtifactPath(id, 0)); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, e.store.Remove(e.store.ArtifactPath(id, 0)))
 		e.nextAuto()
 		e.expectNotify("warning", "Cannot advance the workflow: pipeline: no accepted output: research")
 		if st := e.readState(id); st.Outcome != "" || st.Stage != workflow.StageResearch {
@@ -267,9 +173,7 @@ func TestAdvanceRequiresAcceptedOutput(t *testing.T) {
 		e := newEnv(t)
 		id := e.startResearch(startPrompt)
 		e.advanceWithReceipt("advance")
-		if err := e.store.WriteFile(e.store.ArtifactPath(id, 0), []byte("no headings here\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must.OK(t, e.store.WriteFile(e.store.ArtifactPath(id, 0), []byte("no headings here\n"), 0o600))
 		e.nextAuto()
 		if got := e.lastNotify(); got.Level != "warning" || !strings.Contains(got.Message, "Cannot advance the workflow: pipeline: invalid output: research") {
 			t.Fatalf("notify = %+v", got)
@@ -308,13 +212,11 @@ func TestMissingHandoffPreservesPreviousOutput(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
 	path := e.store.ArtifactPath(id, workflow.StageResearch)
-	must(t, e.store.WriteFile(path, []byte("prior evidence"), 0o600))
+	must.OK(t, e.store.WriteFile(path, []byte("prior evidence"), 0o600))
 	for range 3 {
 		e.settle()
 	}
-	if got := e.readFile(path); got != "prior evidence" {
-		t.Fatalf("overwritten output %q", got)
-	}
+	must.Equal(t, e.readFile(path), "prior evidence")
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, ev := range e.events {
@@ -322,24 +224,6 @@ func TestMissingHandoffPreservesPreviousOutput(t *testing.T) {
 			t.Fatal("accepted a nonexistent handoff")
 		}
 	}
-}
-
-func lastOutputAccepted(t *testing.T, e *env) coding.OutputAcceptedData {
-	t.Helper()
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for _, v := range slices.Backward(e.events) {
-		if v.Kind != coding.EventOutputAccepted {
-			continue
-		}
-		data, ok := v.Data.(coding.OutputAcceptedData)
-		if !ok {
-			t.Fatalf("output_accepted data = %T", v.Data)
-		}
-		return data
-	}
-	t.Fatal("no output_accepted event")
-	return coding.OutputAcceptedData{}
 }
 
 func handoffOutcome(t *testing.T, desc adapter.Description) schema {
@@ -393,5 +277,52 @@ func TestSavedHandoffDropsQueuedSteering(t *testing.T) {
 	e.advanceWithReceipt("advance")
 	if e.fake.SteeringDrops == before {
 		t.Fatal("a saved handoff must drop the steering queued for its stage")
+	}
+}
+
+// A step is a settled turn, or the file a turn read before it.
+func TestAMissingHandoffIsRepairedWhileTheModelMakesNewCalls(t *testing.T) {
+	const settle = ""
+	for name, tc := range map[string]struct {
+		nudges    int
+		restarted bool
+		steps     []string
+		repairs   int
+		halted    bool
+	}{
+		"a new call":                      {steps: []string{settle, "a.go", settle}, repairs: 2},
+		"the same call":                   {steps: []string{"a.go", settle, "a.go", settle}, repairs: 1, halted: true},
+		"new calls past the most nudges":  {nudges: 2, steps: []string{settle, "a.go", settle, "b.go", settle}, repairs: 2, halted: true},
+		"after a restart, a new call":     {restarted: true, steps: []string{"a.go", settle}, repairs: 1},
+		"after a restart, without a call": {restarted: true, steps: []string{settle}, halted: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			models := testkit.TestPrefs()
+			if tc.nudges > 0 {
+				models.Presets = append(models.Presets, spec.Preset{Name: "fake", Match: []string{"fake/*"}, MaxNudges: &tc.nudges})
+			}
+			e := newEnvWithModels(t, models)
+			e.fake.SetCurrentModel(&spec.Current{Provider: "fake", ID: "echo"})
+			id := e.startResearch(startPrompt)
+			base := len(e.messages())
+			if tc.restarted {
+				saved := e.readState(id)
+				e.fake.AppendEntry(workflow.HandoffRepairType, repairEntry{ID: id, Stage: saved.Stage, Attempt: saved.Attempt})
+			}
+			for _, step := range tc.steps {
+				if step == settle {
+					e.settle()
+				} else {
+					e.pathCall("read", step)
+				}
+			}
+			must.Equal(t, len(e.messages())-base, tc.repairs)
+			if tc.repairs > 0 {
+				e.expectMessage(e.repairMessage(), false)
+			}
+			if st := e.readState(id); st.Escalated != tc.halted {
+				t.Fatalf("state = %+v, want halted %v", st, tc.halted)
+			}
+		})
 	}
 }
