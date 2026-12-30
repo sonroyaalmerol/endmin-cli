@@ -1,14 +1,10 @@
 package runs
 
 import (
-	"bytes"
-	"compress/gzip"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -137,7 +133,7 @@ func keptRun(t *testing.T, agentDir, id string, updated time.Time, data string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	streams, err := open(agentDir)
+	streams, err := stream.Open(agentDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,15 +141,6 @@ func keptRun(t *testing.T, agentDir, id string, updated time.Time, data string) 
 	if err := errors.Join(err, streams.Close()); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func segmentFiles(t *testing.T, agentDir string) []string {
-	t.Helper()
-	files, err := filepath.Glob(filepath.Join(agentDir, "storage", "streams", "segments", "*.zst"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return files
 }
 
 func heldBytes(t *testing.T, agentDir string) int64 {
@@ -232,127 +219,6 @@ func TestReadEventsReadOnlyOfAMissingStoreReadsAndCreatesNothing(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("ReadEventsReadOnly created %v", entries)
-	}
-}
-
-func legacyRun(t *testing.T) (agentDir string, updated time.Time) {
-	t.Helper()
-	agentDir = t.TempDir()
-	updated = time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
-	dir := filepath.Join(agentDir, "runs", "r")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	meta, err := cbor.Marshal(Meta{ID: "r", Title: "old", Updated: updated})
-	if err != nil {
-		t.Fatal(err)
-	}
-	event, err := cbor.Marshal(storedEvent{RunID: "r", Type: "note", Seq: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var packed bytes.Buffer
-	zipped := gzip.NewWriter(&packed)
-	if _, err := zipped.Write(append(event, event[:len(event)/2]...)); err != nil {
-		t.Fatal(err)
-	}
-	if err := zipped.Close(); err != nil {
-		t.Fatal(err)
-	}
-	for name, data := range map[string][]byte{"meta.cbor": meta, "events.cbor.gz": packed.Bytes()} {
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return agentDir, updated
-}
-
-func TestALegacyRunIsImportedWithItsWholeEventsAndGoesOn(t *testing.T) {
-	agentDir, updated := legacyRun(t)
-	stored, err := StoredRuns(agentDir)
-	if err != nil || len(stored) != 1 || stored[0].Title != "old" || !stored[0].Updated.Equal(updated) {
-		t.Fatalf("stored = %+v, %v; want the legacy run", stored, err)
-	}
-	if _, err := os.Stat(filepath.Join(agentDir, "runs")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("legacy runs stat = %v, want them removed", err)
-	}
-	log, err := OpenLog(agentDir, "r", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var h History
-	h.StartLog(log)
-	h.Publish(Event{Type: "later"}, pubsub.New[Event](0), true)
-	if err := log.Close(&h, false); err != nil {
-		t.Fatal(err)
-	}
-	var types []string
-	if err := ReadEventsReadOnly(agentDir, "r", func(event Event) { types = append(types, event.Type) }); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(types, []string{"note", "later"}) {
-		t.Fatalf("events = %q; want the whole legacy one, then the new one", types)
-	}
-}
-
-func TestAnImportedLegacyRunIsPackedIntoASegment(t *testing.T) {
-	agentDir := t.TempDir()
-	dir := filepath.Join(agentDir, "runs", "r")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	event, err := cbor.Marshal(storedEvent{RunID: "r", Type: "note", Seq: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "events.cbor"), event, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := StoredRuns(agentDir); err != nil {
-		t.Fatal(err)
-	}
-	if files := segmentFiles(t, agentDir); len(files) == 0 {
-		t.Fatal("no segment, want the imported events compressed")
-	}
-}
-
-func TestReplayingAKeptRunDoesNotImportLegacyRuns(t *testing.T) {
-	agentDir := t.TempDir()
-	log, err := OpenLog(agentDir, "new", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var h History
-	h.StartLog(log)
-	h.Publish(Event{Type: "note"}, pubsub.New[Event](0), true)
-	if err := log.Flush(&h, true); err != nil {
-		t.Fatal(err)
-	}
-	legacy := filepath.Join(agentDir, "runs", "r", "events.cbor")
-	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(legacy, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(h.Replay()); got != 1 {
-		t.Fatalf("replayed %d events, want 1", got)
-	}
-	if _, err := os.Stat(legacy); err != nil {
-		t.Fatalf("legacy events = %v, want a replay to leave the legacy runs alone", err)
-	}
-	if err := log.Close(&h, false); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestReadingWithoutChangingRefusesRunsThatAreNotImported(t *testing.T) {
-	agentDir, _ := legacyRun(t)
-	if _, err := StoredRunsReadOnly(agentDir); !errors.Is(err, ErrNotMigrated) {
-		t.Fatalf("StoredRunsReadOnly = %v, want ErrNotMigrated", err)
-	}
-	if _, err := os.Stat(filepath.Join(agentDir, "runs", "r", "meta.cbor")); err != nil {
-		t.Fatalf("legacy meta = %v, want it left alone", err)
 	}
 }
 

@@ -123,7 +123,7 @@ func OpenLog(agentDir, id string, logger *slog.Logger) (*RunLog, error) {
 	if err := ValidID(id); err != nil {
 		return nil, err
 	}
-	streams, err := open(agentDir)
+	streams, err := stream.Open(agentDir)
 	if err != nil {
 		return nil, err
 	}
@@ -234,11 +234,11 @@ func (l *RunLog) save(events []byte, live bool) error {
 }
 
 func ReadMeta(agentDir, id string) (Meta, error) {
-	return readMeta(open, agentDir, id)
+	return readMeta(stream.Open, agentDir, id)
 }
 
 func ReadMetaReadOnly(agentDir, id string) (Meta, error) {
-	return readMeta(openReadOnly, agentDir, id)
+	return readMeta(stream.OpenReadOnly, agentDir, id)
 }
 
 type opener func(agentDir string) (*stream.Log, error)
@@ -247,7 +247,7 @@ func readMeta(open opener, agentDir, id string) (_ Meta, err error) {
 	if err := ValidID(id); err != nil {
 		return Meta{}, err
 	}
-	streams, err := open(agentDir)
+	streams, err := stream.Open(agentDir)
 	if err != nil {
 		return Meta{}, err
 	}
@@ -270,7 +270,7 @@ func ReadEvents(agentDir, id string) (HistoryRead, error) {
 // ReadEventsWith reads what a run kept, handing each event to observe.
 func ReadEventsWith(agentDir, id string, observe func(Event)) (_ HistoryRead, err error) {
 	out := HistoryRead{AgentDir: agentDir, ID: id}
-	streams, err := open(agentDir)
+	streams, err := stream.Open(agentDir)
 	if err != nil {
 		return out, err
 	}
@@ -291,7 +291,7 @@ func ReadEventsWith(agentDir, id string, observe func(Event)) (_ HistoryRead, er
 }
 
 func ReadEventsReadOnly(agentDir, id string, observe func(Event)) (err error) {
-	streams, err := openReadOnly(agentDir)
+	streams, err := stream.OpenReadOnly(agentDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -333,11 +333,11 @@ func decodeEvents(r io.Reader, each func(Event)) error {
 }
 
 func StoredRuns(agentDir string) ([]StoredRun, error) {
-	return storedRuns(open, agentDir)
+	return storedRuns(stream.Open, agentDir)
 }
 
 func StoredRunsReadOnly(agentDir string) ([]StoredRun, error) {
-	out, err := storedRuns(openReadOnly, agentDir)
+	out, err := storedRuns(stream.OpenReadOnly, agentDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -345,7 +345,7 @@ func StoredRunsReadOnly(agentDir string) ([]StoredRun, error) {
 }
 
 func storedRuns(open opener, agentDir string) (_ []StoredRun, err error) {
-	streams, err := open(agentDir)
+	streams, err := stream.Open(agentDir)
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +376,7 @@ func ForgetRun(agentDir, id string) (err error) {
 	if err := ValidID(id); err != nil {
 		return err
 	}
-	streams, err := open(agentDir)
+	streams, err := stream.Open(agentDir)
 	if err != nil {
 		return err
 	}
@@ -389,7 +389,7 @@ const packAfter = 24 * time.Hour
 
 // Rotatable are the kept runs that are not running.
 func Rotatable(agentDir string, running func(id string) bool) (_ []storage.Kept, err error) {
-	streams, err := open(agentDir)
+	streams, err := stream.Open(agentDir)
 	if err != nil {
 		return nil, err
 	}
@@ -421,7 +421,7 @@ func TidyKeptRuns(agentDir string, now time.Time, keep time.Duration, running fu
 	if err != nil {
 		return 0, err
 	}
-	streams, err := open(agentDir)
+	streams, err := stream.Open(agentDir)
 	if err != nil {
 		return 0, err
 	}
