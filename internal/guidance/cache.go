@@ -5,9 +5,14 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 )
 
 const maxRootCacheEntries = 64
+
+// A change this close to the reading may share its modification time with the
+// next one, as clocks tick coarsely.
+var sameTick = 100 * time.Millisecond
 
 type rootKey struct {
 	dir   string
@@ -22,6 +27,7 @@ type statSig struct {
 	modTime int64
 	present bool
 	isDir   bool
+	recent  bool
 }
 
 type rootEntry struct {
@@ -52,10 +58,14 @@ func statOf(path string) statSig {
 	sig.size = info.Size()
 	sig.modTime = info.ModTime().UnixNano()
 	sig.isDir = info.IsDir()
+	sig.recent = time.Since(info.ModTime()).Abs() < sameTick
 	return sig
 }
 
 func (s statSig) matches() bool {
+	if s.recent {
+		return false
+	}
 	info, err := os.Lstat(s.path)
 	if !s.present {
 		return errors.Is(err, os.ErrNotExist)

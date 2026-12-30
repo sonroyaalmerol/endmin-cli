@@ -342,7 +342,15 @@ func TestSkillCacheSeesNewSkill(t *testing.T) {
 	}
 }
 
+// trustEveryTime has the cache keep what was only just written.
+func trustEveryTime(t *testing.T) {
+	was := sameTick
+	sameTick = 0
+	t.Cleanup(func() { sameTick = was })
+}
+
 func TestSkillCacheSeesEditedSkillSize(t *testing.T) {
+	trustEveryTime(t)
 	root := t.TempDir()
 	skill(t, root, "alpha", "name: alpha\ndescription: first")
 	guide := New(Config{Roots: []string{root}})
@@ -355,6 +363,7 @@ func TestSkillCacheSeesEditedSkillSize(t *testing.T) {
 }
 
 func TestSkillCacheSeesEditedSkillModTime(t *testing.T) {
+	trustEveryTime(t)
 	root := t.TempDir()
 	skill(t, root, "alpha", "name: alpha\ndescription: first")
 	guide := New(Config{Roots: []string{root}})
