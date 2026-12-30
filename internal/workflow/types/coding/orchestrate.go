@@ -285,8 +285,12 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 	current := host.Current()
 	chain := cfg.ChainFor(workerRole, current)
 	if params.Verify != nil && params.Verify.Pass {
-		primary := current.ModelKey()
-		chain = slices.DeleteFunc(slices.Clone(chain), func(key string) bool { return key == primary })
+		others := func(role spec.Role) []string {
+			return slices.DeleteFunc(slices.Clone(cfg.ChainFor(role, current)), func(key string) bool { return key == current.ModelKey() })
+		}
+		if chain = others(spec.PassReviewer); len(chain) == 0 {
+			chain = others(spec.Reviewer)
+		}
 		if len(chain) == 0 {
 			return adapter.ToolResult{}, errors.New(ErrPassReviewerSameAsPrimary)
 		}

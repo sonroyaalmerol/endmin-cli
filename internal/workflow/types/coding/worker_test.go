@@ -1480,3 +1480,39 @@ func TestReviewerCanReadBothFilesNamedInItsPrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestAPassIsReviewedByThePassReviewersAndTheRunByTheReviewers(t *testing.T) {
+	const cheap, strong, lead = "ollama-cloud/kimi-k2.7-code", "zai/glm-5.4", "zai/glm-5.3-flash"
+	for _, tt := range []struct {
+		name string
+		pool []string
+		pass bool
+		want string
+	}{
+		{"a pass", []string{cheap}, true, cheap},
+		{"the whole run", []string{cheap}, false, strong},
+		{"a pass without pass reviewers", nil, true, strong},
+		{"a pass whose only pass reviewer leads the run", []string{lead}, true, strong},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := workerNewEnv(t)
+			e.stagedRun(true)
+			id := strings.TrimPrefix(lead, "zai/")
+			e.fake.SetCurrentModel(&spec.Current{Provider: "zai", ID: id})
+			cfg := testkit.TestPrefs()
+			cfg.Roles[spec.Reviewer] = []string{strong}
+			cfg.Roles[spec.PassReviewer] = tt.pool
+			e.discover = coding.NewDiscoverWorker(e.deps(cfg))
+			e.set(func() {
+				e.llmScript = func(_ int, req map[string]any) string { return inspectPatch(req) }
+				e.llmMarkdown = "## Verdict\napprove\n\n## Findings\nVerified the retry in retry.go."
+			})
+			params := coding.DiscoverParams{Prompt: "Review it", Stage: "review", RunID: runID, Verify: &coding.VerifyInput{Pass: tt.pass, Handoff: "handoff", Diff: "diff --git a/retry.go b/retry.go\n+new\n"}}
+			res, err := e.discover.Execute(t.Context(), params, nil)
+			workerMust(t, err)
+			if res.IsError || res.Details["model"] != tt.want {
+				t.Fatalf("review = %+v, want it done by %s", res, tt.want)
+			}
+		})
+	}
+}

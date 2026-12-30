@@ -750,7 +750,10 @@ const (
 	OpsOrchestrator    Role = "orchestrator-ops"
 	Scout              Role = "scout"
 	Reviewer           Role = "reviewer"
-	Implementer        Role = "implementer"
+	// PassReviewer only picks models: whoever reviews a pass works as a
+	// Reviewer, so it has no stage of its own.
+	PassReviewer Role = "reviewer-pass"
+	Implementer  Role = "implementer"
 	// Technician works on live systems; the others are the specialists for
 	// one platform.
 	Technician           Role = "technician"
@@ -805,6 +808,7 @@ var roleSpecs = []RoleSpec{
 	{Role: CodingOrchestrator, Antigravity: true, Replaceable: true, Leads: true, Inherits: Orchestrator, Scope: ScopeCoding, Label: "Orchestrator", Hint: "Leads the coding workflow's stages: research, plan and execute."},
 	{Role: Scout, Stage: StageDiscover, Replaceable: true, Inherits: CodingOrchestrator, Scope: ScopeCoding, Label: "Scout", Hint: "Researches the repo for a coding task."},
 	{Role: Reviewer, Stage: StageReview, Antigravity: true, Replaceable: true, Inherits: CodingOrchestrator, Scope: ScopeCoding, Label: "Reviewer", Hint: "Reviews a code change before it lands."},
+	{Role: PassReviewer, Antigravity: true, Replaceable: true, Inherits: Reviewer, Scope: ScopeCoding, Label: "Pass reviewer", Hint: "Reviews each pass of the implementer. A cheaper model fits, as the Reviewer still checks the whole change at the end."},
 	{Role: Implementer, Stage: StageImplement, Antigravity: true, Inherits: CodingOrchestrator, Scope: ScopeCoding, Label: "Implementer", Hint: "Writes the code for a coding task."},
 	{Role: OpsOrchestrator, Antigravity: true, Replaceable: true, Leads: true, Inherits: Orchestrator, Scope: ScopeOps, Label: "Orchestrator", Hint: "Leads the ops workflow: investigates, plans changes and hands work to technicians."},
 	{Role: Technician, Stage: StageOperate, Antigravity: true, Inherits: OpsOrchestrator, Scope: ScopeOps, Label: "Technician", Hint: "Does ops work that spans platforms."},

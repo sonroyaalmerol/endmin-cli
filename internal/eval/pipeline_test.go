@@ -51,7 +51,7 @@ func (v variant) config(models spec.ModelConfig) spec.ModelConfig {
 	lead := models.Roles[spec.CodingOrchestrator]
 	models.Roles = maps.Clone(models.Roles)
 	for _, role := range spec.AllRoles {
-		if role != spec.Reviewer {
+		if role != spec.Reviewer && role != spec.PassReviewer {
 			models.Roles[role] = lead
 		}
 	}

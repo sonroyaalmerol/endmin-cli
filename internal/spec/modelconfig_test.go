@@ -385,6 +385,7 @@ func TestSpecs(t *testing.T) {
 		{spec.Home, "", true, true},
 		{spec.Scout, spec.StageDiscover, false, true},
 		{spec.Reviewer, spec.StageReview, true, true},
+		{spec.PassReviewer, "", true, true},
 		{spec.Implementer, spec.StageImplement, true, false},
 		{spec.Compactor, "", false, true},
 		{spec.Classifier, "", false, true},
