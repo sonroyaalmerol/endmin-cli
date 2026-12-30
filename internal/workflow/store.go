@@ -1,10 +1,8 @@
 package workflow
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,7 +15,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
@@ -25,21 +22,16 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/migrate"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/changes"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/flow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/legacyimport"
 )
 
 const (
-	runIDChars      = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-	legacyStoreName = "workflow-store.db"
-	locksDirName    = "workflow-locks"
+	runIDChars   = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	locksDirName = "workflow-locks"
 )
-
-var ErrStoreNotMigrated = errors.New("workflow: the store of an older version is not migrated yet")
 
 var recoveryNoteRe = regexp.MustCompile(`^recovery-\d+\.md$`)
 
@@ -97,45 +89,16 @@ func OpenReadOnly(agentDir string) (Store, error) {
 	if err != nil {
 		return Store{}, err
 	}
-	legacyStore, err := migrate.IsLegacyKV(filepath.Join(abs, legacyStoreName))
-	if err != nil {
-		return Store{}, err
-	}
-	legacyMetrics, err := migrate.HasLegacyPartlog(filepath.Join(abs, metricsDir))
-	if err != nil {
-		return Store{}, err
-	}
 	stored, err := storage.Exists(abs)
 	if err != nil {
 		return Store{}, err
 	}
-	switch {
-	case !stored && (legacyStore || legacyMetrics):
-		return Store{}, fmt.Errorf("%w: %s", ErrStoreNotMigrated, abs)
-	case !stored:
+	if !stored {
 		return Store{}, fmt.Errorf("workflow: no store in %s: %w", abs, fs.ErrNotExist)
 	}
 	handle, err := openReadOnlyHandle(abs)
 	if err != nil {
 		return Store{}, err
-	}
-	for _, source := range []struct {
-		found    bool
-		imported func(context.Context, *tier1.DB) (bool, error)
-	}{
-		{legacyStore, migrate.WorkflowStoreApplied},
-		{legacyMetrics, migrate.PartlogMetricsApplied},
-	} {
-		if !source.found {
-			continue
-		}
-		imported, err := source.imported(tier1.RootContext{}, handle.engine.DB)
-		if err == nil && !imported {
-			err = fmt.Errorf("%w: %s", ErrStoreNotMigrated, abs)
-		}
-		if err != nil {
-			return Store{}, errors.Join(err, handle.close())
-		}
 	}
 	fsys, err := NewVFS(handle.engine, workspacePath(abs), nil, nil)
 	if err != nil {
@@ -784,9 +747,6 @@ func acquireStore(agentDir string) (*storeHandle, error) {
 		return nil, errors.Join(err, engine.Close())
 	}
 	handle := newStoreHandle(engine, log)
-	if err := handle.importLegacy(agentDir); err != nil {
-		return nil, errors.Join(err, handle.close())
-	}
 	storeHandles.entries[agentDir] = handle
 	return handle, nil
 }
@@ -804,40 +764,4 @@ func releaseStore(agentDir string) error {
 	}
 	delete(storeHandles.entries, agentDir)
 	return handle.close()
-}
-
-func (h *storeHandle) importLegacy(agentDir string) error {
-	if _, err := migrate.PartlogMetrics(tier1.RootContext{}, h.engine.DB, filepath.Join(agentDir, metricsDir), migrate.Destination[[]byte]{
-		Write: func(tx *sql.Tx, line []byte) error {
-			runID, at := metricKey(line)
-			_, err := queueMetric(tx, runID, at, line)
-			return err
-		},
-		Count: countedMetrics,
-	}); err != nil {
-		return err
-	}
-	writer := h.engine.Artifacts.Writer()
-	_, err := migrate.WorkflowStoreDB(tier1.RootContext{}, h.engine.DB, filepath.Join(agentDir, legacyStoreName), legacyimport.Destination(legacyimport.Workspace{
-		BriefBucket: briefBucket,
-		PutFile: func(tx *sql.Tx, key string, data []byte, perm fs.FileMode, mtime time.Time) error {
-			return putFile(tx, writer, key, vfsFile{data: data, perm: perm, mtime: mtime})
-		},
-		IsHandoff: func(key string) bool {
-			_, handoff := handoffURI(key)
-			return handoff
-		},
-		MetricKey: metricKey,
-		QueueMetric: func(tx *sql.Tx, runID string, at time.Time, line []byte) error {
-			_, err := queueMetric(tx, runID, at, line)
-			return err
-		},
-		CountMetrics: countedMetrics,
-	}))
-	return err
-}
-
-func countedMetrics(tx *sql.Tx) (count int, err error) {
-	err = tx.QueryRowContext(tier1.RootContext{}, countMetrics).Scan(&count)
-	return count, err
 }

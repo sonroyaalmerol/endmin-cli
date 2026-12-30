@@ -1,13 +1,10 @@
 package workflow
 
 import (
-	"bytes"
 	"database/sql"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/crc32"
 	"io/fs"
 	"math/rand/v2"
 	"os"
@@ -23,38 +20,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/legacyimport"
 )
 
 var recordedAt = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 
 const keptRun = "run-kept01"
-
-func envelope(t *testing.T, i int, run string) []byte {
-	t.Helper()
-	data, err := json.Marshal(metrics.Envelope{Timestamp: recordedAt.Add(time.Duration(i) * time.Second), Kind: "call", Scope: metrics.CallScope{RunID: run}, Data: json.RawMessage(`{}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return data
-}
-
-func kvRecord(op byte, bucket, key string, value []byte) []byte {
-	payload := []byte{op}
-	payload = binary.BigEndian.AppendUint16(payload, uint16(len(bucket)))
-	payload = append(payload, bucket...)
-	payload = binary.BigEndian.AppendUint32(payload, uint32(len(key)))
-	payload = append(append(payload, key...), value...)
-	record := binary.BigEndian.AppendUint32(nil, uint32(4+len(payload)))
-	record = binary.BigEndian.AppendUint32(record, crc32.Checksum(payload, crc32.MakeTable(crc32.Castagnoli)))
-	return append(record, payload...)
-}
-
-func legacyFile(data string) []byte {
-	value := binary.BigEndian.AppendUint32(nil, 0o600)
-	value = binary.BigEndian.AppendUint64(value, uint64(recordedAt.UnixNano()))
-	return append(value, data...)
-}
 
 func glossaryProject(t *testing.T) string {
 	t.Helper()
@@ -63,43 +33,6 @@ func glossaryProject(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return project
-}
-
-func legacyAgentDir(t *testing.T) string {
-	t.Helper()
-	return legacyAgentDirFor(t, t.TempDir())
-}
-
-func legacyAgentDirFor(t *testing.T, project string) string {
-	t.Helper()
-	dir := t.TempDir()
-	put := func(bucket, key string, value []byte) []byte { return kvRecord(1, bucket, key, value) }
-	log := bytes.Join([][]byte{
-		put(legacyimport.FilesBucket, "runs/"+keptRun+"/state.json", legacyFile(`{"sessionId":"old"}`)),
-		put(legacyimport.FilesBucket, "runs/"+keptRun+"/01_research/output/research.md", legacyFile("# Findings\n")),
-		put(legacyimport.FilesBucket, "runs/"+keptRun+"/"+cwdFile, legacyFile(project)),
-		put(briefBucket, "workers/discover.md", []byte("sum")),
-		put("kedge", "old", []byte("knowledge")),
-		put(legacyimport.MetricsBucket, keptRun+"/0", envelope(t, 0, keptRun)),
-		put(legacyimport.MetricsBucket, keptRun+"/1", envelope(t, 1, keptRun)),
-		put(legacyimport.HistoryBucket, "0", envelope(t, 0, keptRun)),
-		put(legacyimport.HistoryBucket, "1", envelope(t, 1, keptRun)),
-		put(legacyimport.HistoryBucket, "2", envelope(t, 2, "run-gone01")),
-		put(legacyimport.HistoryBucket, "3", envelope(t, 3, "")),
-		put(legacyimport.HistoryBucket, legacyimport.HistoryFilled, []byte("1")),
-		kvRecord(3, "", "", nil),
-	}, nil)
-	if err := os.WriteFile(filepath.Join(dir, legacyStoreName), log, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(dir, metricsDir), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	day := filepath.Join(dir, metricsDir, recordedAt.Format(time.DateOnly)+".jsonl")
-	if err := os.WriteFile(day, append(envelope(t, 4, keptRun), '\n'), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return dir
 }
 
 func openRunStore(t *testing.T, dir string) Store {
@@ -114,34 +47,6 @@ func openRunStore(t *testing.T, dir string) Store {
 		}
 	})
 	return store
-}
-
-func TestOpenImportsTheRunFilesOfALegacyStore(t *testing.T) {
-	dir := legacyAgentDir(t)
-	store := openRunStore(t, dir)
-	state, err := store.ReadState(keptRun)
-	if err != nil || state.SessionID != "old" {
-		t.Errorf("state = %+v, %v; want the legacy session", state, err)
-	}
-	_, handoff, err := store.ReadHandoff(keptRun, StageResearch)
-	if err != nil || handoff != "# Findings\n" {
-		t.Errorf("handoff = %q, %v; want the legacy text", handoff, err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, legacyStoreName)); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("legacy store stat = %v; want it removed after the import", err)
-	}
-}
-
-func TestOpenImportsEachLegacyMetricOnce(t *testing.T) {
-	store := openRunStore(t, legacyAgentDir(t))
-	all, err := store.ReadMetricHistory(time.Time{})
-	if err != nil || len(all) != 5 {
-		t.Errorf("history has %d records, %v; want the 5 that differ", len(all), err)
-	}
-	kept, err := store.ReadMetrics(keptRun)
-	if err != nil || len(kept) != 3 {
-		t.Errorf("the run has %d records, %v; want 2 from the store and 1 from the day file", len(kept), err)
-	}
 }
 
 func TestMetricHistoryStartsAtTheGivenTime(t *testing.T) {
@@ -308,7 +213,7 @@ func twoSegments(t *testing.T, sealed, tail time.Time) (Store, []string, func() 
 	appendBulkyBatch(t, store, sealed)
 	appendBulkyBatch(t, store, tail)
 	segments := func() []string {
-		found, err := filepath.Glob(filepath.Join(dir, "storage", metricsDir, "segments", "*"))
+		found, err := filepath.Glob(filepath.Join(dir, "storage", "metrics", "segments", "*"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -413,19 +318,6 @@ func TestOpenReadOnlyReportsADirectoryWithoutAStore(t *testing.T) {
 	}
 }
 
-func TestAnImportedHandoffIsBoundToTheProjectGlossary(t *testing.T) {
-	project := glossaryProject(t)
-	store := openRunStore(t, legacyAgentDirFor(t, project))
-	want, err := glossary.Hash(project)
-	if err != nil || want == "" {
-		t.Fatalf("glossary hash = %q, %v; want a hash to bind", want, err)
-	}
-	got, err := store.handle.engine.Artifacts.Read(t.Context(), researchURI(keptRun), 0)
-	if err != nil || got.GlossaryHash != want {
-		t.Fatalf("imported = %+v, %v; want it bound to %s", got.Revision, err, want)
-	}
-}
-
 func openReadOnly(t *testing.T, dir string) Store {
 	t.Helper()
 	store, err := OpenReadOnly(dir)
@@ -485,61 +377,6 @@ func TestAReadOnlyStoreRefusesPruning(t *testing.T) {
 func TestAReadOnlyStoreRefusesTidying(t *testing.T) {
 	if _, err := readOnlyStore(t).Tidy(time.Time{}); !errors.Is(err, ErrVFSReadOnly) {
 		t.Fatalf("tidy = %v; want %v", err, ErrVFSReadOnly)
-	}
-}
-
-func assertNotImported(t *testing.T, dir string) {
-	t.Helper()
-	legacy := filepath.Join(dir, legacyStoreName)
-	before, err := os.ReadFile(legacy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := OpenReadOnly(dir); !errors.Is(err, ErrStoreNotMigrated) {
-		t.Fatalf("open = %v; want %v", err, ErrStoreNotMigrated)
-	}
-	after, err := os.ReadFile(legacy)
-	if err != nil || !bytes.Equal(before, after) {
-		t.Fatalf("legacy store changed, %v; want it untouched", err)
-	}
-}
-
-func TestOpenReadOnlyLeavesALegacyStoreAlone(t *testing.T) {
-	dir := legacyAgentDir(t)
-	assertNotImported(t, dir)
-	if _, err := os.Stat(filepath.Join(dir, "storage")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("storage stat = %v; want no database created", err)
-	}
-}
-
-func TestOpenReadOnlyRefusesAStoreWhoseImportIsPending(t *testing.T) {
-	dir := legacyAgentDir(t)
-	engine, err := storage.OpenEngine(t.Context(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := engine.Close(); err != nil {
-		t.Fatal(err)
-	}
-	assertNotImported(t, dir)
-}
-
-func TestOpenReadOnlyIgnoresALegacyFileThatWasImported(t *testing.T) {
-	dir := legacyAgentDir(t)
-	legacy := filepath.Join(dir, legacyStoreName)
-	data, err := os.ReadFile(legacy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := openRunStore(t, dir).Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(legacy, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	state, err := openReadOnly(t, dir).ReadState(keptRun)
-	if err != nil || state.SessionID != "old" {
-		t.Fatalf("state = %+v, %v; want the imported session", state, err)
 	}
 }
 
@@ -611,77 +448,6 @@ func assertNoLocks(t *testing.T, store Store) {
 	t.Helper()
 	if _, err := os.Stat(filepath.Join(store.AgentDir, locksDirName)); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("locks stat = %v; want no lock directory", err)
-	}
-}
-
-func legacyMetricsDir(t *testing.T, dir string) string {
-	t.Helper()
-	if err := os.Mkdir(filepath.Join(dir, metricsDir), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	day := filepath.Join(dir, metricsDir, recordedAt.Format(time.DateOnly)+".jsonl")
-	if err := os.WriteFile(day, append(envelope(t, 0, ""), '\n'), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return day
-}
-
-func createStore(t *testing.T, dir string) {
-	t.Helper()
-	engine, err := storage.OpenEngine(t.Context(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := engine.Close(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestOpenReadOnlyRefusesLegacyMetricsWithoutAStore(t *testing.T) {
-	dir := t.TempDir()
-	legacyMetricsDir(t, dir)
-	if _, err := OpenReadOnly(dir); !errors.Is(err, ErrStoreNotMigrated) {
-		t.Fatalf("open = %v; want %v", err, ErrStoreNotMigrated)
-	}
-}
-
-func TestOpenReadOnlyRefusesLegacyMetricsBesideAStore(t *testing.T) {
-	dir := t.TempDir()
-	createStore(t, dir)
-	legacyMetricsDir(t, dir)
-	if _, err := OpenReadOnly(dir); !errors.Is(err, ErrStoreNotMigrated) {
-		t.Fatalf("open = %v; want %v", err, ErrStoreNotMigrated)
-	}
-}
-
-func TestOpenReadOnlyIgnoresLegacyMetricsThatWereImported(t *testing.T) {
-	dir := t.TempDir()
-	day := legacyMetricsDir(t, dir)
-	data, err := os.ReadFile(day)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := openRunStore(t, dir).Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(day), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(day, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := historyLen(t, openReadOnly(t, dir)); got != 1 {
-		t.Fatalf("history has %d records; want the imported one", got)
-	}
-}
-
-func TestOpenReadOnlyIgnoresAMetricsDirectoryWithoutDayFiles(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, metricsDir), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := OpenReadOnly(dir); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("open = %v; want %v", err, fs.ErrNotExist)
 	}
 }
 

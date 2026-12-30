@@ -88,13 +88,3 @@ func BenchmarkReadState(b *testing.B) {
 		}
 	}
 }
-
-func BenchmarkMetricKey(b *testing.B) {
-	line := []byte(`{"ts":"2026-12-21T06:08:54.254384465Z","kind":"tool","scope":{"runId":"run-fYtisx","stage":"execute"},"data":{"name":"todo","status":"ok","duration":6076721,"resultBytes":310}}`)
-	b.ReportAllocs()
-	for b.Loop() {
-		if run, at := metricKey(line); run != "run-fYtisx" || at.IsZero() {
-			b.Fatal(run, at)
-		}
-	}
-}

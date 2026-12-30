@@ -14,11 +14,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
-	"github.com/valyala/fastjson"
 )
 
 const (
-	metricsDir        = "metrics"
 	metricKind   byte = 1
 	metricBatch       = 512
 	metricStream      = "metrics:"
@@ -31,8 +29,7 @@ const (
 	countTail     = `SELECT COUNT(*) FROM metric_tail`
 	insertMetric  = `INSERT INTO stream_index (stream, seq, segment_id, offset, length, kind, at)
 		VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM stream_index WHERE stream = ?1), ?2, ?3, ?4, ?5, ?6)`
-	countMetrics = `SELECT (SELECT COUNT(*) FROM stream_index WHERE ` + metricStreams + `) + (SELECT COUNT(*) FROM metric_tail)`
-	runMetrics   = `SELECT segment_id, offset, length, NULL, seq, 0 AS pending, rowid AS n FROM stream_index WHERE stream = ?1
+	runMetrics = `SELECT segment_id, offset, length, NULL, seq, 0 AS pending, rowid AS n FROM stream_index WHERE stream = ?1
 		UNION ALL SELECT 0, 0, 0, line, 0, 1, rowid FROM metric_tail WHERE stream = ?1 ORDER BY 6, 5, 7`
 	sinceMetrics = `SELECT segment_id, offset, length, NULL, at, 0 AS pending, rowid AS n FROM stream_index WHERE ` + metricStreams + ` AND at >= ?1
 		UNION ALL SELECT 0, 0, 0, line, at, 1, rowid FROM metric_tail WHERE at >= ?1 ORDER BY 5, 6, 7`
@@ -41,22 +38,6 @@ const (
 	lockIndex    = `UPDATE stream_index SET seq = seq WHERE 0`
 	liveSegments = `SELECT DISTINCT segment_id FROM stream_index WHERE ` + metricStreams
 )
-
-var metricParsers fastjson.ParserPool
-
-func metricKey(line []byte) (string, time.Time) {
-	parser := metricParsers.Get()
-	defer metricParsers.Put(parser)
-	record, err := parser.ParseBytes(line)
-	if err != nil {
-		return "", time.Time{}
-	}
-	at, err := time.Parse(time.RFC3339Nano, string(record.GetStringBytes("ts")))
-	if err != nil {
-		return "", time.Time{}
-	}
-	return string(record.GetStringBytes("scope", "runId")), at
-}
 
 func queueMetric(tx *sql.Tx, runID string, at time.Time, line []byte) (int64, error) {
 	if len(line) > segment.MaxPayloadBytes {

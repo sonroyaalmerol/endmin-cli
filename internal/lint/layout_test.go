@@ -38,7 +38,6 @@ var layers = map[string][]string{
 	"internal/ops/kube/upgrades":             {"internal/workflow", "internal/ops/command", "internal/agent", "core"},
 	"internal/ops/kube/manifests":            {"internal/workflow", "internal/ops/command", "internal/agent", "core"},
 	"internal/workflow":                      {"core", "internal/ui/app", "internal/ui/tui", "internal/ui/web"},
-	"internal/workflow/legacyimport":         {"internal/workflow", "internal/agent", "core"},
 	"internal/workflow/types/coding/commit":  {"internal/llm", "internal/agent", "core"},
 	"internal/workflow/types/coding/kept":    {"internal/llm", "internal/agent", "core"},
 	"internal/workflow/types/coding/inspect": {"internal/agent", "core"},
