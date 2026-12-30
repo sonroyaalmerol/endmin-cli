@@ -26,7 +26,16 @@ The earlier phases are in the tree: shared budgets, recoverable compaction, work
   - `BudgetReply` reserved 0 output tokens, so the limit was 80% of the 40,000 token window. The 3 logged triggers had 33,098 to 34,797 tokens against that limit of 32,000.
   - `Calibration.Rescaled` ran 10 times after edits in 2 runs. Its new estimate of the shorter history was between 661 tokens below and 176 tokens above the estimate without rescaling. Neither run compacted.
   - Tool errors are not needed for a compaction. The 14 runs had 8 errors in 571 tool calls, and 5 runs without an error compacted. These runs cannot show what 19 errors would add.
-- **What each part of the coding workflow earns.** The evaluation on replayed commits compares the whole workflow with runs that skip Design and Plan, skip the review of each pass, or use one model. Nobody has run it with live models yet, so nothing here says that planning or a second model pays for itself. History gives one hint: of 196 pass reviews, 30 of the 63 that covered at most 2 edits were sent back, and 6 of those had a high-severity finding. Small passes therefore keep their review.
+- **What each part of the coding workflow earns.** The evaluation on replayed commits compares the whole workflow with runs that skip Design and Plan, skip the review of each pass, or use one model. A first live comparison was stopped after 17 runs on 3 small tasks, with DeepSeek V4 Pro leading and V4.1 Flash implementing. The hidden tests passed after every run, so it shows only cost. Without one run that looped in review until its time cap, for a bug fixed since, the averages for each run were:
+
+  | Variant | Runs | Cost at list price | Time |
+  |---|---|---|---|
+  | Full workflow | 5 | $0.16 | 5m30s |
+  | No Design and Plan | 5 | $0.08 | 3m |
+  | No review of each pass | 3 | $0.13 | 4m30s |
+  | One model | 3 | $0.25 | 5m55s |
+
+  Some runs shared the machine with others, so the times are rough. Whether planning or pass reviews make harder tasks succeed is still open. History gives one hint: of 196 pass reviews, 30 of the 63 that covered at most 2 edits were sent back, and 6 of those had a high-severity finding. Small passes therefore keep their review.
 - **Refusals.** Metrics hold the reason of every refused call, submission and handoff since December 29, 2026. Before that, the most common refusal of `break_check` was a project with several test runners (329 of 377 errors). The tool now takes the runner of the file's language. The reasons behind 315 refused worker reports are not known; `endmin metrics insights` shows them for newer runs.
 - **Shared discovery between workers.** Scouts and reviewers reuse the answer of a read-only tool while the tree is unchanged. Implementers do not, and past runs say they need not: in the 34 recorded runs with implementers, a tenth of the text they read had been read by a scout, and 33 of their 35,493 lookups repeated a call of a scout with the same answer. Another implementer had read nearly half of it, but each needs that text in its own context to edit it.
 - **Type and call hierarchies.** Callers, callees, implementations and call paths cover both today. Asking the language server for its own hierarchies helps only where the static graph lacks the edges.
