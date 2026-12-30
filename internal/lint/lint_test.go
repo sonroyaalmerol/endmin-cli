@@ -30,6 +30,7 @@ var allow = map[string]string{
 	"core/core.go:New:R3":                                    "New has no context; trace setup starts from a background context",
 	"core/run.go:Run.Close:R6":                               "done closer bounded by the run wg",
 	"internal/llm/mcp/server.go:Serve:R6":                    "bounded by the session, which Serve closes before it returns",
+	"internal/base/jsonrpc/conn.go:NewConn:R3":               "a connection outlives the call that opens it and ends with its stream",
 	"internal/ui/daemon/rpc/rpc.go:Server.stop:R6":           "done closer bounded by the handler wg",
 	"core/internal/toolbridge/bridge.go:RunBridge:R6":        "os.Stdin cannot be unblocked; the result is drained on return",
 	"core/internal/toolbridge/bridge.go:Bridge.Close:R6":     "done closer bounded by the bridge wg",

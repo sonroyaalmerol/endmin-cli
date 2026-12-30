@@ -29,6 +29,7 @@ require (
 	github.com/restic/chunker v0.5.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/sergi/go-diff v1.4.0
+	github.com/sourcegraph/jsonrpc2 v0.2.5
 	github.com/traefik/yaegi/v2 v2.0.2
 	github.com/valyala/fastjson v1.6.10
 	github.com/yuin/goldmark v1.8.8

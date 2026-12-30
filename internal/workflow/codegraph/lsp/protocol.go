@@ -64,10 +64,6 @@ type didChangeParams struct {
 
 type didCloseParams struct{ documentParams }
 
-type cancelParams struct {
-	ID int `json:"id"`
-}
-
 type workspaceFolder struct {
 	URI  string `json:"uri"`
 	Name string `json:"name"`
@@ -113,7 +109,6 @@ func (implementationParams) method() string { return "textDocument/implementatio
 func (renameParams) method() string         { return "textDocument/rename" }
 func (diagnosticParams) method() string     { return "textDocument/diagnostic" }
 func (watchedFilesParams) method() string   { return "workspace/didChangeWatchedFiles" }
-func (cancelParams) method() string         { return "$/cancelRequest" }
 func (didOpenParams) method() string        { return "textDocument/didOpen" }
 func (didChangeParams) method() string      { return "textDocument/didChange" }
 func (didCloseParams) method() string       { return "textDocument/didClose" }

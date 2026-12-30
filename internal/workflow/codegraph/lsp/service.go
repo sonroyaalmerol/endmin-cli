@@ -114,7 +114,7 @@ func (s *Service) with(ctx context.Context, command Command, ask func(context.Co
 	if err == nil {
 		err = ask(bounded, s.live.conn)
 	}
-	broken := !ready || bounded.Err() != nil && ctx.Err() == nil || s.live.conn.failure() != nil
+	broken := !ready || bounded.Err() != nil && ctx.Err() == nil || s.live.conn.Err() != nil
 	if err != nil && broken {
 		s.discard()
 		if ctx.Err() != nil {
@@ -138,7 +138,7 @@ func (s *Service) ready(ctx context.Context, command Command) error {
 	if err != nil {
 		return err
 	}
-	if s.live != nil && (command.diagnostics && s.live.conn.pushOnly || s.live.identity != command.identity() || s.live.conn.failure() != nil || !current.complete) {
+	if s.live != nil && (command.diagnostics && s.live.conn.pushOnly || s.live.identity != command.identity() || s.live.conn.Err() != nil || !current.complete) {
 		s.discard()
 	}
 	if s.live == nil {
@@ -160,7 +160,7 @@ func (s *Service) start(ctx context.Context, command Command, current sources) e
 		return err
 	}
 	life := context.WithoutCancel(ctx)
-	s.live = &session{identity: command.identity(), life: life, conn: newConn(life, transport), sources: current, open: map[string]int{}, stopIdle: func() {}}
+	s.live = &session{identity: command.identity(), life: life, conn: newConn(transport), sources: current, open: map[string]int{}, stopIdle: func() {}}
 	root := URI(command.Root)
 	params := initializeParams{
 		ProcessID:             os.Getpid(),
@@ -211,7 +211,7 @@ func (s *Service) stop() error {
 	s.live = nil
 	live.stopIdle()
 	var farewell error
-	if live.conn.failure() == nil {
+	if live.conn.Err() == nil {
 		ctx, cancel := context.WithTimeout(live.life, min(shutdownTimeout, s.config.Timeout))
 		defer cancel()
 		if _, farewell = live.conn.call(ctx, shutdownParams{}); farewell == nil {
