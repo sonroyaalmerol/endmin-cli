@@ -29,7 +29,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/repeat"
@@ -128,7 +127,7 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 		Mode:         ModeDefault,
 		Effort:       h.sess.desiredEffort(),
 	}
-	if live && !h.homeInFront() && stage == workflow.StageExecute {
+	if live && !h.homeInFront() && h.driver.Stages().Stage(stage).Builds {
 		options.CacheRetention = spec.CacheRetentionLong
 	}
 	offsets := map[*hostRuntime]int64{}
@@ -147,7 +146,7 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 	var err error
 	switch {
 	case len(list) > 0 && sessionSpec.ResumeID == "":
-		chosen, session, hr, err = h.startStage(ctx, options, list, stageTitle(stage, live), toolStage)
+		chosen, session, hr, err = h.startStage(ctx, options, list, h.stageTitle(stage, live), toolStage)
 	default:
 		options.ResumeID = sessionSpec.ResumeID
 		hr, session, err = h.openSession(ctx, options, h.sess.desiredModel(), toolStage)
@@ -205,7 +204,7 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 		h.sess.setKickoff(sessionSpec.Send.Text)
 		h.SendUserMessage(sessionSpec.Send.Text, sessionSpec.Send.Opts)
 	}
-	h.emit(EventSessionStart, session.ID(), stageData{Stage: stage, Name: stageLabel(stage, live), Live: live, Provider: runtimeProvider(hr)})
+	h.emit(EventSessionStart, session.ID(), stageData{Stage: stage, Name: h.stageLabel(stage, live), Live: live, Provider: runtimeProvider(hr)})
 	return false, nil
 }
 
@@ -219,8 +218,8 @@ func (h *Host) announcedModel(session *agent.Session, chosen string) string {
 	return h.sess.desiredModel()
 }
 
-func stageTitle(stage int, live bool) string {
-	label := stageLabel(stage, live)
+func (h *Host) stageTitle(stage int, live bool) string {
+	label := h.stageLabel(stage, live)
 	if label == "" {
 		return "Primary"
 	}
@@ -240,7 +239,7 @@ func (h *Host) sessionAttempt(options agent.SessionOptions, hr *hostRuntime, mod
 	options.McpServers = slices.Clone(options.McpServers)
 	for i := range options.McpServers {
 		if options.McpServers[i].Name == BridgeServerURL {
-			options.McpServers[i].Name = policy.AgyServerName(stage)
+			options.McpServers[i].Name = policy.AgyServerName(h.driver.Stages(), stage)
 		}
 	}
 	options.SystemPrompt = prompt.Join(options.SystemPrompt, h.agyNotesFor(hr, model, stage))
@@ -584,7 +583,7 @@ func (h *Host) agyNotesFor(hr *hostRuntime, model string, stage int) prompt.Text
 	if !isAgyRuntime(hr, model) {
 		return prompt.Text{}
 	}
-	return toolbridge.Signatures(policy.AgyServerName(stage), h.bridge.ForStage(stage).Tools())
+	return toolbridge.Signatures(policy.AgyServerName(h.driver.Stages(), stage), h.bridge.ForStage(stage).Tools())
 }
 
 // isAgyRuntime reports whether a session on model served by hr runs on agy. The

@@ -10,6 +10,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/vfs"
 )
 
 type controlParams struct {
@@ -112,7 +113,7 @@ func (e *Engine) JumpTo(marker spec.Marker, target int, brief *string) error {
 }
 
 func (e *Engine) storeBrief(dir, markdown string) error {
-	run := e.flow.Run(dir, e.cfg.Files)
+	run := e.flow.Run(dir, vfs.StoreFiles{Store: e.store})
 	violations, _, err := run.Accept(spec.StageOutput{
 		Stage:    spec.StageBrief,
 		Outcome:  spec.OutcomeAdvance,

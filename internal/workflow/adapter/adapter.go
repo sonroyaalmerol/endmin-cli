@@ -48,6 +48,8 @@ type Type struct {
 	// Entries are where a run of the type can start, the first being the
 	// default; nil is one start.
 	Entries []Entry
+	// Stages are the stages of the type's runs; nil when it has none.
+	Stages *Stages
 	// Lead is the model role whose pool leads the type's sessions.
 	Lead spec.Role
 	// Prompt is the routing system prompt every session of this type starts with.

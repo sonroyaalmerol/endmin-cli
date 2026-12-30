@@ -513,11 +513,12 @@ func RefusalText(reason, stage string, allowed []string, next string) string {
 // StartTool hands work to a workflow.
 const StartTool = "workflow_start"
 
-func NextStep(tool string, stage int, allowed []string) string {
+// NextStep is what to do instead of calling a tool the stage refuses.
+func NextStep(def *flow.Definition, tool string, stage int, allowed []string) string {
 	switch {
-	case stage < StageResearch && slices.Contains(allowed, StartTool):
+	case stage < 0 && slices.Contains(allowed, StartTool):
 		return NextNoRun
-	case stage < StageResearch:
+	case stage < 0 || def != Coding:
 		return NextUseAllowed
 	}
 	if slices.Contains(mutatingTools, tool) {

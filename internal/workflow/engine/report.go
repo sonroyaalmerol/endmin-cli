@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/working"
 )
 
@@ -29,7 +28,7 @@ func (e *Engine) lastHandoff(id string) (string, bool) {
 }
 
 func (e *Engine) Handover(context.Context) string {
-	marker, ok := workflow.StageMarker(e.host)
+	marker, ok := e.marker()
 	if !ok {
 		return ""
 	}

@@ -19,7 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -32,6 +32,7 @@ type Recorder interface {
 type Host interface {
 	SessionID() string
 	StageMarker() (spec.Marker, bool)
+	Stages() *adapter.Stages
 	Cwd() string
 	DriverContext() context.Context
 	WorkflowType() string
@@ -58,9 +59,7 @@ func (i *Insights) LiveScope() metrics.CallScope {
 	scope := metrics.CallScope{SessionID: i.host.SessionID()}
 	if marker, ok := i.host.StageMarker(); ok {
 		scope.RunID = marker.ID
-		if workflow.ValidStage(marker.Stage) {
-			scope.Stage = workflow.Stages[marker.Stage].Name
-		}
+		scope.Stage = i.host.Stages().Name(marker.Stage)
 	}
 	return scope
 }

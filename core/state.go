@@ -93,7 +93,6 @@ func (s *sessionState) state() HostState {
 	if s.current != nil {
 		state.SessionID = s.current.ID()
 	}
-	state.StageName = stageLabel(s.stage, s.live)
 	return state
 }
 
@@ -501,7 +500,7 @@ func (h *Host) Activity() Activity {
 	activity := Activity{Busy: h.queue.Busy() || job != nil, LastSign: h.vitals.LastSign()}
 	activity.Models = h.modelStatus()
 	activity.Workflow = h.driver.TypeName()
-	activity.Stage = stageLabel(h.sess.stageInfo())
+	activity.Stage = h.stageLabel(h.sess.stageInfo())
 	if frames := h.stackFrames(); len(frames) > 1 {
 		activity.Stack = frames
 	}

@@ -19,7 +19,7 @@ const (
 )
 
 func (e *Engine) Suspend(_ context.Context, call adapter.Call) (string, error) {
-	marker, ok := workflow.StageMarker(e.host)
+	marker, ok := e.marker()
 	if !ok {
 		return "", nil
 	}
@@ -75,7 +75,7 @@ func (e *Engine) RestoresSession() bool { return true }
 // RestartsOnResume says a run resumed without its agent session starts its
 // stage again in a new one, so the host need not open a session before.
 func (e *Engine) RestartsOnResume() bool {
-	marker, ok := workflow.StageMarker(e.host)
+	marker, ok := e.marker()
 	if !ok {
 		return false
 	}
@@ -89,7 +89,7 @@ func (e *Engine) RestartsOnResume() bool {
 func (e *Engine) OnResume(ctx context.Context, ev adapter.ResumeEvent) bool {
 	e.resetRuntimeState()
 	e.syncSession()
-	marker, ok := workflow.StageMarker(e.host)
+	marker, ok := e.marker()
 	if !ok {
 		return ev.Interrupted
 	}

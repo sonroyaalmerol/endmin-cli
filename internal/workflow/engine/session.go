@@ -18,7 +18,7 @@ func (e *Engine) OnSessionStart(ctx context.Context) {
 }
 
 func (e *Engine) OnSessionReplaced(ctx context.Context, previous string) {
-	if marker, ok := workflow.StageMarker(e.host); ok && previous != "" {
+	if marker, ok := e.marker(); ok && previous != "" {
 		saved, err := e.store.ReadState(marker.ID)
 		if err == nil && !saved.Completed && saved.Stage == marker.Stage && saved.SessionID == previous {
 			if err := e.rebindSession(marker.ID); err != nil {
@@ -37,10 +37,17 @@ func (e *Engine) resetRuntimeState() {
 	e.hooks.Reset()
 }
 
+// marker is the stage the session was opened for; false when it is none of
+// this workflow's, as after the workflow lost a stage.
+func (e *Engine) marker() (spec.Marker, bool) {
+	marker, ok := workflow.StageMarker(e.host)
+	return marker, ok && marker.Workflow == e.workflow() && e.flow.Valid(marker.Stage)
+}
+
 // GatedMarker is the stage whose rules a call follows: that of the session's
 // run until the run is over, also when another session took it over.
 func (e *Engine) GatedMarker() (spec.Marker, bool) {
-	marker, ok := workflow.StageMarker(e.host)
+	marker, ok := e.marker()
 	if !ok {
 		return marker, false
 	}
@@ -52,7 +59,7 @@ func (e *Engine) GatedMarker() (spec.Marker, bool) {
 // another session took it over.
 func (e *Engine) LiveMarker() (spec.Marker, bool) {
 	host := e.host
-	marker, ok := workflow.StageMarker(host)
+	marker, ok := e.marker()
 	if !ok {
 		return spec.Marker{}, false
 	}
@@ -63,7 +70,7 @@ func (e *Engine) LiveMarker() (spec.Marker, bool) {
 }
 
 func (e *Engine) syncSession() (spec.Marker, bool) {
-	marker, ok := workflow.StageMarker(e.host)
+	marker, ok := e.marker()
 	if !ok {
 		e.captureBaseTools()
 		return spec.Marker{}, false

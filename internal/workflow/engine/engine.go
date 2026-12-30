@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -24,13 +25,11 @@ import (
 // Config is what the engine of one session works with.
 type Config struct {
 	// Name and Title are those of the workflow's adapter.Type.
-	Name  string
-	Title string
-	Flow  *flow.Definition
-	Host  spec.Host
-	Store workflow.Store
-	// Files are the run's files for its handoffs.
-	Files  spec.StageFiles
+	Name   string
+	Title  string
+	Flow   *flow.Definition
+	Host   spec.Host
+	Store  workflow.Store
 	Models func() spec.ModelConfig
 	// Memory is the persistent memory a stage is told of; nil for none.
 	Memory *memory.Store
@@ -210,11 +209,18 @@ func Tools(def *flow.Definition, stage int) []adapter.ToolSpec {
 		{
 			Name:          ToolHandoff,
 			Label:         workflow.ToolWorkflowHandoffLabel,
-			Description:   workflow.ToolWorkflowHandoffDesc.Text(),
+			Description:   handoffDescription(def),
 			DefaultActive: &inactive,
 			Parameters:    HandoffSchema(def, stage),
 		},
 	}
+}
+
+func handoffDescription(def *flow.Definition) prompt.Text {
+	if def == workflow.Coding {
+		return workflow.ToolWorkflowHandoffDesc.Text()
+	}
+	return handoffDesc.Text()
 }
 
 // Commands are the engine's commands.

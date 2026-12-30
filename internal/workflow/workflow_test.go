@@ -986,16 +986,16 @@ func TestSelfGraph(t *testing.T) {
 
 // Outside a run the hint must not point at a tool that only works in one.
 func TestNextStepOutsideARunNamesNoRunTool(t *testing.T) {
-	if got := NextStep("workflow_ls", -1, []string{"run_program", "workflow_start"}); got != NextNoRun {
+	if got := NextStep(Coding, "workflow_ls", -1, []string{"run_program", "workflow_start"}); got != NextNoRun {
 		t.Fatalf("NextStep = %q, want %q", got, NextNoRun)
 	}
-	if got := NextStep("workflow_ls", -1, []string{"run_program"}); got != NextUseAllowed {
+	if got := NextStep(Coding, "workflow_ls", -1, []string{"run_program"}); got != NextUseAllowed {
 		t.Fatalf("NextStep = %q, want %q", got, NextUseAllowed)
 	}
-	if got := NextStep("write", -1, []string{"run_program", "workflow_start"}); got != NextNoRun {
+	if got := NextStep(Coding, "write", -1, []string{"run_program", "workflow_start"}); got != NextNoRun {
 		t.Fatalf("NextStep(write) = %q, want %q", got, NextNoRun)
 	}
-	if got := NextStep("write", -1, []string{"run_program"}); got != NextUseAllowed {
+	if got := NextStep(Coding, "write", -1, []string{"run_program"}); got != NextUseAllowed {
 		t.Fatalf("NextStep(write) = %q, want %q", got, NextUseAllowed)
 	}
 }

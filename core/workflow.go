@@ -896,6 +896,7 @@ func (h *Host) State() HostState {
 	state.FollowUpMode = string(followMode)
 	state.Pending = h.queue.Snapshot()
 	state.WorkflowType = h.driver.TypeName()
+	state.StageName = h.stageLabel(state.Stage, state.Live)
 	return state
 }
 

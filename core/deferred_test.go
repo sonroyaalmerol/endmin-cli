@@ -18,6 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfc"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 const (
@@ -87,6 +88,7 @@ func newProbeHostWith(t testing.TB, offer func(name, guidance string) adapter.To
 	typ := routing.Borrowing(adapter.Type{
 		Name:     probeWorkflow,
 		Title:    "Probe",
+		Stages:   coding.Type().Stages,
 		Lead:     spec.Orchestrator,
 		Tools:    []string{deployProbe, archiveProbe},
 		Describe: func(spec.ModelConfig) adapter.Description { return probes.driver.Describe() },

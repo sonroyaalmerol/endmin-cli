@@ -121,7 +121,7 @@ func TestBridgeDiscoveryFollowsIncomingStageAcrossProviders(t *testing.T) {
 				t.Fatal("provider guidance leaked or displaced the common prompt")
 			}
 			server := agy.McpServers[0]
-			if server.Name != policy.AgyServerName(stage) || !strings.Contains(agy.SystemPrompt.String(), "ServerName: "+server.Name+".") {
+			if server.Name != policy.AgyServerName(h.driver.Stages(), stage) || !strings.Contains(agy.SystemPrompt.String(), "ServerName: "+server.Name+".") {
 				t.Fatal("AGY signature list points at the wrong server")
 			}
 			var dialer net.Dialer

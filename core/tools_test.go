@@ -1017,6 +1017,7 @@ func TestBorrowedToolPromptReachesAStage(t *testing.T) {
 	}}
 	typ := routing.Borrowing(adapter.Type{
 		Name:     "plain",
+		Stages:   coding.Type().Stages,
 		Describe: func(spec.ModelConfig) adapter.Description { return adapter.Description{} },
 		New:      func(adapter.Deps) (adapter.Driver, error) { return &strictDriver{}, nil },
 	}, []adapter.Lending{lent})

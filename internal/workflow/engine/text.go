@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
@@ -93,6 +94,8 @@ const (
 	ReplyHandoffSavedFmt = "Handoff saved: %s. Stop now; endmin applies outcome \"%s\" automatically when this turn settles."
 	RedoNoteFmt          = "- %s\n"
 )
+
+var handoffDesc = prompt.New("workflow/engine/handoff", "Save the Markdown handoff for the active workflow stage and choose its outcome. endmin continues automatically: it opens the stage the outcome leads to, ends the run, or sends the evidence of a blocked stage back to a recovery pass.")
 
 const (
 	controlStageDesc = "Target stage for jump."

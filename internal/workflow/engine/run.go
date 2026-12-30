@@ -10,6 +10,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/flow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/vfs"
 )
 
 func (e *Engine) openRun(ctx context.Context, task string, entry int, seed, prior string) error {
@@ -87,7 +88,7 @@ func (e *Engine) finish(id string, outcome adapter.Outcome) {
 
 func (e *Engine) cmdWorkflowBegin(ctx context.Context, args string) error {
 	host := e.host
-	marker, ok := workflow.StageMarker(host)
+	marker, ok := e.marker()
 	if !ok {
 		return nil
 	}
@@ -138,8 +139,7 @@ func (e *Engine) cmdWorkflowBegin(ctx context.Context, args string) error {
 }
 
 func (e *Engine) cmdWorkflowNext(ctx context.Context, args string) error {
-	host := e.host
-	marker, ok := workflow.StageMarker(host)
+	marker, ok := e.marker()
 	if !ok {
 		e.host.Notify(spec.LevelWarning, workflow.NotifyNoStageInSession)
 		return nil
@@ -201,7 +201,7 @@ func (e *Engine) transitionLocked(ctx context.Context, marker spec.Marker, auto 
 		host.Notify(spec.LevelInfo, fmt.Sprintf(NotifyPausedFmt, e.flow.Stages[marker.Stage].Label))
 		return nil
 	}
-	run := e.flow.Run(e.store.RunDir(marker.ID), e.cfg.Files)
+	run := e.flow.Run(e.store.RunDir(marker.ID), vfs.StoreFiles{Store: e.store})
 	output, err := run.Load(spec.StageID(e.flow.StageName(marker.Stage)))
 	if err != nil {
 		return e.reopenStage(marker, err)

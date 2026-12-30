@@ -35,7 +35,7 @@ func (e *Engine) OnInput(_ context.Context, ev adapter.InputEvent) adapter.Input
 // OnAgentSettled moves the run on once the turn of its stage is over.
 func (e *Engine) OnAgentSettled(ctx context.Context, ev adapter.SettledEvent) {
 	host := e.host
-	marker, ok := workflow.StageMarker(host)
+	marker, ok := e.marker()
 	if !ok {
 		return
 	}

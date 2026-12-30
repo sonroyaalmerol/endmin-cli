@@ -16,6 +16,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	projectfiles "github.com/sonroyaalmerol/endmin-cli/internal/workflow/changes"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/limits"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/kept"
 )
@@ -26,7 +27,7 @@ func (e *Engine) OnToolCall(ctx context.Context, ev adapter.ToolCallEvent) (*wor
 		return nil, nil
 	}
 	e.NoteToolCall(ev)
-	if reason := e.nativeVirtual(marker, ev); reason != "" {
+	if reason := limits.RunFile(e.store, e.host.Cwd(), marker, ev); reason != "" {
 		return &workflow.Block{Block: true, Reason: reason}, nil
 	}
 	if block := e.fast.Block(ctx, marker, ev.ToolName, ev.Input); block != nil {
@@ -59,24 +60,6 @@ func cloneInput(input map[string]any) map[string]any {
 	out := make(map[string]any, len(input)+1)
 	maps.Copy(out, input)
 	return out
-}
-
-func (e *Engine) nativeVirtual(marker specpkg.Marker, ev adapter.ToolCallEvent) string {
-	switch ev.ToolName {
-	case "read", "ls", "grep", "find", "edit", "write":
-	default:
-		return ""
-	}
-	paths := toolloop.InputEditPaths(ev.Input)
-	if path, ok := ev.Input["path"].(string); ok {
-		paths = append(paths, path)
-	}
-	for _, path := range paths {
-		if reason := e.nativeVirtualProblem(marker, ev.ToolName, path); reason != "" {
-			return reason
-		}
-	}
-	return ""
 }
 
 func (e *Engine) reserveScoutCall(id, prompt string) string {

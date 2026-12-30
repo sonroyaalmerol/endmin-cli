@@ -41,6 +41,13 @@ func (f *Driver) TypeName() string {
 	return f.typ.Name
 }
 
+// Stages are the stages of the type running now; nil when it has none.
+func (f *Driver) Stages() *adapter.Stages {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.typ.Stages
+}
+
 // Tools are the bridge tools of the type running now.
 func (f *Driver) Tools() []string {
 	f.mu.RLock()

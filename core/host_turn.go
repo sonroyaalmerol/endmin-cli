@@ -204,7 +204,7 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 		}
 		if !ok {
 			if unreached {
-				h.Notify(LevelWarning, fmt.Sprintf(bridgeUnreachedFmt, stageTitle(stage, live), current))
+				h.Notify(LevelWarning, fmt.Sprintf(bridgeUnreachedFmt, h.stageTitle(stage, live), current))
 			}
 			break
 		}
@@ -229,7 +229,7 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 				prompt = strings.Join(parts, "\n\n")
 			}
 		} else {
-			h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s)", stageTitle(stage, live), current, next, why))
+			h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s)", h.stageTitle(stage, live), current, next, why))
 			if err := h.setTurnModel(ctx, session, next); err != nil {
 				h.Notify(LevelWarning, fmt.Sprintf("%s: %s", next, err))
 				break
@@ -270,7 +270,7 @@ func (h *Host) followSettings(ctx context.Context, session *agent.Session) *agen
 		if next, ok := h.firstUsable(list); ok && !session.Runs(next) {
 			stage, live := h.sess.stageInfo()
 			if h.serves(h.activeRuntime(), next) {
-				h.Notify(LevelInfo, fmt.Sprintf("%s: switching %s → %s (the model settings changed)", stageTitle(stage, live), session.Model(), next))
+				h.Notify(LevelInfo, fmt.Sprintf("%s: switching %s → %s (the model settings changed)", h.stageTitle(stage, live), session.Model(), next))
 				if err := h.setTurnModel(ctx, session, next); err != nil {
 					h.Notify(LevelWarning, fmt.Sprintf("%s: %s", next, err))
 				}
@@ -360,7 +360,7 @@ func (h *Host) switchSession(ctx context.Context, next, reason string) (*agent.S
 	if err != nil {
 		return nil, err
 	}
-	h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s; moving to the %s driver)", stageTitle(stage, live), from, next, reason, hr.label()))
+	h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s; moving to the %s driver)", h.stageTitle(stage, live), from, next, reason, hr.label()))
 	h.sess.setForceFirst(next)
 	previous := current.ID()
 	h.lost(previous)
@@ -501,7 +501,7 @@ func mapStop(stop acp.StopReason, err error, message string, terminate, violatio
 func (h *Host) setEntries(entries []spec.Entry) (int, bool) {
 	stage, live := stageOf(entries)
 	h.sess.store(entries, stage, live)
-	h.emit(EventStageUpdate, h.SessionID(), map[string]any{"stage": stage, "name": stageLabel(stage, live), "live": live})
+	h.emit(EventStageUpdate, h.SessionID(), map[string]any{"stage": stage, "name": h.stageLabel(stage, live), "live": live})
 	return stage, live
 }
 
@@ -929,7 +929,7 @@ func (h *Host) steeredInStage() []working.Correction {
 	if !ok || h.homeInFront() {
 		return nil
 	}
-	stage := stageLabel(marker.Stage, true)
+	stage := h.stageLabel(marker.Stage, true)
 	var said []working.Correction
 	for _, item := range h.stack.log.Items() {
 		if item.Kind == transcript.Steered && item.RunID == marker.ID && item.Stage == stage {
@@ -1051,6 +1051,8 @@ type insightsHost struct{ h *Host }
 func (a insightsHost) SessionID() string { return a.h.SessionID() }
 
 func (a insightsHost) StageMarker() (spec.Marker, bool) { return a.h.StageMarker() }
+
+func (a insightsHost) Stages() *adapter.Stages { return a.h.driver.Stages() }
 
 func (a insightsHost) Cwd() string { return a.h.Cwd() }
 

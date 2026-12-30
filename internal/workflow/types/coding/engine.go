@@ -176,7 +176,7 @@ func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engi
 		ledger:   failover.NewLedger(nil),
 	}
 	e.Engine = engine.New(engine.Config{
-		Name: Name, Title: workflow.CodingManifest.Document.Title, Flow: workflow.Coding, Host: host, Store: deps.Store, Files: e.files(),
+		Name: Name, Title: workflow.CodingManifest.Document.Title, Flow: workflow.Coding, Host: host, Store: deps.Store,
 		Models: cfg.Models, Memory: cfg.Memory, Tools: StageTools, Events: e.emit, Finish: cfg.Finish, Hooks: safeguards{e: e},
 	})
 	e.discover.treeKey = func(ctx context.Context, runID, diff string) string {
@@ -500,7 +500,7 @@ func (e *Engine) inGit(ctx context.Context, cwd string) bool {
 
 func (e *Engine) preExecuteBlock(marker spec.Marker, tool string) *workflow.Block {
 	allowed := workflow.SortedTools(e.host.Active())
-	reason := workflow.RefusalText(workflow.ErrPreExecuteToolBlocked, workflow.StageName(marker.Stage), allowed, workflow.NextStep(tool, marker.Stage, allowed))
+	reason := workflow.RefusalText(workflow.ErrPreExecuteToolBlocked, workflow.StageName(marker.Stage), allowed, workflow.NextStep(workflow.Coding, tool, marker.Stage, allowed))
 	return &workflow.Block{Block: true, Reason: reason}
 }
 

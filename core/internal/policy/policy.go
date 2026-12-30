@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/manifest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -214,29 +215,38 @@ func requestPaths(call acp.ToolCallUpdate, resolved []string) []string {
 	return append(paths, edited...)
 }
 
-func AgyServerName(stage int) string {
-	if workflow.ValidStage(stage) {
-		return BridgeServerURL + "_" + workflow.Stages[stage].Name
+// AgyServerName is the name agy knows the bridge of a stage by.
+func AgyServerName(stages *adapter.Stages, stage int) string {
+	switch {
+	case !stages.Valid(stage):
+		return BridgeServerURL
+	case stages.Flow == workflow.Coding:
+		return BridgeServerURL + "_" + stages.Name(stage)
 	}
-	return BridgeServerURL
+	// The policy has to know a server by its name alone, so the stages of the
+	// user's workflows are numbered.
+	return numberedServer(stage)
 }
 
-func isBridgeServer(name string) bool {
-	if name == BridgeServerURL {
-		return true
+func numberedServer(stage int) string { return fmt.Sprintf("%s_s%d", BridgeServerURL, stage+1) }
+
+// bridgeServers are the names a bridge can have.
+var bridgeServers = func() []string {
+	names := []string{BridgeServerURL}
+	for _, stage := range workflow.Coding.Names() {
+		names = append(names, BridgeServerURL+"_"+stage)
 	}
-	for i := range workflow.Stages {
-		if name == AgyServerName(i) {
-			return true
-		}
+	for stage := range manifest.MaxStages {
+		names = append(names, numberedServer(stage))
 	}
-	return false
-}
+	return names
+}()
+
+func isBridgeServer(name string) bool { return slices.Contains(bridgeServers, name) }
 
 var bridgePrefixes = func() []string {
 	var prefixes []string
-	for stage := -1; stage < len(workflow.Stages); stage++ {
-		server := AgyServerName(stage)
+	for _, server := range bridgeServers {
 		prefixes = append(prefixes, "mcp__"+server+"__", "mcp_"+server+"_", server+"/", server+".", server+"_")
 	}
 	return prefixes

@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/vfs"
 )
 
 // Handoff is what a stage hands on, on its way through the checks.
@@ -50,7 +51,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 		return adapter.ToolResult{}, err
 	}
 	host := e.host
-	marker, ok := workflow.StageMarker(host)
+	marker, ok := e.marker()
 	if !ok {
 		return adapter.ToolResult{}, errors.New(ErrNoStageActive)
 	}
@@ -100,7 +101,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 			refused(refusal)
 			return adapter.ToolResult{Text: refusal, IsError: true}, nil
 		}
-		run := e.flow.Run(e.store.RunDir(marker.ID), e.cfg.Files)
+		run := e.flow.Run(e.store.RunDir(marker.ID), vfs.StoreFiles{Store: e.store})
 		if violations, path, err = run.Accept(e.output(h)); err != nil {
 			return adapter.ToolResult{}, err
 		}

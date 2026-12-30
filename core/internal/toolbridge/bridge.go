@@ -27,9 +27,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/repeat"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/suggest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 const (
@@ -52,6 +52,8 @@ type DecideFunc func(ctx context.Context, name string, input map[string]any) (*w
 type StageTools interface {
 	Describe() adapter.Description
 	DriverTools() []string
+	// DriverStages are the stages of the workflow in front; nil for none.
+	DriverStages() *adapter.Stages
 	DriverBorrows(name string) bool
 	DriverOnToolCall(ctx context.Context, name string, input map[string]any) (*workflow.Block, map[string]any)
 	DriverExecute(ctx context.Context, name, id string, params json.RawMessage, progress func(string)) (adapter.ToolResult, error)
@@ -182,7 +184,7 @@ func (b *Bridge) handle(ctx context.Context, conn net.Conn) {
 	if scoped {
 		stage, err = strconv.Atoi(scope)
 	}
-	if token != b.Token || err != nil || scoped && !workflow.ValidStage(stage) {
+	if token != b.Token || err != nil || scoped && !b.host.DriverStages().Valid(stage) {
 		b.host.EmitBridgeReject(ErrBridgeToken.Error())
 		return
 	}
@@ -198,7 +200,7 @@ func (b *Bridge) Server() acp.McpServer {
 
 func (b *Bridge) StageServer(stage int) acp.McpServer {
 	token := b.Token
-	if workflow.ValidStage(stage) {
+	if b.host.DriverStages().Valid(stage) {
 		token += ":" + strconv.Itoa(stage)
 	}
 	path, args, env := b.host.BridgeCommand()
@@ -236,14 +238,15 @@ func (b *Bridge) Close(ctx context.Context) error {
 
 type stageHandler struct {
 	mcp.Handler
-	host  Host
-	stage int
+	host   Host
+	stages *adapter.Stages
+	stage  int
 }
 
 func (b *Bridge) ForStage(stage int) mcp.Handler {
 	tools := b.tools
-	if workflow.ValidStage(stage) {
-		tools = &stageHandler{Handler: tools, host: b.host, stage: stage}
+	if stages := b.host.DriverStages(); stages.Valid(stage) {
+		tools = &stageHandler{Handler: tools, host: b.host, stages: stages, stage: stage}
 	}
 	if b.defers {
 		return deferring(tools, b.host)
@@ -256,7 +259,7 @@ func (s *stageHandler) Parallel(name string) bool { return mcp.RunsParallel(s.Ha
 func (s *stageHandler) ReadOnly(name string) bool { return mcp.ReadsOnly(s.Handler, name) }
 
 func (s *stageHandler) Tools() []mcp.Tool {
-	offered := coding.StageTools(s.stage)
+	offered := s.stages.Tools(s.stage)
 	tools := s.Handler.Tools()
 	tools = slices.DeleteFunc(tools, func(tool mcp.Tool) bool {
 		name := policy.WorkspaceCanonical(tool.Name)
@@ -265,12 +268,10 @@ func (s *stageHandler) Tools() []mcp.Tool {
 		}
 		return !slices.Contains(offered, name)
 	})
-	if schema, ok := coding.HandoffSchema(s.stage); ok {
-		for i := range tools {
-			if tools[i].Name == coding.ToolWorkflowHandoff {
-				tools[i].InputSchema = schema
-				break
-			}
+	for i := range tools {
+		if tools[i].Name == engine.ToolHandoff {
+			tools[i].InputSchema = engine.HandoffSchema(s.stages.Flow, s.stage)
+			break
 		}
 	}
 	return tools
@@ -436,7 +437,7 @@ func (b *Handler) call(ctx context.Context, name string, args json.RawMessage, p
 	if res, found, err := b.host.ExternalCall(ctx, name, args); found {
 		return res, err
 	}
-	if name == coding.ToolWorkflowHandoff {
+	if name == engine.ToolHandoff {
 		if texts := b.host.TakeTyped(b.host.SessionID()); len(texts) > 0 {
 			return mcp.Result{IsError: true, Text: fmt.Sprintf(handoffHeldFmt, strings.Join(texts, "\n\n"))}, nil
 		}

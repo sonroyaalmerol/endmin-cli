@@ -377,6 +377,7 @@ func Type() adapter.Type {
 		Contracts:    Contracts(),
 		Output:       adapter.RemainingOutput,
 		Entries:      Entries,
+		Stages:       &adapter.Stages{Flow: workflow.Coding, Tools: StageTools},
 		Describe:     Describe,
 		Tools:        ExposedToolNames(),
 		ToolSets:     ToolSets,

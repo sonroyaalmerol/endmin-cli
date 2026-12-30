@@ -175,7 +175,7 @@ func (h *Host) recordInput(text string) {
 	}
 	if !h.homeInFront() {
 		marker, live := workflow.StageMarker(h)
-		h.stack.log.Add(transcript.Item{Kind: transcript.Steered, Workflow: h.driver.TypeName(), RunID: h.workflowRun(), Stage: stageLabel(marker.Stage, live), Attempt: h.driver.StageAttempt(), Text: text})
+		h.stack.log.Add(transcript.Item{Kind: transcript.Steered, Workflow: h.driver.TypeName(), RunID: h.workflowRun(), Stage: h.stageLabel(marker.Stage, live), Attempt: h.driver.StageAttempt(), Text: text})
 		return
 	}
 	h.stack.log.Add(transcript.Item{Kind: transcript.Asked, Text: text})
@@ -912,19 +912,12 @@ func stageOf(entries []spec.Entry) (int, bool) {
 	return marker.Stage, true
 }
 
-func stageLabel(stage int, live bool) string {
+// stageLabel is the name of the stage of the workflow in front.
+func (h *Host) stageLabel(stage int, live bool) string {
 	if !live {
 		return ""
 	}
-	switch stage {
-	case workflow.StageResearch:
-		return "research"
-	case workflow.StagePlan:
-		return "plan"
-	case workflow.StageExecute:
-		return "execute"
-	}
-	return ""
+	return h.driver.Stages().Name(stage)
 }
 
 type entrySet []spec.Entry

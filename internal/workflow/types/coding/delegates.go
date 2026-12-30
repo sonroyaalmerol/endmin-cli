@@ -3,8 +3,6 @@ package coding
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"io/fs"
 	"maps"
 	"slices"
 
@@ -23,7 +21,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/kept"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/rules"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/scope"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/vfs"
 )
 
 const (
@@ -249,28 +246,4 @@ func (e *Engine) builtLeft(ctx context.Context, changed []string) string {
 
 func (e *Engine) smallChange(ctx context.Context, run string) (int, bool) {
 	return e.committer().SmallChange(ctx, run)
-}
-
-func (e *Engine) nativeVirtualProblem(marker spec.Marker, tool, path string) string {
-	return vfs.NativeProblem(e.store, e.host.Cwd(), marker, tool, path)
-}
-
-func (e *Engine) RunFiles() (string, fs.FS) {
-	marker, ok := e.LiveMarker()
-	if !ok || e.store.FS == nil {
-		return "", nil
-	}
-	return e.store.Workspace(), vfs.StageFiles{Store: e.store, Marker: marker}
-}
-
-func (e *Engine) files() vfs.StoreFiles { return vfs.StoreFiles{Store: e.store} }
-
-func (e *Engine) ContainsVirtual(path string) bool { return vfs.Contains(e.store, path) }
-
-func (e *Engine) ReadVirtual(path string) ([]byte, error) {
-	marker, ok := e.LiveMarker()
-	if !ok {
-		return nil, errors.New(ErrNoActiveStage)
-	}
-	return vfs.Read(e.store, e.host.Cwd(), marker, path)
 }

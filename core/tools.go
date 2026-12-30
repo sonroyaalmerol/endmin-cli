@@ -30,6 +30,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/flow"
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/repeat"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/results"
@@ -82,24 +83,38 @@ func (h *Host) toolInstructions(toolStage int) prompt.Text {
 }
 
 func (h *Host) offersTool(toolStage int, name string) bool {
-	if !workflow.ValidStage(toolStage) {
+	stages := h.driver.Stages()
+	if !stages.Valid(toolStage) {
 		return h.tools.isEnabled(name)
 	}
-	return slices.Contains(coding.StageTools(toolStage), name) || h.driver.Borrows(name)
+	return stages.Offers(toolStage, name) || h.driver.Borrows(name)
 }
 
+// noStage is how a refusal names a session outside any stage.
+const noStage = "this stage"
+
 func (h *Host) stageInfo() (int, string) {
-	if marker, ok := workflow.StageMarker(h); ok {
-		return marker.Stage, workflow.StageName(marker.Stage)
+	marker, ok := workflow.StageMarker(h)
+	stages := h.driver.Stages()
+	if !ok || !stages.Valid(marker.Stage) {
+		return -1, noStage
 	}
-	return -1, workflow.StageName(-1)
+	return marker.Stage, stages.Stage(marker.Stage).Label
+}
+
+// flow is the stages of the workflow in front; nil when it has none.
+func (h *Host) flow() *flow.Definition {
+	if stages := h.driver.Stages(); stages != nil {
+		return stages.Flow
+	}
+	return nil
 }
 
 func (h *Host) inactiveTool(name string) string {
 	stage, label := h.stageInfo()
 	allowed := h.ActiveTools()
 	reason := fmt.Sprintf("%s: %s", ErrInactiveTool.Error(), name)
-	return workflow.RefusalText(reason, label, allowed, workflow.NextStep(name, stage, allowed))
+	return workflow.RefusalText(reason, label, allowed, workflow.NextStep(h.flow(), name, stage, allowed))
 }
 
 const (
@@ -228,7 +243,7 @@ func askUserTool(h *Host) toolloop.Tool {
 				if answer.byModel {
 					value += answeredAway
 				}
-				if stage == workflow.StagePlan {
+				if slices.Contains(h.driver.Stages().Stage(stage).Schema.Headings, decisionsHeading) {
 					return value + recordDecision, nil
 				}
 				return value, nil
@@ -242,10 +257,11 @@ func askUserTool(h *Host) toolloop.Tool {
 }
 
 const (
-	askedBeforeFmt = "The user answered this earlier in this run: %s\nGo on with that answer; do not ask it again."
-	askedEnoughFmt = "This stage has asked the user its %d questions, all it may. Decide the rest yourself: take the option you would recommend, and record it as decided by you, with why."
-	recordDecision = "\n\n(Record this under ## Decisions.)"
-	answeredAway   = "\n\n(The user is away: a model chose this for them. It is no preference of theirs; do not remember it as one.)"
+	askedBeforeFmt   = "The user answered this earlier in this run: %s\nGo on with that answer; do not ask it again."
+	askedEnoughFmt   = "This stage has asked the user its %d questions, all it may. Decide the rest yourself: take the option you would recommend, and record it as decided by you, with why."
+	decisionsHeading = "Decisions"
+	recordDecision   = "\n\n(Record this under ## " + decisionsHeading + ".)"
+	answeredAway     = "\n\n(The user is away: a model chose this for them. It is no preference of theirs; do not remember it as one.)"
 )
 
 // questions are what the user was asked in each run, so that a revision or
@@ -299,7 +315,7 @@ func (h *Host) questionScope() (run string, stage, budget int) {
 	if !ok {
 		return "", -1, 0
 	}
-	return marker.ID, marker.Stage, workflow.Stages[marker.Stage].Questions
+	return marker.ID, marker.Stage, h.driver.Stages().Stage(marker.Stage).Questions
 }
 
 func todoTool(h *Host) toolloop.Tool {
@@ -666,6 +682,8 @@ func (a bridgeHost) Fit(ctx context.Context, source string, result mcp.Result) m
 func (a bridgeHost) Describe() adapter.Description { return a.h.describe() }
 
 func (a bridgeHost) DriverTools() []string { return a.h.driver.Tools() }
+
+func (a bridgeHost) DriverStages() *adapter.Stages { return a.h.driver.Stages() }
 
 func (a bridgeHost) DriverBorrows(name string) bool { return a.h.driver.Borrows(name) }
 

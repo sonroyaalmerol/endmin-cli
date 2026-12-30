@@ -15,10 +15,25 @@ import (
 )
 
 var (
-	runFilePattern       = regexp.MustCompile(`^(?:0[1-4]_[a-z]+/output/[^/]+\.md|task\.md|overrides\.md|earlier-run\.md|fast-stop\.md|recovery-\d+\.md)$`)
+	runFilePattern       = regexp.MustCompile(`^(?:\d\d_[a-z0-9_-]+/output/[^/]+\.md|task\.md|overrides\.md|earlier-run\.md|fast-stop\.md|recovery-\d+\.md)$`)
 	implementFilePattern = regexp.MustCompile(`^implement(?:-[0-9a-f-]{36})?\.md$`)
 	scoutFilePattern     = regexp.MustCompile(`^scout(?:-[0-9a-f-]{36})?\.md$`)
 )
+
+// researching says whether the stage is coding's Research, which reads more
+// widely than the stages after it.
+func (s Store) researching(marker spec.Marker) bool {
+	return s.stages() == Coding && marker.Stage == StageResearch
+}
+
+// missing is a refusal without its pointer to mem_handoff_get for a workflow
+// other than coding: that tool knows coding's stages only.
+func (s Store) missing(text string) string {
+	if head, _, ok := strings.Cut(text, ", or "); ok && s.stages() != Coding {
+		return head + "."
+	}
+	return text
+}
 
 type EntryReader interface {
 	CustomEntries(customType string) []json.RawMessage
@@ -37,7 +52,7 @@ func (s Store) StageReadProblem(cwd string, marker spec.Marker, input string) st
 	if err != nil {
 		return s.missingText(marker, candidate)
 	}
-	if ValidStage(marker.Stage) && resolved == fspath.ResolveLenient(s.ContractPath(marker.Stage)) {
+	if s.stages().Valid(marker.Stage) && resolved == fspath.ResolveLenient(s.ContractPath(marker.Stage)) {
 		return ""
 	}
 	if s.isRunFile(marker.ID, resolved) {
@@ -46,10 +61,10 @@ func (s Store) StageReadProblem(cwd string, marker spec.Marker, input string) st
 	if s.insideProject(marker.ID, resolved) {
 		return ""
 	}
-	if ValidStage(marker.Stage) && marker.Stage < StageExecute && s.external(marker.ID, resolved) {
+	if s.stages().Valid(marker.Stage) && !s.stages().Stages[marker.Stage].Builds && s.external(marker.ID, resolved) {
 		return ""
 	}
-	if marker.Stage == StageResearch {
+	if s.researching(marker) {
 		return ErrReadResearchBlocked
 	}
 	return ErrReadStageBlocked
@@ -68,7 +83,7 @@ func (s Store) StageListProblem(cwd string, marker spec.Marker, tool, input stri
 	if err != nil {
 		return s.missingText(marker, target)
 	}
-	if !ValidStage(marker.Stage) || marker.Stage != StageResearch {
+	if !s.researching(marker) {
 		return ErrReadStageBlocked
 	}
 	if s.insideProject(marker.ID, resolved) {
@@ -95,7 +110,7 @@ func (s Store) VirtualReadProblem(cwd string, marker spec.Marker, path string) s
 	raw := strings.TrimPrefix(strings.TrimSpace(path), "@")
 	candidate := ResolveInput(cwd, raw)
 	if !s.virtual(candidate) {
-		return ErrReadNotExist
+		return s.missing(ErrReadNotExist)
 	}
 	return s.virtualReadProblem(marker, candidate)
 }
@@ -103,7 +118,7 @@ func (s Store) VirtualReadProblem(cwd string, marker spec.Marker, path string) s
 func (s Store) missingText(marker spec.Marker, candidate string) string {
 	project, ok := s.projectRoot(marker.ID)
 	if !ok {
-		return ErrReadNotExist
+		return s.missing(ErrReadNotExist)
 	}
 	resolved := fspath.ResolveLenient(candidate)
 	if resolved == project {
@@ -111,11 +126,11 @@ func (s Store) missingText(marker spec.Marker, candidate string) string {
 	}
 	rel, inside := fspath.Rel(project, resolved)
 	if !inside || rel == "" {
-		return ErrReadNotExist
+		return s.missing(ErrReadNotExist)
 	}
 	slashed := filepath.ToSlash(rel)
-	text := fmt.Sprintf(ErrRunNotExistFmt, slashed)
-	if marker.Stage == StageResearch {
+	text := fmt.Sprintf(s.missing(ErrRunNotExistFmt), slashed)
+	if s.researching(marker) {
 		text = fmt.Sprintf(ErrWorkspaceNotExistFmt, slashed)
 	}
 	dir, names := fspath.Nearest(resolved, func(dir string) bool { return fspath.Within(project, dir) })
@@ -142,12 +157,12 @@ func (s Store) virtualDir(candidate string) bool {
 func (s Store) virtualReadProblem(marker spec.Marker, candidate string) string {
 	key, ok := s.virtualRel(candidate)
 	if !ok {
-		return ErrReadNotExist
+		return s.missing(ErrReadNotExist)
 	}
 	if _, err := s.virtualStat(key); err != nil {
-		return ErrReadNotExist
+		return s.missing(ErrReadNotExist)
 	}
-	if ValidStage(marker.Stage) {
+	if s.stages().Valid(marker.Stage) {
 		if contract, ok := s.virtualRel(s.ContractPath(marker.Stage)); ok && key == contract {
 			return ""
 		}
@@ -156,9 +171,9 @@ func (s Store) virtualReadProblem(marker spec.Marker, candidate string) string {
 		return ""
 	}
 	if s.virtualRunKey(marker.ID, key) {
-		return ErrReadRunBookkeeping
+		return s.missing(ErrReadRunBookkeeping)
 	}
-	if marker.Stage == StageResearch {
+	if s.researching(marker) {
 		return ErrReadResearchBlocked
 	}
 	return ErrReadStageBlocked
@@ -167,15 +182,15 @@ func (s Store) virtualReadProblem(marker spec.Marker, candidate string) string {
 func (s Store) virtualListProblem(marker spec.Marker, candidate string) string {
 	key, ok := s.virtualRel(candidate)
 	if !ok {
-		return ErrReadNotExist
+		return s.missing(ErrReadNotExist)
 	}
 	if _, err := s.virtualStat(key); err != nil {
-		return ErrReadNotExist
+		return s.missing(ErrReadNotExist)
 	}
 	if s.virtualRunKey(marker.ID, key) || s.virtualStagesKey(key) {
 		return ""
 	}
-	if marker.Stage == StageResearch {
+	if s.researching(marker) {
 		return ErrListResearchBlocked
 	}
 	return ErrReadStageBlocked

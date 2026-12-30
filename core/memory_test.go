@@ -360,8 +360,8 @@ func TestWorkingContextLeavesOutWhatWasSaidElsewhere(t *testing.T) {
 	if !ok {
 		t.Fatal("no stage marker after the kickoff")
 	}
-	f.host.stack.log.Add(transcript.Item{Kind: transcript.Steered, RunID: marker.ID, Stage: stageLabel(workflow.StagePlan, true), Text: "said in another stage"})
-	f.host.stack.log.Add(transcript.Item{Kind: transcript.Steered, RunID: "run-other1", Stage: stageLabel(marker.Stage, true), Text: "said to another run"})
+	f.host.stack.log.Add(transcript.Item{Kind: transcript.Steered, RunID: marker.ID, Stage: f.host.stageLabel(workflow.StagePlan, true), Text: "said in another stage"})
+	f.host.stack.log.Add(transcript.Item{Kind: transcript.Steered, RunID: "run-other1", Stage: f.host.stageLabel(marker.Stage, true), Text: "said to another run"})
 	compact(t, f, 1)
 	after := read()
 	if !strings.Contains(after, correction) || strings.Contains(after, "said in another stage") || strings.Contains(after, "said to another run") {
