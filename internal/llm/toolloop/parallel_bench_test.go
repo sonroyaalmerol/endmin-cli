@@ -45,8 +45,11 @@ func benchConn(b *testing.B) *mcp.Conn {
 	outR, outW := io.Pipe()
 	var serving sync.WaitGroup
 	serving.Go(func() { _ = mcp.Serve(b.Context(), inR, outW, handler, mcp.ServerInfo{}) })
-	conn := mcp.NewConn(b.Context(), outR, inW, mcp.ServerInfo{})
+	conn := mcp.NewConn(outR, inW, mcp.ServerInfo{})
 	b.Cleanup(func() { _ = conn.Close(); serving.Wait() })
+	if err := conn.Initialize(b.Context()); err != nil {
+		b.Fatal(err)
+	}
 	return conn
 }
 

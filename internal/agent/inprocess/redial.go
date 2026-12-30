@@ -24,7 +24,7 @@ func (s *serverConnection) call(ctx context.Context, name string, args json.RawM
 		return mcp.Result{}, err
 	}
 	result, err := conn.CallTool(ctx, name, args)
-	if err == nil || ctx.Err() != nil || !isDone(conn) {
+	if err == nil || ctx.Err() != nil || conn.Alive() {
 		return result, err
 	}
 	again, redialErr := s.live(ctx)
@@ -44,7 +44,7 @@ func (s *serverConnection) live(ctx context.Context) (*mcp.Conn, error) {
 	if s.closed {
 		return nil, mcp.ErrConnClosed
 	}
-	if !isDone(s.conn) || s.redial == nil {
+	if s.conn.Alive() || s.redial == nil {
 		return s.conn, nil
 	}
 	if err := s.closer(); err != nil {
@@ -68,13 +68,4 @@ func (s *serverConnection) close() error {
 		s.err = errors.Join(closer(), conn.Close())
 	})
 	return s.err
-}
-
-func isDone(conn *mcp.Conn) bool {
-	select {
-	case <-conn.Done():
-		return true
-	default:
-		return false
-	}
 }

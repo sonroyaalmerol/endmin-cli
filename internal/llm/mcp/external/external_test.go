@@ -773,9 +773,9 @@ func serveStalledMCP() {
 			continue
 		}
 		switch msg.Method {
-		case mcp.MethodInitialize:
+		case "initialize":
 			fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":%q,"capabilities":{},"serverInfo":{"name":"mock","version":"1"}}}`+"\n", msg.ID, mcp.LatestProtocolVersion)
-		case mcp.MethodToolsList:
+		case "tools/list":
 			fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"echo","description":"Echo","inputSchema":{"type":"object"}}]}}`+"\n", msg.ID)
 			time.Sleep(time.Hour)
 			return
@@ -921,7 +921,7 @@ func (m *mockHTTPServer) handler(t *testing.T) http.Handler {
 			w.Header().Set("Mcp-Session-Id", m.sessionID)
 		}
 		switch envelope.Method {
-		case mcp.MethodInitialize:
+		case "initialize":
 			if m.initializeStarted != nil {
 				select {
 				case m.initializeStarted <- struct{}{}:
@@ -933,7 +933,7 @@ func (m *mockHTTPServer) handler(t *testing.T) http.Handler {
 				return
 			}
 			writeMockInitialize(t, w, envelope.ID)
-		case mcp.MethodToolsList:
+		case "tools/list":
 			tools := m.tools
 			if tools == nil {
 				tools = []mcp.Tool{{
@@ -944,7 +944,7 @@ func (m *mockHTTPServer) handler(t *testing.T) http.Handler {
 				}}
 			}
 			writeMockTools(t, w, envelope.ID, tools)
-		case mcp.MethodToolsCall:
+		case "tools/call":
 			var params struct {
 				Name string `json:"name"`
 			}
@@ -962,7 +962,7 @@ func (m *mockHTTPServer) handler(t *testing.T) http.Handler {
 			}
 			writeMockCall(t, w, envelope.ID, "called:"+params.Name)
 		default:
-			writeMockError(t, w, envelope.ID, mcp.CodeMethodNotFound, "unknown method "+envelope.Method)
+			writeMockError(t, w, envelope.ID, -32601, "unknown method "+envelope.Method)
 		}
 	})
 }
@@ -1041,7 +1041,7 @@ func writeMockEnvelope(t *testing.T, w http.ResponseWriter, id, result json.RawM
 	}
 }
 
-func writeMockError(t *testing.T, w http.ResponseWriter, id json.RawMessage, code int, message string) {
+func writeMockError(t *testing.T, w http.ResponseWriter, id json.RawMessage, code int64, message string) {
 	t.Helper()
 	body, err := json.Marshal(struct {
 		JSONRPC string          `json:"jsonrpc"`

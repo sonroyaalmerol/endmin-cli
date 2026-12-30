@@ -282,11 +282,11 @@ func mockManagerWithTools(t *testing.T, tools []mcp.Tool) *external.Manager {
 		}
 		response := rpcResponse{JSONRPC: "2.0", ID: req.ID}
 		switch req.Method {
-		case mcp.MethodInitialize:
+		case "initialize":
 			response.Result = marshalInitialize(t, mcp.LatestProtocolVersion, serverInfo{Name: "mock", Version: "1"})
-		case mcp.MethodToolsList:
+		case "tools/list":
 			response.Result = marshalTools(t, tools)
-		case mcp.MethodToolsCall:
+		case "tools/call":
 			var call struct {
 				Name      string          `json:"name"`
 				Arguments json.RawMessage `json:"arguments"`
@@ -307,7 +307,7 @@ func mockManagerWithTools(t *testing.T, tools []mcp.Tool) *external.Manager {
 				response.Result = marshalCall(t, callResult{Content: []contentBlock{{Type: "text", Text: "called:" + call.Name + ":" + string(call.Arguments)}}})
 			}
 		default:
-			response.Error = &mcp.Error{Code: mcp.CodeMethodNotFound, Message: "unknown method " + req.Method}
+			response.Error = &mcp.Error{Code: -32601, Message: "unknown method " + req.Method}
 		}
 		body, err := json.Marshal(response)
 		if err != nil {

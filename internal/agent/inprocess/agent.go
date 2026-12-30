@@ -669,7 +669,7 @@ func (a *agent) dial(ctx context.Context, server acp.McpServer, cwd string, root
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("mcp server %s: %w", server.Name, err)
 		}
-		conn := mcp.NewConn(ctx, r, w, mcp.ServerInfo{Name: agentName, Version: agentVersion})
+		conn := mcp.NewConn(r, w, mcp.ServerInfo{Name: agentName, Version: agentVersion})
 		conn.SetRoots(roots)
 		start, cancel := context.WithTimeout(start, mcpTimeout)
 		defer cancel()

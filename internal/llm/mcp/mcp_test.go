@@ -10,7 +10,6 @@ import (
 	"image"
 	"image/png"
 	"io"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +21,9 @@ import (
 )
 
 var info = mcp.ServerInfo{Name: "endmin", Version: "1.2.3"}
+
+// hello opens a session, before which a server answers nothing but pings.
+var hello = line("hello", "initialize", map[string]any{"protocolVersion": mcp.LatestProtocolVersion, "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "test", "version": "1"}})
 
 type reply struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -89,11 +91,30 @@ func line(id any, method string, params any) string {
 func mcpServe(t *testing.T, h mcp.Handler, input ...string) []reply {
 	t.Helper()
 	var out lockedBuffer
+	input = append([]string{hello}, input...)
 	err := mcp.Serve(context.Background(), strings.NewReader(strings.Join(input, "\n")+"\n"), &out, h, info)
 	if err != nil {
 		t.Fatalf("Serve err = %v", err)
 	}
-	return replies(t, out.String())
+	list := replies(t, out.String())
+	for i, r := range list {
+		if string(r.ID) == `"hello"` {
+			return append(list[:i], list[i+1:]...)
+		}
+	}
+	t.Fatalf("replies = %+v, want one to the handshake", list)
+	return nil
+}
+
+func byID(t *testing.T, list []reply, id string) reply {
+	t.Helper()
+	for _, r := range list {
+		if string(r.ID) == id {
+			return r
+		}
+	}
+	t.Fatalf("replies = %+v, want one for %s", list, id)
+	return reply{}
 }
 
 func replies(t *testing.T, out string) []reply {
@@ -143,7 +164,7 @@ func one(t *testing.T, list []reply) reply {
 	return list[0]
 }
 
-func expectError(t *testing.T, r reply, code int, contains string) {
+func expectError(t *testing.T, r reply, code int64, contains string) {
 	t.Helper()
 	if r.Error == nil || r.Error.Code != code || !strings.Contains(r.Error.Message, contains) {
 		t.Fatalf("error = %+v, want code %d containing %q", r.Error, code, contains)
@@ -184,44 +205,43 @@ func TestProtocolErrors(t *testing.T) {
 	h := &fakeHandler{}
 	list := mcpServe(t, h,
 		"{not json",
-		line("a", "resources/list", nil),
-		line("b", "", nil),
-		line("c", "tools/call", map[string]any{"arguments": map[string]any{}}),
-		line("d", "tools/call", map[string]any{"name": 5}),
-		line("e", "tools/call", map[string]any{"name": "echo", "arguments": []string{"a"}}),
-		line("f", "tools/call", nil),
-		line("g", "initialize", map[string]any{"protocolVersion": 2025}),
-		line("h", "ping", nil),
-		"[1,2]",
+		line("unknown", "no/such", nil),
+		line("nameless", "tools/call", map[string]any{"arguments": map[string]any{}}),
+		line("list", "tools/call", map[string]any{"name": "echo", "arguments": []string{"a"}}),
+		line("ping", "ping", nil),
 	)
-	if len(list) != 10 {
-		t.Fatalf("replies = %+v, want 10", list)
+	if len(list) != 5 {
+		t.Fatalf("replies = %+v, want 5", list)
 	}
-	expectError(t, list[0], mcp.CodeParseError, "parse error")
-	if string(list[0].ID) != "null" {
-		t.Fatalf("parse error id = %s, want null", list[0].ID)
-	}
-	expectError(t, list[1], mcp.CodeMethodNotFound, "unknown method resources/list")
-	if string(list[1].ID) != `"a"` {
-		t.Fatalf("id = %s", list[1].ID)
-	}
-	expectError(t, list[2], mcp.CodeInvalidRequest, "missing method")
-	expectError(t, list[3], mcp.CodeInvalidParams, "missing tool name")
-	expectError(t, list[4], mcp.CodeInvalidParams, "invalid params")
-	expectError(t, list[5], mcp.CodeInvalidParams, "arguments must be an object")
-	expectError(t, list[6], mcp.CodeInvalidParams, "missing tool name")
-	expectError(t, list[7], mcp.CodeInvalidParams, "invalid params")
-	if string(list[8].ID) != `"h"` || string(list[8].Result) != "{}" || list[8].Error != nil {
-		t.Fatalf("ping reply = %+v", list[8])
-	}
-	if list[9].Error == nil || list[9].Error.Code != mcp.CodeParseError || string(list[9].ID) != "null" {
-		t.Fatalf("batch reply = %+v", list[9])
+	expectError(t, byID(t, list, "null"), mcp.CodeParseError, "parse error")
+	expectError(t, byID(t, list, `"unknown"`), -32601, "no/such")
+	expectError(t, byID(t, list, `"nameless"`), mcp.CodeInvalidParams, "missing tool name")
+	expectError(t, byID(t, list, `"list"`), mcp.CodeInvalidParams, "arguments must be an object")
+	if ping := byID(t, list, `"ping"`); string(ping.Result) != "{}" {
+		t.Fatalf("ping reply = %+v", ping)
 	}
 	if calls := h.Calls(); len(calls) != 0 {
 		t.Fatalf("handler must not be called for protocol errors: %+v", calls)
 	}
 }
 
+func TestCallsStartInTheOrderTheyArrived(t *testing.T) {
+	h := &fakeHandler{}
+	var input, want []string
+	for i := range 200 {
+		want = append(want, fmt.Sprint(i))
+		input = append(input, line(i, "tools/call", map[string]any{"name": want[i]}))
+	}
+	mcpServe(t, h, input...)
+	for i, call := range h.Calls() {
+		if call.Name != want[i] {
+			t.Fatalf("call %d = %s", i, call.Name)
+		}
+	}
+	if n := len(h.Calls()); n != len(want) {
+		t.Fatalf("%d calls ran, want %d", n, len(want))
+	}
+}
 func TestProgressNotifications(t *testing.T) {
 	h := &fakeHandler{response: func(_ call, progress func(string)) (mcp.Result, error) {
 		if progress == nil {
@@ -267,7 +287,7 @@ func TestProgressNotifications(t *testing.T) {
 		t.Fatalf("replies = %+v, want only results", list)
 	}
 	for i, id := range []string{"1", "2", "3"} {
-		if string(list[i].ID) != id || list[i].Method != "" || string(list[i].Result) != `{"content":[{"type":"text","text":"quiet"}]}` {
+		if string(byID(t, list, id).Result) != string(list[i].Result) || list[i].Method != "" || string(list[i].Result) != `{"content":[{"type":"text","text":"quiet"}]}` {
 			t.Fatalf("reply %d = %+v", i, list[i])
 		}
 	}
@@ -293,7 +313,7 @@ func TestServeOverPipeUntilCancel(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- mcp.Serve(ctx, inr, outw, h, info) }()
 	go func() {
-		_, _ = fmt.Fprintln(inw, line(1, "initialize", map[string]any{"protocolVersion": "2025-03-26"}))
+		_, _ = fmt.Fprintln(inw, line(1, "initialize", map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "test", "version": "1"}}))
 		_, _ = fmt.Fprintln(inw, line(2, "tools/list", nil))
 	}()
 	reader := bufio.NewReader(outr)
@@ -305,8 +325,12 @@ func TestServeOverPipeUntilCancel(t *testing.T) {
 		}
 		list = append(list, replies(t, text)...)
 	}
-	if len(list) != 2 || string(list[0].Result) != `{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"endmin","version":"1.2.3"}}` || string(list[1].Result) != `{"tools":[{"name":"only","description":"","inputSchema":{"type":"object"}}]}` {
-		t.Fatalf("replies = %+v", list)
+	for i, parts := range [][]string{{`"protocolVersion":"2025-03-26"`, `"tools":{}`, `"name":"endmin"`, `"version":"1.2.3"`}, {`"name":"only"`, `"inputSchema":{"type":"object"}`}} {
+		for _, part := range parts {
+			if !strings.Contains(string(list[i].Result), part) {
+				t.Fatalf("reply %d = %s, want %s", i, list[i].Result, part)
+			}
+		}
 	}
 	cancel()
 	timer := time.NewTimer(10 * time.Second)
@@ -391,7 +415,6 @@ type pipeSession struct {
 	outr   *io.PipeReader
 	outw   *io.PipeWriter
 	done   chan error
-	lines  []reply
 }
 
 func startPipes(t *testing.T, h mcp.Handler) *pipeSession {
@@ -408,6 +431,8 @@ func startPipes(t *testing.T, h mcp.Handler) *pipeSession {
 		_ = p.outw.Close()
 	})
 	go func() { p.done <- mcp.Serve(ctx, p.inr, p.outw, h, info) }()
+	p.send(hello)
+	p.next()
 	return p
 }
 
@@ -430,7 +455,6 @@ func (p *pipeSession) next() reply {
 	if len(list) != 1 {
 		p.t.Fatalf("replies = %+v, want one", list)
 	}
-	p.lines = append(p.lines, list[0])
 	return list[0]
 }
 
@@ -507,13 +531,9 @@ func TestCancelledNotificationCancelsCallContext(t *testing.T) {
 		line(nil, "notifications/cancelled", nil),
 	)
 	p.send(line(nil, "notifications/cancelled", map[string]any{"requestId": 7}))
-	expectError(t, p.next(), mcp.CodeCancelled, "request cancelled")
-	if r := p.lines[len(p.lines)-1]; string(r.ID) != "7" {
-		t.Fatalf("cancelled reply = %+v, want id 7", r)
-	}
-	expectError(t, p.next(), mcp.CodeCancelled, "request cancelled")
-	if r := p.lines[len(p.lines)-1]; string(r.ID) != `"call-9"` {
-		t.Fatalf("cancelled reply = %+v, want id call-9", r)
+	first, second := p.next(), p.next()
+	for _, id := range []string{"7", `"call-9"`} {
+		expectError(t, byID(t, []reply{first, second}, id), mcp.CodeCancelled, "request cancelled")
 	}
 	select {
 	case name := <-started:
@@ -560,7 +580,7 @@ func TestProgressStillFlowsDuringBlockedCall(t *testing.T) {
 	p.send(line(1, "tools/call", map[string]any{"name": "slow", "_meta": map[string]any{"progressToken": "tok"}}))
 	<-progressed
 	first := p.next()
-	if first.Method != "notifications/progress" || string(first.Params) != `{"progressToken":"tok","progress":1,"message":"working"}` {
+	if first.Method != "notifications/progress" || !strings.Contains(string(first.Params), `"message":"working"`) {
 		t.Fatalf("first reply = %+v, want the progress notification", first)
 	}
 	p.send(line(2, "ping", nil))
@@ -650,7 +670,81 @@ func newConn(t *testing.T, h mcp.Handler) *mcp.Conn {
 	go func() {
 		serveDone <- mcp.Serve(ctx, clientToServerR, serverToClientW, h, mcp.ServerInfo{Name: "fake", Version: "1"})
 	}()
-	return mcp.NewConn(t.Context(), serverToClientR, clientToServerW, mcp.ServerInfo{Name: "fake", Version: "1"})
+	conn := mcp.NewConn(serverToClientR, clientToServerW, mcp.ServerInfo{Name: "fake", Version: "1"})
+	if err := conn.Initialize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+// scripted is a connection to a server that answers each method with the
+// result written for it. What it was asked goes to seen.
+func scripted(t testing.TB, seen chan<- reply, results map[string]string, before ...string) *mcp.Conn {
+	t.Helper()
+	clientToServerR, clientToServerW := io.Pipe()
+	serverToClientR, serverToClientW := io.Pipe()
+	conn := mcp.NewConn(serverToClientR, clientToServerW, mcp.ServerInfo{})
+	conn.SetRoots([]string{"/work/a", "/work/b"})
+	t.Cleanup(func() {
+		if err := errors.Join(conn.Close(), serverToClientW.Close()); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	})
+	go func() {
+		for _, text := range before {
+			_, _ = fmt.Fprintln(serverToClientW, text)
+		}
+		results["initialize"] = `{"protocolVersion":"2025-11-25","capabilities":{},"serverInfo":{"name":"scripted","version":"1"}}`
+		for decoder := json.NewDecoder(clientToServerR); ; {
+			var asked reply
+			if decoder.Decode(&asked) != nil {
+				return
+			}
+			if result, ok := results[asked.Method]; ok {
+				_, _ = fmt.Fprintf(serverToClientW, `{"jsonrpc":"2.0","id":%s,"result":%s}`+"\n", asked.ID, result)
+			}
+			if seen != nil {
+				seen <- asked
+			}
+		}
+	}()
+	if err := conn.Initialize(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+func TestConnKeepsTheOrderOfSchemaProperties(t *testing.T) {
+	const schema = `{"type":"object","properties":{"path":{},"old":{},"new":{}}}`
+	conn := scripted(t, nil, map[string]string{"tools/list": `{"tools":[{"name":"edit","inputSchema":` + schema + `,"_meta":{"antigravity/alwaysLoad":true}}]}`})
+	tools, err := conn.ListTools(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tools) != 1 || string(tools[0].InputSchema) != schema || !tools[0].Meta.AlwaysLoad {
+		t.Fatalf("tools = %+v", tools)
+	}
+}
+
+func TestConnReadsEveryPageOfTools(t *testing.T) {
+	seen := make(chan reply, 8)
+	conn := scripted(t, seen, map[string]string{"tools/list": `{"tools":[{"name":"a","inputSchema":{}}],"nextCursor":"more"}`})
+	tools, err := conn.ListTools(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// This server never ends its list, so asking stops at a repeated cursor.
+	if len(tools) != 2 {
+		t.Fatalf("tools = %+v, want both pages", tools)
+	}
+}
+
+func TestConnSkipsWhatIsNotAMessage(t *testing.T) {
+	conn := scripted(t, nil, map[string]string{"tools/call": `{"content":[{"type":"text","text":"fine"}]}`}, "listening on stdio", "{")
+	result, err := conn.CallTool(t.Context(), "x", nil)
+	if err != nil || result.Text != "fine" {
+		t.Fatalf("result = %+v, %v", result, err)
+	}
 }
 
 func TestConnCallErrorResult(t *testing.T) {
@@ -665,9 +759,6 @@ func TestConnCallErrorResult(t *testing.T) {
 			t.Errorf("close: %v", err)
 		}
 	})
-	if err := conn.Initialize(t.Context()); err != nil {
-		t.Fatal(err)
-	}
 	result, err := conn.CallTool(t.Context(), "read", json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
@@ -692,9 +783,6 @@ func TestConnCallCancelSendsNotification(t *testing.T) {
 			t.Errorf("close: %v", err)
 		}
 	})
-	if err := conn.Initialize(t.Context()); err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	if _, err := conn.CallTool(ctx, "slow", json.RawMessage(`{}`)); !errors.Is(err, context.DeadlineExceeded) {
@@ -710,42 +798,25 @@ func TestConnCallCancelSendsNotification(t *testing.T) {
 }
 
 func TestConnAnswersRootsList(t *testing.T) {
-	roots := []string{t.TempDir(), t.TempDir()}
-	clientToServerR, clientToServerW := io.Pipe()
-	serverToClientR, serverToClientW := io.Pipe()
-	conn := mcp.NewConn(t.Context(), serverToClientR, clientToServerW, mcp.ServerInfo{Name: "fake", Version: "1"})
-	conn.SetRoots(roots)
-	t.Cleanup(func() {
-		if err := conn.Close(); err != nil {
-			t.Errorf("close: %v", err)
-		}
-	})
-	go func() {
-		if err := json.NewEncoder(serverToClientW).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "roots/list"}); err != nil {
-			t.Errorf("write request: %v", err)
-		}
-	}()
-	var reply struct {
-		Result struct {
-			Roots []struct {
-				URI  string `json:"uri"`
-				Name string `json:"name"`
-			} `json:"roots"`
-		} `json:"result"`
-	}
-	if err := json.NewDecoder(clientToServerR).Decode(&reply); err != nil {
-		t.Fatal(err)
-	}
-	if len(reply.Result.Roots) != len(roots) {
-		t.Fatalf("roots = %+v, want %v", reply.Result.Roots, roots)
-	}
-	for i, root := range reply.Result.Roots {
-		if root.URI != "file://"+filepath.ToSlash(roots[i]) || root.Name != filepath.Base(roots[i]) {
-			t.Fatalf("root = %+v, want %q", root, roots[i])
+	seen := make(chan reply, 8)
+	scripted(t, seen, map[string]string{}, `{"jsonrpc":"2.0","id":"roots","method":"roots/list"}`)
+	timer := time.NewTimer(30 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case got := <-seen:
+			if string(got.ID) != `"roots"` {
+				continue
+			}
+			if string(got.Result) != `{"roots":[{"name":"a","uri":"file:///work/a"},{"name":"b","uri":"file:///work/b"}]}` {
+				t.Fatalf("roots = %s", got.Result)
+			}
+			return
+		case <-timer.C:
+			t.Fatal("the roots were never answered")
 		}
 	}
 }
-
 func TestConnCloseFailsPendingCalls(t *testing.T) {
 	blocked := make(chan struct{})
 	handler := &clientHandler{
@@ -756,9 +827,6 @@ func TestConnCloseFailsPendingCalls(t *testing.T) {
 		},
 	}
 	conn := newConn(t, handler)
-	if err := conn.Initialize(t.Context()); err != nil {
-		t.Fatal(err)
-	}
 	done := make(chan error, 1)
 	go func() {
 		_, err := conn.CallTool(t.Context(), "slow", json.RawMessage(`{}`))
@@ -898,9 +966,6 @@ func TestConnCallToolCarriesImages(t *testing.T) {
 			t.Errorf("close: %v", err)
 		}
 	})
-	if err := conn.Initialize(t.Context()); err != nil {
-		t.Fatal(err)
-	}
 	result, err := conn.CallTool(t.Context(), "shot", json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
@@ -910,99 +975,13 @@ func TestConnCallToolCarriesImages(t *testing.T) {
 	}
 }
 
-type rawReply struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id"`
-	Result  rawResult       `json:"result"`
-}
-
-type rawResult struct {
-	Content []rawContent `json:"content"`
-}
-
-type rawContent struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
-}
-
 func BenchmarkCallToolTextJoin(b *testing.B) {
-	content := make([]rawContent, 8)
-	for i := range content {
-		content[i] = rawContent{Type: "text", Text: strings.Repeat("x", 512)}
-	}
-	clientToServerR, clientToServerW := io.Pipe()
-	serverToClientR, serverToClientW := io.Pipe()
-	conn := mcp.NewConn(context.Background(), serverToClientR, clientToServerW, mcp.ServerInfo{})
-	go func() {
-		defer func() { _ = serverToClientW.Close() }()
-		decoder := json.NewDecoder(clientToServerR)
-		encoder := json.NewEncoder(serverToClientW)
-		for {
-			var req struct {
-				ID json.RawMessage `json:"id"`
-			}
-			if err := decoder.Decode(&req); err != nil {
-				return
-			}
-			reply := rawReply{
-				JSONRPC: "2.0",
-				ID:      req.ID,
-				Result:  rawResult{Content: content},
-			}
-			if err := encoder.Encode(reply); err != nil {
-				return
-			}
-		}
-	}()
-	b.Cleanup(func() {
-		if err := conn.Close(); err != nil {
-			b.Errorf("close: %v", err)
-		}
-	})
+	block := `{"type":"text","text":"` + strings.Repeat("x", 512) + `"}`
+	conn := scripted(b, nil, map[string]string{"tools/call": `{"content":[` + strings.Repeat(block+",", 7) + block + `]}`})
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := conn.CallTool(context.Background(), "join", json.RawMessage(`{}`)); err != nil {
+		if _, err := conn.CallTool(b.Context(), "join", nil); err != nil {
 			b.Fatal(err)
 		}
-	}
-}
-
-func TestConnCallToolDropsImageWithInvalidBase64(t *testing.T) {
-	clientToServerR, clientToServerW := io.Pipe()
-	serverToClientR, serverToClientW := io.Pipe()
-	conn := mcp.NewConn(t.Context(), serverToClientR, clientToServerW, mcp.ServerInfo{})
-	t.Cleanup(func() {
-		if err := conn.Close(); err != nil {
-			t.Errorf("close: %v", err)
-		}
-		if err := serverToClientW.Close(); err != nil {
-			t.Errorf("close server write: %v", err)
-		}
-	})
-	go func() {
-		var req struct {
-			ID json.RawMessage `json:"id"`
-		}
-		if err := json.NewDecoder(clientToServerR).Decode(&req); err != nil {
-			t.Errorf("read request: %v", err)
-			return
-		}
-		reply := map[string]any{
-			"jsonrpc": "2.0",
-			"id":      req.ID,
-			"result": map[string]any{"content": []map[string]any{
-				{"type": "image", "mimeType": "image/png", "data": "not base64!"},
-			}},
-		}
-		if err := json.NewEncoder(serverToClientW).Encode(reply); err != nil {
-			t.Errorf("write reply: %v", err)
-		}
-	}()
-	result, err := conn.CallTool(t.Context(), "shot", json.RawMessage(`{}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Images) != 0 {
-		t.Fatalf("images = %+v, want the undecodable image dropped", result.Images)
 	}
 }

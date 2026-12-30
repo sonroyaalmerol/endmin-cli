@@ -17,7 +17,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/streamhttp"
 )
 
 const (
@@ -37,6 +36,7 @@ type Client interface {
 	Initialize(ctx context.Context) error
 	ListTools(ctx context.Context) ([]mcp.Tool, error)
 	CallTool(ctx context.Context, name string, args json.RawMessage) (mcp.Result, error)
+	Alive() bool
 	Close() error
 }
 
@@ -190,7 +190,7 @@ func (e *serverEntry) clientFor(ctx context.Context) (Client, error) {
 			return nil, ErrClosed
 		}
 		if e.client != nil {
-			if clientAlive(e.client) {
+			if e.client.Alive() {
 				client := e.client
 				e.mu.Unlock()
 				return client, nil
@@ -268,14 +268,6 @@ func (e *serverEntry) dial(ctx context.Context) (Client, error) {
 	return client, nil
 }
 
-func clientAlive(client Client) bool {
-	check, ok := client.(interface{ alive() bool })
-	if !ok {
-		return true
-	}
-	return check.alive()
-}
-
 func (e *serverEntry) callContext(ctx context.Context) (context.Context, context.CancelFunc, error) {
 	timeout, err := e.cfg.rpcTimeout()
 	if err != nil {
@@ -309,9 +301,9 @@ func newClient(ctx context.Context, cfg ServerConfig) (Client, error) {
 		return nil, errors.New("mcp server must set exactly one of command or url")
 	}
 	if hasURL {
-		return streamhttp.New(cfg.URL, cfg.Headers, nil)
+		return mcp.NewHTTPConn(ctx, cfg.URL, cfg.Headers, nil)
 	}
-	return newStdioClient(ctx, cfg)
+	return newStdioClient(cfg)
 }
 
 type stdioClient struct {
@@ -327,7 +319,7 @@ type stdioClient struct {
 	closeErr error
 }
 
-func newStdioClient(ctx context.Context, cfg ServerConfig) (*stdioClient, error) {
+func newStdioClient(cfg ServerConfig) (*stdioClient, error) {
 	stderr := &stderrBuffer{}
 	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
@@ -355,7 +347,7 @@ func newStdioClient(ctx context.Context, cfg ServerConfig) (*stdioClient, error)
 	}
 	writes := &writeTracker{w: stdinW}
 	client := &stdioClient{
-		conn:   mcp.NewConn(context.WithoutCancel(ctx), stdoutR, writes, mcp.ServerInfo{}),
+		conn:   mcp.NewConn(stdoutR, writes, mcp.ServerInfo{}),
 		tree:   tree,
 		stderr: stderr,
 		writes: writes,
@@ -439,14 +431,12 @@ func (c *stdioClient) call(ctx context.Context, fn func(context.Context) error) 
 	}
 }
 
-func (c *stdioClient) alive() bool {
+func (c *stdioClient) Alive() bool {
 	select {
 	case <-c.done:
 		return false
-	case <-c.conn.Done():
-		return false
 	default:
-		return true
+		return c.conn.Alive()
 	}
 }
 

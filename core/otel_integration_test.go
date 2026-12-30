@@ -115,7 +115,7 @@ func TestOtelCoreRunEmitsRunModelAndToolSpans(t *testing.T) {
 					bridgeErrs.Add(err)
 					return
 				}
-				client := mcp.NewConn(ctx, conn, conn, mcp.ServerInfo{Name: "otel-test", Version: "1"})
+				client := mcp.NewConn(conn, conn, mcp.ServerInfo{Name: "otel-test", Version: "1"})
 				defer func() { _ = client.Close() }()
 				if err := client.Initialize(ctx); err != nil {
 					bridgeErrs.Add(err)

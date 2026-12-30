@@ -129,7 +129,7 @@ func TestBridgeDiscoveryFollowsIncomingStageAcrossProviders(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			client := mcp.NewConn(t.Context(), conn, conn, mcp.ServerInfo{Name: "test", Version: "1"})
+			client := mcp.NewConn(conn, conn, mcp.ServerInfo{Name: "test", Version: "1"})
 			defer client.Close()
 			if _, err = fmt.Fprintln(conn, server.Env[0].Value); err != nil {
 				t.Fatal(err)

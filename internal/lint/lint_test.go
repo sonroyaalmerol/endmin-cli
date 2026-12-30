@@ -29,7 +29,7 @@ var allow = map[string]string{
 	"internal/workflow/types/declared/servers.go:connect:R3": "a driver is built without a context; each request has the time limit of its server",
 	"core/core.go:New:R3":                                    "New has no context; trace setup starts from a background context",
 	"core/run.go:Run.Close:R6":                               "done closer bounded by the run wg",
-	"internal/llm/mcp/mcp.go:Serve:R6":                       "the reader blocks on stdin and drains through the buffered channel after Serve returns",
+	"internal/llm/mcp/server.go:Serve:R6":                    "bounded by the session, which Serve closes before it returns",
 	"internal/ui/daemon/rpc/rpc.go:Server.stop:R6":           "done closer bounded by the handler wg",
 	"core/internal/toolbridge/bridge.go:RunBridge:R6":        "os.Stdin cannot be unblocked; the result is drained on return",
 	"core/internal/toolbridge/bridge.go:Bridge.Close:R6":     "done closer bounded by the bridge wg",

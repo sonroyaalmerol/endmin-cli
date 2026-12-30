@@ -29,7 +29,7 @@ func (c *staleClient) Close() error {
 	return nil
 }
 
-func (c *staleClient) alive() bool { return false }
+func (c *staleClient) Alive() bool { return false }
 
 func TestManagerCloseWaitsForStaleClientCleanup(t *testing.T) {
 	stale := &staleClient{started: make(chan struct{}), release: make(chan struct{})}
