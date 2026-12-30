@@ -53,7 +53,7 @@ func (r Runner) Run(ctx context.Context, name string, args []string, opts comman
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = opts.Cwd
 	cmd.Stdin = opts.Stdin
-	prepareCmd(cmd)
+	process.PrepareCmd(cmd)
 	cmd.Env = r.Env
 	if opts.Env != nil {
 		base := r.Env
@@ -77,7 +77,10 @@ func (r Runner) Run(ctx context.Context, name string, args []string, opts comman
 		}
 		return command.Result{Stderr: err.Error(), Code: 1}, nil
 	}
-	tree := attachTree(cmd.Process)
+	tree, err := process.AttachProcTree(cmd.Process)
+	if err != nil {
+		tree = nil
+	}
 
 	state := &streamState{maxBuffer: opts.MaxBuffer}
 	active := newActivity(opts.Idle, cancel)

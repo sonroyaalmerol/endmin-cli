@@ -137,6 +137,18 @@ func (d *Driver) call(ctx context.Context, method string, params json.RawMessage
 	return d.proc.call(ctx, d.timeout, method, params)
 }
 
+// answer calls method and reads what it returns; no result is an empty one.
+func answer[T any](ctx context.Context, d *Driver, method string, params json.RawMessage) (out T, err error) {
+	result, err := d.call(ctx, method, params)
+	if err != nil || len(result) == 0 || isNullRaw(result) {
+		return out, err
+	}
+	if err := json.Unmarshal(result, &out); err != nil {
+		return out, fmt.Errorf("external driver %q: %s: decode result: %w", d.m.Name, method, err)
+	}
+	return out, nil
+}
+
 func (d *Driver) finish(p *finishedPayload) {
 	if p == nil || d.deps.Finish == nil {
 		return
@@ -201,15 +213,9 @@ func (d *Driver) Start(ctx context.Context, brief adapter.Brief) (err error) {
 	if err != nil {
 		return err
 	}
-	result, err := d.call(ctx, methodStart, payload)
+	response, err := answer[startResult](ctx, d, methodStart, payload)
 	if err != nil {
 		return err
-	}
-	var response startResult
-	if len(result) > 0 && !isNullRaw(result) {
-		if err := json.Unmarshal(result, &response); err != nil {
-			return fmt.Errorf("external driver %q: %s: decode result: %w", d.m.Name, methodStart, err)
-		}
 	}
 	d.finish(response.Finished)
 	return nil
@@ -220,15 +226,9 @@ func (d *Driver) Suspend(ctx context.Context, call adapter.Call) (string, error)
 	if err != nil {
 		return "", err
 	}
-	result, err := d.call(ctx, methodSuspend, payload)
+	response, err := answer[suspendResult](ctx, d, methodSuspend, payload)
 	if err != nil {
 		return "", err
-	}
-	var response suspendResult
-	if len(result) > 0 && !isNullRaw(result) {
-		if err := json.Unmarshal(result, &response); err != nil {
-			return "", fmt.Errorf("external driver %q: %s: decode result: %w", d.m.Name, methodSuspend, err)
-		}
 	}
 	return response.Checkpoint, nil
 }
@@ -240,15 +240,9 @@ func (d *Driver) Resume(ctx context.Context, ret adapter.Return) (err error) {
 	if err != nil {
 		return err
 	}
-	result, err := d.call(ctx, methodResume, payload)
+	response, err := answer[startResult](ctx, d, methodResume, payload)
 	if err != nil {
 		return err
-	}
-	var response startResult
-	if len(result) > 0 && !isNullRaw(result) {
-		if err := json.Unmarshal(result, &response); err != nil {
-			return fmt.Errorf("external driver %q: %s: decode result: %w", d.m.Name, methodResume, err)
-		}
 	}
 	d.finish(response.Finished)
 	return nil

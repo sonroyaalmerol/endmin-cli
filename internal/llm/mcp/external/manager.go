@@ -1,7 +1,6 @@
 package external
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 )
@@ -309,7 +307,7 @@ func newClient(ctx context.Context, cfg ServerConfig) (Client, error) {
 type stdioClient struct {
 	conn     *mcp.Conn
 	tree     *process.ProcTree
-	stderr   *stderrBuffer
+	stderr   *process.Head
 	writes   *writeTracker
 	done     chan struct{}
 	wg       sync.WaitGroup
@@ -320,42 +318,25 @@ type stdioClient struct {
 }
 
 func newStdioClient(cfg ServerConfig) (*stdioClient, error) {
-	stderr := &stderrBuffer{}
-	stdoutR, stdoutW, err := os.Pipe()
+	stderr := &process.Head{Limit: stderrLimit}
+	cmd := exec.Command(cfg.Command, cfg.Args...)
+	cmd.Env = process.WithEnv(nil, cfg.Env)
+	cmd.Stderr = stderr
+	child, err := process.StartPiped(cmd)
 	if err != nil {
 		return nil, err
 	}
-	stdinR, stdinW, err := os.Pipe()
-	if err != nil {
-		return nil, errors.Join(err, stdoutR.Close(), stdoutW.Close())
-	}
-	cmd := exec.Command(cfg.Command, cfg.Args...)
-	cmd.Env = envList(cfg.Env)
-	cmd.Stdout = stdoutW
-	cmd.Stdin = stdinR
-	cmd.Stderr = stderr
-	process.PrepareCmd(cmd)
-	if err := cmd.Start(); err != nil {
-		return nil, errors.Join(err, stdoutR.Close(), stdoutW.Close(), stdinR.Close(), stdinW.Close())
-	}
-	if err := errors.Join(stdoutW.Close(), stdinR.Close()); err != nil {
-		return nil, errors.Join(err, stdoutR.Close(), stdinW.Close(), base.IgnoreClosed(cmd.Process.Kill()), base.IgnoreClosed(cmd.Wait()))
-	}
-	tree, attachErr := process.AttachProcTree(cmd.Process)
-	if attachErr != nil && !errors.Is(attachErr, os.ErrProcessDone) {
-		return nil, errors.Join(attachErr, stdoutR.Close(), stdinW.Close(), base.IgnoreClosed(cmd.Process.Kill()), base.IgnoreClosed(cmd.Wait()))
-	}
-	writes := &writeTracker{w: stdinW}
+	writes := &writeTracker{w: child.Stdin}
 	client := &stdioClient{
-		conn:   mcp.NewConn(stdoutR, writes, mcp.ServerInfo{}),
-		tree:   tree,
+		conn:   mcp.NewConn(child.Stdout, writes, mcp.ServerInfo{}),
+		tree:   child.Tree,
 		stderr: stderr,
 		writes: writes,
 		done:   make(chan struct{}),
 	}
 	client.wg.Go(func() {
 		client.waitErr = cmd.Wait()
-		if killErr := tree.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
+		if killErr := child.Tree.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
 			client.killErr = killErr
 		}
 		close(client.done)
@@ -495,14 +476,6 @@ func isExitError(err error) bool {
 	return errors.As(err, &exitErr)
 }
 
-func envList(overrides map[string]string) []string {
-	env := os.Environ()
-	for key, value := range overrides {
-		env = append(env, key+"="+value)
-	}
-	return env
-}
-
 type writeTracker struct {
 	w      io.WriteCloser
 	mu     sync.Mutex
@@ -528,32 +501,4 @@ func (t *writeTracker) inFlight() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.active > 0
-}
-
-type stderrBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *stderrBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	captured := p
-	if room := stderrLimit - b.buf.Len(); room <= 0 {
-		captured = nil
-	} else if len(captured) > room {
-		captured = captured[:room]
-	}
-	if len(captured) > 0 {
-		if _, err := b.buf.Write(captured); err != nil {
-			return 0, err
-		}
-	}
-	return len(p), nil
-}
-
-func (b *stderrBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
 }

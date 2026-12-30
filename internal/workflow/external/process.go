@@ -1,19 +1,16 @@
 package external
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/jsonrpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 )
@@ -30,7 +27,7 @@ type childProcess struct {
 	name   string
 	stdout *os.File
 	stdin  *os.File
-	stderr *stderrBuffer
+	stderr *process.Head
 	tree   *process.ProcTree
 	rpc    *jsonrpc.Conn
 
@@ -48,42 +45,26 @@ type childProcess struct {
 }
 
 func startProcess(m *Manifest, dir string, baseEnv []string) (*childProcess, error) {
-	stderr := &stderrBuffer{}
-	stdoutR, stdoutW, err := os.Pipe()
+	stderr := &process.Head{Limit: stderrLimit}
+	cmd := exec.Command(m.Command, m.Args...)
+	cmd.Dir = dir
+	cmd.Env = process.WithEnv(baseEnv, m.Env)
+	cmd.Stderr = stderr
+	child, err := process.StartPiped(cmd)
 	if err != nil {
 		return nil, err
 	}
-	stdinR, stdinW, err := os.Pipe()
-	if err != nil {
-		return nil, errors.Join(err, stdoutR.Close(), stdoutW.Close())
-	}
-	cmd := exec.Command(m.Command, m.Args...)
-	cmd.Dir = dir
-	cmd.Env = envList(baseEnv, m.Env)
-	cmd.Stdout = stdoutW
-	cmd.Stdin = stdinR
-	cmd.Stderr = stderr
-	process.PrepareCmd(cmd)
-	if err := cmd.Start(); err != nil {
-		return nil, errors.Join(err, stdoutR.Close(), stdoutW.Close(), stdinR.Close(), stdinW.Close())
-	}
-	if err := errors.Join(stdoutW.Close(), stdinR.Close()); err != nil {
-		return nil, errors.Join(err, stdoutR.Close(), stdinW.Close(), base.IgnoreClosed(cmd.Process.Kill()), base.IgnoreClosed(cmd.Wait()))
-	}
-	tree, attachErr := process.AttachProcTree(cmd.Process)
-	if attachErr != nil && !errors.Is(attachErr, os.ErrProcessDone) {
-		return nil, errors.Join(attachErr, stdoutR.Close(), stdinW.Close(), base.IgnoreClosed(cmd.Process.Kill()), base.IgnoreClosed(cmd.Wait()))
-	}
+	tree := child.Tree
 	p := &childProcess{
 		name:   m.Name,
-		stdout: stdoutR,
-		stdin:  stdinW,
+		stdout: child.Stdout,
+		stdin:  child.Stdin,
 		stderr: stderr,
 		tree:   tree,
 		done:   make(chan struct{}),
 		exited: make(chan struct{}),
 	}
-	p.rpc = newRPCConn(stdoutR, stdinW, p.exitOrDefault)
+	p.rpc = newRPCConn(child.Stdout, child.Stdin, p.exitOrDefault)
 	p.wg.Go(func() {
 		p.waitErr = cmd.Wait()
 		if tree != nil {
@@ -271,43 +252,4 @@ func (p *childProcess) close() error {
 		errs = append(errs, p.stdoutErr)
 	}
 	return errors.Join(errs...)
-}
-
-func envList(base []string, overrides map[string]string) []string {
-	env := slices.Clone(base)
-	if len(env) == 0 {
-		env = os.Environ()
-	}
-	for key, value := range overrides {
-		env = append(env, key+"="+value)
-	}
-	return env
-}
-
-type stderrBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *stderrBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	captured := p
-	if room := stderrLimit - b.buf.Len(); room <= 0 {
-		captured = nil
-	} else if len(captured) > room {
-		captured = captured[:room]
-	}
-	if len(captured) > 0 {
-		if _, err := b.buf.Write(captured); err != nil {
-			return 0, err
-		}
-	}
-	return len(p), nil
-}
-
-func (b *stderrBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
 }
