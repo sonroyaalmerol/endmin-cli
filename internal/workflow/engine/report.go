@@ -46,17 +46,17 @@ func (e *Engine) Handover(context.Context) string {
 	case state.Cancelled:
 		b.Add("It was stopped.\n")
 	default:
-		b.Addf("It was stopped in its %s stage when the user moved on; its files keep what it did.\n", workflow.StageName(state.Stage))
+		b.Addf("It was stopped in its %s stage when the user moved on; its files keep what it did.\n", e.flow.Label(state.Stage))
 	}
 	if task, err := e.store.ReadFile(run + "/task.md"); err == nil {
 		b.Addf("Task:\n%s\n", base.Clip(strings.TrimSpace(string(task)), handoverTask))
 	}
-	for stage := len(e.flow.Stages()) - 1; stage >= 0; stage-- {
+	for stage := len(e.flow.Stages) - 1; stage >= 0; stage-- {
 		report, err := e.store.ReadFile(e.store.ArtifactPath(marker.ID, stage))
 		if err != nil {
 			continue
 		}
-		b.Addf("What its %s stage handed on (%s):\n%s\n", workflow.StageName(stage), e.store.ArtifactPath(marker.ID, stage), base.Clip(strings.TrimSpace(string(report)), handoverReport))
+		b.Addf("What its %s stage handed on (%s):\n%s\n", e.flow.Label(stage), e.store.ArtifactPath(marker.ID, stage), base.Clip(strings.TrimSpace(string(report)), handoverReport))
 		break
 	}
 	return strings.TrimSpace(b.String())

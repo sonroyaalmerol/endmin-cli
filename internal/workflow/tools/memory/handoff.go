@@ -47,7 +47,7 @@ func (s Session) handoff(ctx context.Context, params json.RawMessage) (string, e
 	}
 	name := strings.ToLower(strings.TrimSpace(asked.Stage))
 	if name != "" {
-		stage := slices.IndexFunc(workflow.Stages[:], func(spec workflow.StageSpec) bool { return spec.Name == name || spec.Folder == name })
+		stage := slices.IndexFunc(workflow.Stages, func(spec workflow.StageSpec) bool { return spec.Name == name || spec.Folder == name })
 		if stage < 0 {
 			return "", fmt.Errorf(ErrUnknownHandoffStageFmt, asked.Stage)
 		}

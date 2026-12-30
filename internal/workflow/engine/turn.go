@@ -73,7 +73,7 @@ func (e *Engine) OnAgentSettled(ctx context.Context, ev adapter.SettledEvent) {
 	switch host.LastAssistantStop() {
 	case StopReasonError:
 		e.endTransition()
-		host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyModelStoppedFmt, e.flow.Stages()[marker.Stage].Label))
+		host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyModelStoppedFmt, e.flow.Stages[marker.Stage].Label))
 		return
 	case StopReasonAborted:
 		return
@@ -86,11 +86,11 @@ func (e *Engine) OnAgentSettled(ctx context.Context, ev adapter.SettledEvent) {
 			e.endTransition()
 			return
 		}
-		e.EmitTransition(true, e.flow.Stages()[*saved.Jump].Label)
+		e.EmitTransition(true, e.flow.Stages[*saved.Jump].Label)
 		host.SendUserMessage(NextAuto, spec.SendOpts{ExpandTemplates: true})
 		return
 	}
-	e.EmitTransition(true, e.flow.Stages()[marker.Stage].Label)
+	e.EmitTransition(true, e.flow.Stages[marker.Stage].Label)
 	e.repairMissingHandoff(ctx, host, marker, saved)
 }
 
@@ -120,7 +120,7 @@ func (e *Engine) beginOnInput(marker spec.Marker, ev adapter.InputEvent) (adapte
 	}
 	saved, err := e.store.ReadState(marker.ID)
 	if err == nil {
-		err = e.appendOverride(marker.ID, e.flow.Stages()[marker.Stage].Label, saved.Attempt, text)
+		err = e.appendOverride(marker.ID, e.flow.Stages[marker.Stage].Label, saved.Attempt, text)
 	}
 	if err != nil {
 		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotResumeFmt, err))
@@ -154,7 +154,7 @@ func (e *Engine) resumeOnInput(marker spec.Marker, ev adapter.InputEvent) {
 	if err != nil || !(saved.Escalated || (saved.Paused && saved.Outcome != "")) {
 		return
 	}
-	if err := e.appendOverride(marker.ID, e.flow.Stages()[marker.Stage].Label, saved.Attempt, text); err != nil {
+	if err := e.appendOverride(marker.ID, e.flow.Stages[marker.Stage].Label, saved.Attempt, text); err != nil {
 		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotResumeFmt, err))
 		return
 	}

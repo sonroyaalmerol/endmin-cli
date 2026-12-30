@@ -297,21 +297,26 @@ func StageMarker(sess EntryReader) (spec.Marker, bool) {
 // MarkerOf is the newest valid stage marker of the marker entries.
 func MarkerOf(entries []json.RawMessage) (spec.Marker, bool) {
 	type rawMarker struct {
-		ID      *string       `json:"id"`
-		Stage   *int          `json:"stage"`
-		Primary *spec.Current `json:"primary"`
+		ID       *string       `json:"id"`
+		Stage    *int          `json:"stage"`
+		Workflow string        `json:"workflow"`
+		Primary  *spec.Current `json:"primary"`
 	}
 	for _, entrie := range slices.Backward(entries) {
 		var m rawMarker
 		if err := json.Unmarshal(entrie, &m); err != nil {
 			continue
 		}
-		if m.ID != nil && ValidRunID(*m.ID) && m.Stage != nil && ValidStage(Coding.Current(*m.Stage)) {
-			return spec.Marker{
-				ID:      *m.ID,
-				Stage:   Coding.Current(*m.Stage),
-				Primary: m.Primary,
-			}, true
+		if m.ID == nil || !ValidRunID(*m.ID) || m.Stage == nil {
+			continue
+		}
+		stage, valid := *m.Stage, *m.Stage >= 0
+		if m.Workflow == "" {
+			stage = Coding.Current(stage)
+			valid = Coding.Valid(stage)
+		}
+		if valid {
+			return spec.Marker{ID: *m.ID, Stage: stage, Workflow: m.Workflow, Primary: m.Primary}, true
 		}
 	}
 	return spec.Marker{}, false

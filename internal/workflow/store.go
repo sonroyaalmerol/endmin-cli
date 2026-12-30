@@ -29,6 +29,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/changes"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/flow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/legacyimport"
 )
 
@@ -45,6 +46,9 @@ var recoveryNoteRe = regexp.MustCompile(`^recovery-\d+\.md$`)
 type Store struct {
 	AgentDir string
 	FS       *VFS
+	// Flow are the stages of the runs the store is used for; nil for those of
+	// the coding workflow.
+	Flow *flow.Definition
 
 	handle  *storeHandle
 	openErr error
@@ -177,6 +181,14 @@ func workspacePath(agentDir string) string {
 	return filepath.Join(agentDir, "workflows", "workflow")
 }
 
+// stages are the stages of the runs.
+func (s Store) stages() *flow.Definition {
+	if s.Flow == nil {
+		return Coding
+	}
+	return s.Flow
+}
+
 func (s Store) Workspace() string {
 	return workspacePath(s.AgentDir)
 }
@@ -190,15 +202,15 @@ func (s Store) RunDir(id string) string {
 }
 
 func (s Store) ContractPath(stage int) string {
-	return filepath.Join(s.Workspace(), "stages", Stages[stage].Folder, "CONTEXT.md")
+	return filepath.Join(s.Workspace(), "stages", s.stages().Stages[stage].Folder, "CONTEXT.md")
 }
 
 func (s Store) StageOutput(id string, stage int) string {
-	return filepath.Join(s.RunDir(id), Stages[stage].Folder, stageOutputDir)
+	return filepath.Join(s.RunDir(id), s.stages().Stages[stage].Folder, stageOutputDir)
 }
 
 func (s Store) ArtifactPath(id string, stage int) string {
-	return filepath.Join(s.StageOutput(id, stage), Stages[stage].Artifact)
+	return filepath.Join(s.StageOutput(id, stage), s.stages().Stages[stage].Artifact)
 }
 
 func (s Store) ReadFile(path string) ([]byte, error) {
@@ -322,14 +334,14 @@ func (s Store) CreateRun(opts CreateRunOpts) (string, string, error) {
 			return "", "", err
 		}
 		if opts.Stage > 0 {
-			if !ValidStage(opts.Stage) {
+			if !s.stages().Valid(opts.Stage) {
 				return "", "", fmt.Errorf("invalid stage %d", opts.Stage)
 			}
 			seed := opts.Context
 			if strings.TrimSpace(seed) == "" {
 				seed = opts.Task
 			}
-			inputPath := s.ArtifactPath(id, Coding.Prior(opts.Stage))
+			inputPath := s.ArtifactPath(id, s.stages().Prior(opts.Stage))
 			if err := s.writeFileMode(inputPath, []byte(strings.TrimSpace(seed)+"\n"), 0o600); err != nil {
 				return "", "", err
 			}
@@ -371,7 +383,9 @@ type WorkerPass struct {
 }
 
 type State struct {
-	Worker            *WorkerPass               `json:"worker,omitempty"`
+	Worker *WorkerPass `json:"worker,omitempty"`
+	// Workflow names the workflow of the run; empty for coding.
+	Workflow          string                    `json:"workflow,omitempty"`
 	SessionID         string                    `json:"sessionId"`
 	Stage             int                       `json:"stage"`
 	Attempt           int                       `json:"attempt,omitempty"`
@@ -535,7 +549,9 @@ func (s Store) ReadState(id string) (State, error) {
 	if err := base.Unmarshal(data, &st); err != nil {
 		return State{}, err
 	}
-	st.leaveDesign()
+	if st.Workflow == "" {
+		st.leaveDesign()
+	}
 	s.handle.states.put(id, runState{version: version, state: st})
 	return st, nil
 }
@@ -626,13 +642,13 @@ const redoNotePrefix = "redo-"
 
 // RedoNote names the note that says why a stage is done again. Only that
 // stage reads it, and it goes once the stage hands off.
-func RedoNote(stage int) string {
-	return redoNotePrefix + Stages[stage].Name + ".md"
+func RedoNote(stage StageSpec) string {
+	return redoNotePrefix + stage.Name + ".md"
 }
 
 // ClearRedo removes the redo note of a stage that has handed off.
 func (s Store) ClearRedo(id string, stage int) error {
-	err := s.Remove(filepath.Join(s.RunDir(id), RedoNote(stage)))
+	err := s.Remove(filepath.Join(s.RunDir(id), RedoNote(s.stages().Stages[stage])))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}

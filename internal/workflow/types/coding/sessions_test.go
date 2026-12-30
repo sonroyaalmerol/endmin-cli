@@ -342,7 +342,7 @@ func TestGuardrails_WorkflowControl(t *testing.T) {
 	_, err := e.execute("workflow_control", `{"action":"jump","stage":"research"}`)
 	expectError(t, err, workflow.ErrJumpCurrentStage)
 	_, err = e.execute("workflow_control", `{"action":"jump","stage":"execute"}`)
-	expectError(t, err, workflow.JumpNeedsBriefText(workflow.StageExecute))
+	expectError(t, err, workflow.JumpNeedsBriefText(workflow.StageName(workflow.StageExecute)))
 	_, err = e.execute("workflow_control", `{"action":"jump"}`)
 	expectError(t, err, "Jump needs a target stage.")
 
@@ -392,7 +392,7 @@ func TestGuardrails_WorkflowControl(t *testing.T) {
 	if res.Text != "Switching to Research when this turn settles. Stop now." || !res.Terminate {
 		t.Fatalf("jump back = %+v", res)
 	}
-	if got := e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.StageResearch))); got != "- Redo with focus\n" {
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.Stages[workflow.StageResearch]))); got != "- Redo with focus\n" {
 		t.Fatalf("redo note = %q", got)
 	}
 	if st := e.readState(id); st.Jump == nil || *st.Jump != workflow.StageResearch {
@@ -751,7 +751,7 @@ func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {
 	_, err = e.execute("discover_worker", params)
 	expectError(t, err, "Wait for the user before trying this worker again.")
 
-	if res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: workflow.EndedWithoutHandoffText(0), Source: "extension"}); res.Action != "" {
+	if res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: workflow.EndedWithoutHandoffText(workflow.StageName(0)), Source: "extension"}); res.Action != "" {
 		t.Fatalf("extension input = %+v", res)
 	}
 	_, err = e.execute("discover_worker", params)
@@ -1437,7 +1437,7 @@ func TestARedoNoteGoesOnceTheRedoneStageHandsOff(t *testing.T) {
 	e.beginStage()
 	_, err := e.execute("workflow_control", `{"action":"jump","stage":"research","brief":"Look at the retry path too"}`)
 	must(t, err)
-	note := filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.StageResearch))
+	note := filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.Stages[workflow.StageResearch]))
 	e.nextAuto()
 	e.beginStage()
 	if got := e.readFile(note); !strings.Contains(got, "Look at the retry path too") {
@@ -1464,7 +1464,7 @@ func TestGoingBackFromExecuteTellsTheStageWhatExecuteLeft(t *testing.T) {
 	must(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("## Changes\n- backoff.go: added the backoff.\n\n## Checks\n- pass\n"), 0o600))
 	_, err := e.execute("workflow_control", `{"action":"jump","stage":"plan","brief":"The backoff needs a cap the plan never chose"}`)
 	must(t, err)
-	note := e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.StagePlan)))
+	note := e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.Stages[workflow.StagePlan])))
 	for _, want := range []string{"The backoff needs a cap", "Files the run changed so far: backoff.go.", "backoff.go: added the backoff."} {
 		if !strings.Contains(note, want) {
 			t.Fatalf("redo note lacks %q:\n%s", want, note)

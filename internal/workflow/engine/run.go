@@ -17,7 +17,7 @@ func (e *Engine) openRun(ctx context.Context, task string, entry int, seed, prio
 	if err := host.WaitForIdle(ctx); err != nil {
 		return err
 	}
-	e.EmitTransition(true, e.flow.Stages()[entry].Label)
+	e.EmitTransition(true, e.flow.Stages[entry].Label)
 	id, root, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: host.Cwd(), Task: task, Context: seed, Stage: entry})
 	if err == nil && entry > 0 {
 		err = e.storeBrief(root, seed)
@@ -34,7 +34,7 @@ func (e *Engine) openRun(ctx context.Context, task string, entry int, seed, prio
 		return err
 	}
 	if cancelled {
-		host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyNotStartedFmt, e.flow.Stages()[entry].Label, root))
+		host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyNotStartedFmt, e.flow.Stages[entry].Label, root))
 	}
 	return nil
 }
@@ -63,7 +63,7 @@ func (e *Engine) Start(ctx context.Context, brief adapter.Brief) error {
 	if entry > 0 {
 		seed = strings.TrimSpace(strings.Join([]string{prior, strings.TrimSpace(brief.Context)}, "\n\n"))
 		if seed == "" {
-			return fmt.Errorf(NeedsContextFmt, e.flow.Stages()[entry].Label)
+			return fmt.Errorf(NeedsContextFmt, e.flow.Stages[entry].Label)
 		}
 	}
 	if err := e.hooks.CanStart(ctx, entry); err != nil {
@@ -189,7 +189,7 @@ func (e *Engine) transitionLocked(ctx context.Context, marker spec.Marker, auto 
 		return err
 	}
 	if saved.Jump != nil && e.flow.Valid(*saved.Jump) {
-		host.Notify(spec.LevelInfo, fmt.Sprintf(NotifySwitchingFmt, e.flow.Stages()[*saved.Jump].Label))
+		host.Notify(spec.LevelInfo, fmt.Sprintf(NotifySwitchingFmt, e.flow.Stages[*saved.Jump].Label))
 		return e.moveOn(ctx, marker, saved, "", workflow.Transition{Kind: workflow.TransitionJump, Stage: *saved.Jump}, workflow.State{Recoveries: saved.Recoveries})
 	}
 	if saved.Outcome == "" {
@@ -197,16 +197,16 @@ func (e *Engine) transitionLocked(ctx context.Context, marker spec.Marker, auto 
 	}
 	if auto && saved.Paused {
 		e.endTransition()
-		host.SetStatus(workflow.StatusKey, workflow.StatusPausedAfter(marker.ID, marker.Stage))
-		host.Notify(spec.LevelInfo, fmt.Sprintf(NotifyPausedFmt, e.flow.Stages()[marker.Stage].Label))
+		host.SetStatus(workflow.StatusKey, workflow.StatusPausedAfter(marker.ID, e.flow.Label(marker.Stage)))
+		host.Notify(spec.LevelInfo, fmt.Sprintf(NotifyPausedFmt, e.flow.Stages[marker.Stage].Label))
 		return nil
 	}
 	run := e.flow.Run(e.store.RunDir(marker.ID), e.cfg.Files)
-	output, err := run.Load(spec.StageID(e.flow.Name(marker.Stage)))
+	output, err := run.Load(spec.StageID(e.flow.StageName(marker.Stage)))
 	if err != nil {
 		return e.reopenStage(marker, err)
 	}
-	if _, err := run.Advance(spec.StageID(e.flow.Name(marker.Stage)), spec.VerdictAccept); err != nil {
+	if _, err := run.Advance(spec.StageID(e.flow.StageName(marker.Stage)), spec.VerdictAccept); err != nil {
 		return e.reopenStage(marker, err)
 	}
 	if err := e.store.ClearRedo(marker.ID, marker.Stage); err != nil {
@@ -256,9 +256,9 @@ func (e *Engine) transitionLocked(ctx context.Context, marker spec.Marker, auto 
 		if err := e.writeRecovery(ctx, marker.ID, recoveries+1, path, saved); err != nil {
 			return err
 		}
-		e.Emit(EventRecovery, RecoveryData{Stage: e.flow.Name(marker.Stage), Pass: recoveries + 1})
-		host.Notify(spec.LevelInfo, fmt.Sprintf(NotifyRecoveryFmt, e.flow.Stages()[marker.Stage].Label, recoveries+1, e.flow.Stages()[e.flow.Recovery()].Label))
-		step.Stage = e.flow.Recovery()
+		e.Emit(EventRecovery, RecoveryData{Stage: e.flow.StageName(marker.Stage), Pass: recoveries + 1})
+		host.Notify(spec.LevelInfo, fmt.Sprintf(NotifyRecoveryFmt, e.flow.Stages[marker.Stage].Label, recoveries+1, e.flow.Stages[e.flow.RecoveryStage()].Label))
+		step.Stage = e.flow.RecoveryStage()
 		return e.moveOn(ctx, marker, saved, output.Markdown, step, workflow.State{Paused: saved.Paused, Recoveries: recoveries + 1})
 	default:
 		return e.moveOn(ctx, marker, saved, output.Markdown, step, workflow.State{Paused: saved.Paused, Recoveries: recoveries})
@@ -268,9 +268,14 @@ func (e *Engine) transitionLocked(ctx context.Context, marker spec.Marker, auto 
 // moveOn opens the stage of step, with what the run carries over to it.
 func (e *Engine) moveOn(ctx context.Context, marker spec.Marker, saved workflow.State, markdown string, step workflow.Transition, carry workflow.State) error {
 	carry.Trails = recoverTrails(saved.Trails)
-	if err := e.hooks.Carry(ctx, marker, saved, step, markdown, &carry); err != nil {
-		return err
+	if before := e.flow.Prior(step.Stage); step.Kind == workflow.TransitionAdvance && before != marker.Stage {
+		// The stages in between are skipped, and the next one starts from the
+		// handoff of the last of them.
+		if err := e.store.WriteFile(e.store.ArtifactPath(marker.ID, before), []byte(strings.TrimSpace(markdown)+"\n"), 0o600); err != nil {
+			return err
+		}
 	}
+	e.hooks.Carry(ctx, marker, saved, step, &carry)
 	_, err := e.startStage(ctx, spec.Marker{ID: marker.ID, Stage: step.Stage}, carry)
 	return err
 }
@@ -303,7 +308,7 @@ func (e *Engine) transitionLabel(stage int, saved workflow.State, progressed boo
 	case workflow.TransitionAdvance:
 		stage = step.Stage
 	case workflow.TransitionRecover:
-		stage = e.flow.Recovery()
+		stage = e.flow.RecoveryStage()
 	}
-	return e.flow.Stages()[stage].Label
+	return e.flow.Stages[stage].Label
 }

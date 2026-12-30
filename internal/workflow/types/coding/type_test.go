@@ -1,14 +1,12 @@
 package coding_test
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io/fs"
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/execute"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/plan"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/research"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -24,12 +22,12 @@ func TestCodingPromptDescribesWorkflowMCPServer(t *testing.T) {
 	}
 }
 
-func TestContractsServeTheStagePackagesAndWorkerBriefs(t *testing.T) {
+func TestContractsServeTheStagesAndWorkerBriefs(t *testing.T) {
 	tree := coding.Type().Contracts
 	want := map[string]string{
-		"stages/01_research/CONTEXT.md": render(t, research.Contract),
-		"stages/03_plan/CONTEXT.md":     render(t, plan.Contract),
-		"stages/04_execute/CONTEXT.md":  render(t, execute.Contract),
+		"stages/01_research/CONTEXT.md": render(t, workflow.Stages[workflow.StageResearch].Contract),
+		"stages/03_plan/CONTEXT.md":     render(t, workflow.Stages[workflow.StagePlan].Contract),
+		"stages/04_execute/CONTEXT.md":  render(t, workflow.Stages[workflow.StageExecute].Contract),
 	}
 	for name, contract := range want {
 		data, err := fs.ReadFile(tree, name)
@@ -37,7 +35,7 @@ func TestContractsServeTheStagePackagesAndWorkerBriefs(t *testing.T) {
 			t.Fatalf("ReadFile(%q) err = %v", name, err)
 		}
 		if string(data) != contract {
-			t.Fatalf("%s is not the stage package's contract, rendered", name)
+			t.Fatalf("%s is not the stage's contract, rendered", name)
 		}
 	}
 	for _, brief := range []string{"workers/discover.md", "workers/review.md"} {
@@ -67,7 +65,7 @@ func TestPerformanceGuidanceReachesEachCodingRole(t *testing.T) {
 	if !strings.Contains(lead, "permission already granted") || !strings.Contains(lead, "skip a duplicate") {
 		t.Fatal("the coding session should reuse authorization and defer mandatory prompts to the tool")
 	}
-	execution := render(t, execute.Contract)
+	execution := render(t, workflow.Stages[workflow.StageExecute].Contract)
 	for _, want := range []string{"measure", "size", "before/after", "release builds"} {
 		if !strings.Contains(execution, want) {
 			t.Fatalf("execution instructions missing %q", want)

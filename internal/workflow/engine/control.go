@@ -38,7 +38,7 @@ func (e *Engine) workflowControl(ctx context.Context, raw json.RawMessage) (adap
 		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Paused = true }); err != nil {
 			return adapter.ToolResult{}, err
 		}
-		return reply(fmt.Sprintf(ReplyPausingFmt, e.flow.Stages()[marker.Stage].Label), false)
+		return reply(fmt.Sprintf(ReplyPausingFmt, e.flow.Stages[marker.Stage].Label), false)
 	case "resume":
 		saved, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Paused = false })
 		if err != nil {
@@ -65,7 +65,7 @@ func (e *Engine) workflowControl(ctx context.Context, raw json.RawMessage) (adap
 	if !ok {
 		return adapter.ToolResult{}, fmt.Errorf(ErrInvalidStageFmt, *p.Stage)
 	}
-	if problem := workflow.JumpProblem(marker.Stage, target, p.Brief); problem != "" {
+	if problem := workflow.JumpProblem(e.flow, marker.Stage, target, p.Brief); problem != "" {
 		return adapter.ToolResult{}, errors.New(problem)
 	}
 	brief := ""
@@ -77,18 +77,18 @@ func (e *Engine) workflowControl(ctx context.Context, raw json.RawMessage) (adap
 		return adapter.ToolResult{}, err
 	}
 	if record != "" {
-		if _, err := e.store.AppendNote(marker.ID, workflow.RedoNote(target), record); err != nil {
+		if _, err := e.store.AppendNote(marker.ID, workflow.RedoNote(e.flow.Stages[target]), record); err != nil {
 			return adapter.ToolResult{}, err
 		}
 	}
-	e.EmitTransition(true, e.flow.Stages()[target].Label)
+	e.EmitTransition(true, e.flow.Stages[target].Label)
 	e.SetHandoffReady(session)
-	return reply(fmt.Sprintf(ReplySwitchingFmt, e.flow.Stages()[target].Label), true)
+	return reply(fmt.Sprintf(ReplySwitchingFmt, e.flow.Stages[target].Label), true)
 }
 
 // JumpTo has the run move to target when the turn settles.
 func (e *Engine) JumpTo(marker spec.Marker, target int, brief *string) error {
-	if problem := workflow.JumpProblem(marker.Stage, target, brief); problem != "" {
+	if problem := workflow.JumpProblem(e.flow, marker.Stage, target, brief); problem != "" {
 		return errors.New(problem)
 	}
 	text := ""
@@ -103,7 +103,7 @@ func (e *Engine) JumpTo(marker spec.Marker, target int, brief *string) error {
 			return err
 		}
 	} else if text != "" {
-		if _, err := e.store.AppendNote(marker.ID, workflow.RedoNote(target), fmt.Sprintf(RedoNoteFmt, text)); err != nil {
+		if _, err := e.store.AppendNote(marker.ID, workflow.RedoNote(e.flow.Stages[target]), fmt.Sprintf(RedoNoteFmt, text)); err != nil {
 			return err
 		}
 	}
@@ -132,7 +132,7 @@ func (e *Engine) jumpBrief(dir string, target int, brief *string) error {
 		return nil
 	}
 	if err := e.storeBrief(dir, *brief); err != nil {
-		return fmt.Errorf("%w: %s", err, workflow.JumpNeedsBriefText(target))
+		return fmt.Errorf("%w: %s", err, workflow.JumpNeedsBriefText(e.flow.Label(target)))
 	}
 	return nil
 }

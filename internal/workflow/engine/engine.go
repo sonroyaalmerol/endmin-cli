@@ -5,6 +5,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -76,7 +77,7 @@ type Hooks interface {
 	Escalates(stage int, saved workflow.State) bool
 	EscalatedText(saved workflow.State, handoff string) string
 	// Carry changes what the run carries over to the stage step opens.
-	Carry(ctx context.Context, marker spec.Marker, saved workflow.State, step workflow.Transition, markdown string, carry *workflow.State) error
+	Carry(ctx context.Context, marker spec.Marker, saved workflow.State, step workflow.Transition, carry *workflow.State)
 	// Leaving is called before a jump to target. It returns what the target
 	// is told of the stage left.
 	Leaving(ctx context.Context, marker spec.Marker, target int, brief string) string
@@ -121,6 +122,15 @@ func New(cfg Config) *Engine {
 		cfg.Hooks = Plain{}
 	}
 	return &Engine{cfg: cfg, host: cfg.Host, store: cfg.Store, flow: cfg.Flow, hooks: cfg.Hooks}
+}
+
+// workflow is what a run saves as the name of its workflow. Coding runs save
+// none: they were there before the others had stages.
+func (e *Engine) workflow() string {
+	if e.flow == workflow.Coding {
+		return ""
+	}
+	return e.flow.Name
 }
 
 func (e *Engine) models() spec.ModelConfig {
@@ -189,10 +199,6 @@ func (e *Engine) cmdWorkflow(ctx context.Context, args string) error {
 // Tools are the engine's tools, for a session of the stage; -1 for none yet.
 func Tools(def *flow.Definition, stage int) []adapter.ToolSpec {
 	inactive := false
-	outcomes := []string{string(workflow.OutcomeAdvance), string(workflow.OutcomeFast), string(workflow.OutcomeDone), string(workflow.OutcomeBlocked)}
-	if def.Valid(stage) {
-		outcomes = def.Stages()[stage].Schema.OutcomeEnum()
-	}
 	return []adapter.ToolSpec{
 		{
 			Name:          ToolControl,
@@ -206,7 +212,7 @@ func Tools(def *flow.Definition, stage int) []adapter.ToolSpec {
 			Label:         workflow.ToolWorkflowHandoffLabel,
 			Description:   workflow.ToolWorkflowHandoffDesc.Text(),
 			DefaultActive: &inactive,
-			Parameters:    HandoffSchema(outcomes),
+			Parameters:    HandoffSchema(def, stage),
 		},
 	}
 }
@@ -220,13 +226,15 @@ func Commands() []adapter.CommandSpec {
 	}
 }
 
-// HandoffSchema is the parameters of the handoff tool with the outcomes.
-func HandoffSchema(outcomes []string) json.RawMessage {
-	var phrases []string
-	for _, outcome := range outcomes {
-		if phrase, ok := outcomePhrases[outcome]; ok {
-			phrases = append(phrases, outcome+": "+phrase+".")
-		}
+// HandoffSchema is the parameters of the handoff tool in a stage; -1 for any.
+func HandoffSchema(def *flow.Definition, stage int) json.RawMessage {
+	outcomes := flow.Outcomes
+	if def.Valid(stage) {
+		outcomes = def.Stages[stage].Schema.Outcomes
+	}
+	phrases := make([]string, len(outcomes))
+	for i, outcome := range outcomes {
+		phrases[i] = string(outcome) + ": " + cmp.Or(def.Outcomes[outcome], outcomeMeaning[outcome]) + "."
 	}
 	return json.RawMessage(fmt.Sprintf(handoffToolSchema, quoted(outcomes), quoted(strings.Join(phrases, " "))))
 }

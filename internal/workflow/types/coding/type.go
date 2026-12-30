@@ -5,7 +5,8 @@
 // packages under internal/workflow/stages; this package adds what makes the
 // workflow about code: the Engine that drives a session through the stages,
 // its tools and commands, the discovery, implementation, refine and review
-// workers, their briefs in workers/, and the routing prompt in prompt.md.
+// workers and their briefs in workers/. Its stages, their contracts and its
+// routing prompt are the coding manifest in internal/workflow/builtin.
 package coding
 
 import (
@@ -39,9 +40,6 @@ import (
 
 // Name identifies the coding workflow in settings and run state.
 const Name = "coding"
-
-// Title names it to the user.
-const Title = "Coding"
 
 // What the stage engine reports, for the callers of this package.
 const (
@@ -299,12 +297,6 @@ var (
 	ReviewerWorkerName        = workers.ReviewerWorkerName
 )
 
-//go:embed prompt.md
-var routing string
-
-// routingPrompt is the routing system prompt of every coding session.
-var routingPrompt = prompt.New("coding/prompt.md", routing)
-
 //go:embed workers/*.md
 var workerFiles embed.FS
 
@@ -320,7 +312,7 @@ var workerBriefs = func() map[string]*prompt.Source {
 // Contracts is the coding workflow's contract tree: the four stage contracts
 // and its worker briefs, laid out as the run store serves them.
 var Contracts = sync.OnceValue(func() fs.FS {
-	tree, err := workflow.ContractFS(workflow.Stages[:], workerBriefs)
+	tree, err := workflow.ContractFS(workflow.Stages, workerBriefs)
 	if err != nil {
 		panic(err) // every prompt renders: the prompt tests make sure
 	}
@@ -376,12 +368,13 @@ func promptScopes(tempDir string) ([]adapter.PromptScope, error) {
 // Type is the coding workflow as the host sees it: Research, Plan and
 // Execute over a Git repository, run by the Engine.
 func Type() adapter.Type {
+	written := workflow.CodingManifest
 	return adapter.Type{
 		Name:         Name,
-		Lead:         spec.CodingOrchestrator,
-		Title:        Title,
-		Description:  "Changes to software in a Git repository: features, bug fixes, refactors, tests, and reviews or audits of code. Not the configuration of live systems kept in Git, such as GitOps manifests and Helm values: that is ops.",
-		Prompt:       prompt.Join(routingPrompt.Text(), codecheck.Rules.Text(), principles.Rules(principles.ForLeads), prosecheck.WriterRules()),
+		Lead:         written.Role(),
+		Title:        written.Document.Title,
+		Description:  written.Document.Summary,
+		Prompt:       prompt.Join(written.System().Text(), codecheck.Rules.Text(), principles.Rules(principles.ForLeads), prosecheck.WriterRules()),
 		Contracts:    Contracts(),
 		Output:       adapter.RemainingOutput,
 		Entries:      Entries,
@@ -424,10 +417,10 @@ func HandoffSchema(stage int) (json.RawMessage, bool) {
 	if !workflow.ValidStage(stage) {
 		return nil, false
 	}
-	return engine.HandoffSchema(workflow.Stages[stage].Schema.OutcomeEnum()), true
+	return engine.HandoffSchema(workflow.Coding, stage), true
 }
 
-func stageName(stage int) string { return workflow.Coding.Name(stage) }
+func stageName(stage int) string { return workflow.Coding.StageName(stage) }
 
 // Entries are the stages a coding run can start at.
 var Entries = entries()

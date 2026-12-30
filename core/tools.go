@@ -299,7 +299,7 @@ func (h *Host) questionScope() (run string, stage, budget int) {
 	if !ok {
 		return "", -1, 0
 	}
-	return marker.ID, marker.Stage, workflow.QuestionBudget(marker.Stage)
+	return marker.ID, marker.Stage, workflow.Stages[marker.Stage].Questions
 }
 
 func todoTool(h *Host) toolloop.Tool {

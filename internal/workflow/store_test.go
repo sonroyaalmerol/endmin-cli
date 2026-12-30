@@ -100,7 +100,7 @@ func TestGuardrails_Kickoff(t *testing.T) {
 		t.Fatalf("Execute got the recovery notes, which its plan already answers: %v\n%s", err, executing)
 	}
 
-	if _, err := store.AppendNote(id, RedoNote(StagePlan), "- keep it to one flag\n"); err != nil {
+	if _, err := store.AppendNote(id, RedoNote(Stages[StagePlan]), "- keep it to one flag\n"); err != nil {
 		t.Fatal(err)
 	}
 	redoing, err := store.Kickoff(id, StagePlan, nil, working.Input{})
@@ -1053,7 +1053,7 @@ func TestWorkingContextStaysWithinOnePartHoweverMuchTheRunRecorded(t *testing.T)
 	}
 	long := record.String()
 	saveStanding(t, store, standingRun, State{Stage: StageExecute, PassReviewPending: long, PassReviewFiles: strings.Fields(long), Stalled: long}, map[string]string{
-		TaskNote: long, OverridesNote: long, TouchedNote: long, RedoNote(StageExecute): long,
+		TaskNote: long, OverridesNote: long, TouchedNote: long, RedoNote(Stages[StageExecute]): long,
 		planNote(t, store, standingRun): "## Steps\n" + long, standingCheck: "# Checks\n" + strings.Repeat("- fail parser\n", 2000),
 	})
 	got := workingContext(t, store, standingRun, working.Correction{At: time.Unix(1, 0), Text: "the last word"})

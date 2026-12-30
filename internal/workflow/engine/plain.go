@@ -43,8 +43,7 @@ func (Plain) Check(context.Context, *Handoff, adapter.Update) (string, error) { 
 
 func (Plain) Verify(context.Context, *Handoff, adapter.Update) (string, error) { return "", nil }
 
-func (Plain) Carry(context.Context, spec.Marker, workflow.State, workflow.Transition, string, *workflow.State) error {
-	return nil
+func (Plain) Carry(context.Context, spec.Marker, workflow.State, workflow.Transition, *workflow.State) {
 }
 
 func (Plain) Restore(_ context.Context, _ string, saved workflow.State) (workflow.State, error) {

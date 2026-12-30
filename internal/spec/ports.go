@@ -98,9 +98,11 @@ func (c *Current) ModelKey() string {
 }
 
 type Marker struct {
-	ID      string   `json:"id"`
-	Stage   int      `json:"stage"`
-	Primary *Current `json:"primary,omitempty"`
+	ID    string `json:"id"`
+	Stage int    `json:"stage"`
+	// Workflow names the workflow of the run; empty for coding.
+	Workflow string   `json:"workflow,omitempty"`
+	Primary  *Current `json:"primary,omitempty"`
 }
 
 type SendOpts struct {

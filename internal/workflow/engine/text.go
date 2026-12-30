@@ -102,9 +102,10 @@ const (
 	handoffToolSchema = `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":%s,"description":%s}}}`
 )
 
-var outcomePhrases = map[string]string{
-	"advance": "continue to the next stage",
-	"fast":    "Research only: the change is small and concrete; skip Plan and go straight to Execute. Include a ## Plan with files, exact changes and checks",
-	"done":    "the run is complete (Research for audit-only tasks, or Execute after review)",
-	"blocked": "the approach cannot work; record the evidence so a recovery pass can find another safe approach",
+// outcomeMeaning is what the outcomes mean in a workflow that does not say.
+var outcomeMeaning = map[workflow.Outcome]string{
+	workflow.OutcomeAdvance: "continue to the next stage",
+	workflow.OutcomeFast:    "skip ahead, because the work is small and clear",
+	workflow.OutcomeDone:    "the run is complete",
+	workflow.OutcomeBlocked: "the approach cannot work; record the evidence so a recovery pass can find another",
 }

@@ -1,0 +1,34 @@
+document:
+  dsl: 2.0.0
+  name: coding
+  title: Coding
+  summary: "Changes to software in a Git repository: features, bug fixes, refactors, tests, and reviews or audits of code. Not the configuration of live systems kept in Git, such as GitOps manifests and Helm values: that is ops."
+lead: orchestrator-coding
+prompt: prompt.md
+recovery: research
+stages:
+  - name: research
+    contract: research.md
+    starts: "facts are missing: find out what the code does and where the change goes"
+    routes: {advance: plan, fast: execute, done: end, blocked: recover}
+  # Runs save their stage by its number, so a former stage keeps its place.
+  - name: design
+    now: plan
+  - name: plan
+    contract: plan.md
+    starts: "the findings exist: the approach must be chosen or the steps laid out"
+    routes: {advance: execute, blocked: recover}
+    # Enough for the choices that shape a change, too few to make the user
+    # decide what the model can.
+    questions: 8
+  - name: execute
+    artifact: execution.md
+    contract: execute.md
+    starts: "the change is concrete enough to make now"
+    routes: {done: end, blocked: recover}
+    builds: true
+outcomes:
+  advance: continue to the next stage
+  fast: "Research only: the change is small and concrete; skip Plan and go straight to Execute. Include a ## Plan with files, exact changes and checks"
+  done: the run is complete (Research for audit-only tasks, or Execute after review)
+  blocked: the approach cannot work; record the evidence so a recovery pass can find another safe approach

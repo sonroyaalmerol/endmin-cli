@@ -648,7 +648,7 @@ func TestPlanAsksEachQuestionOnceAndNotTooMany(t *testing.T) {
 	if got := ask("  which store keeps the sessions "); !strings.Contains(got, "earlier in this run: B") {
 		t.Fatalf("asked again: %q", got)
 	}
-	budget := workflow.QuestionBudget(workflow.StagePlan)
+	budget := workflow.Stages[workflow.StagePlan].Questions
 	for i := 1; i < budget; i++ {
 		ask(fmt.Sprintf("Question %d?", i))
 	}

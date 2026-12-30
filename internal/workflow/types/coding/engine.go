@@ -176,7 +176,7 @@ func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engi
 		ledger:   failover.NewLedger(nil),
 	}
 	e.Engine = engine.New(engine.Config{
-		Name: Name, Title: Title, Flow: workflow.Coding, Host: host, Store: deps.Store, Files: e.files(),
+		Name: Name, Title: workflow.CodingManifest.Document.Title, Flow: workflow.Coding, Host: host, Store: deps.Store, Files: e.files(),
 		Models: cfg.Models, Memory: cfg.Memory, Tools: StageTools, Events: e.emit, Finish: cfg.Finish, Hooks: safeguards{e: e},
 	})
 	e.discover.treeKey = func(ctx context.Context, runID, diff string) string {
@@ -288,13 +288,12 @@ func (e *Engine) Describe() adapter.Description {
 	if !live {
 		return desc
 	}
-	schema := workflow.Stages[marker.Stage].Schema
 	desc.Tools = slices.Clone(desc.Tools)
 	for i, spec := range desc.Tools {
 		if spec.Name != ToolWorkflowHandoff {
 			continue
 		}
-		desc.Tools[i].Parameters = engine.HandoffSchema(schema.OutcomeEnum())
+		desc.Tools[i].Parameters = engine.HandoffSchema(workflow.Coding, marker.Stage)
 	}
 	return desc
 }

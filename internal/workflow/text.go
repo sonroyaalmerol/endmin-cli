@@ -78,16 +78,16 @@ var (
 	ToolWorkflowHandoffDesc = prompt.New("workflow/tools/handoff", "Save the Markdown handoff for the active workflow stage and choose its outcome. endmin continues automatically: advance opens the next stage, fast (Research only) skips Plan and opens Execute with the handoff's ## Plan, done ends the run (Research audit-only or finished Execute), blocked sends the evidence back to a recovery Research pass.")
 )
 
-func JumpNeedsBriefText(stage int) string {
-	return fmt.Sprintf(JumpNeedsBriefFmt, Stages[stage].Label)
+func JumpNeedsBriefText(label string) string {
+	return fmt.Sprintf(JumpNeedsBriefFmt, label)
 }
 
-func StatusStage(id string, stage int) string {
-	return fmt.Sprintf(StatusStageFmt, id, Stages[stage].Label)
+func StatusStage(id, label string) string {
+	return fmt.Sprintf(StatusStageFmt, id, label)
 }
 
-func StatusPausedAfter(id string, stage int) string {
-	return fmt.Sprintf(StatusPausedAfterFmt, id, Stages[stage].Label)
+func StatusPausedAfter(id, label string) string {
+	return fmt.Sprintf(StatusPausedAfterFmt, id, label)
 }
 
 func StatusComplete(id string) string {
@@ -102,19 +102,19 @@ func StatusClosed(id string) string {
 	return fmt.Sprintf(StatusClosedFmt, id)
 }
 
-func RepairText(stage int, path string) string {
-	schema := Stages[stage].Schema
+func RepairText(stage StageSpec, path string) string {
+	schema := stage.Schema
 	return fmt.Sprintf(
 		HandoffRepairFmt,
-		Stages[stage].Label,
+		stage.Label,
 		path,
 		strings.Join(schema.Headings, ", "),
 		strings.Join(schema.OutcomeEnum(), ", "),
 	)
 }
 
-func EndedWithoutHandoffText(stage int) string {
-	return fmt.Sprintf(EndedWithoutHandoffFmt, Stages[stage].Label)
+func EndedWithoutHandoffText(label string) string {
+	return fmt.Sprintf(EndedWithoutHandoffFmt, label)
 }
 
 const (

@@ -70,7 +70,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 	}
 	refused := func(problem string) {
 		first, _, _ := strings.Cut(problem, "\n")
-		e.Emit(EventOutputRejected, OutputRejectedData{Stage: e.flow.Name(marker.Stage), Violations: []string{base.Clip(first, refusedDetailRunes)}})
+		e.Emit(EventOutputRejected, OutputRejectedData{Stage: e.flow.StageName(marker.Stage), Violations: []string{base.Clip(first, refusedDetailRunes)}})
 	}
 	h := &Handoff{Marker: marker, Outcome: outcome, Markdown: p.Markdown, Saved: saved}
 	problem, err := e.hooks.Check(ctx, h, onUpdate)
@@ -84,7 +84,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 		}
 		return adapter.ToolResult{Text: problem, IsError: true}, nil
 	}
-	violations := e.flow.Stages()[marker.Stage].Schema.Validate(e.output(h))
+	violations := e.flow.Stages[marker.Stage].Schema.Validate(e.output(h))
 	if len(violations) == 0 {
 		if violations, err = e.hooks.Gate(ctx, h); err != nil {
 			return adapter.ToolResult{}, err
@@ -106,7 +106,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 		}
 	}
 	if len(violations) > 0 {
-		e.Emit(EventOutputRejected, OutputRejectedData{Stage: e.flow.Name(marker.Stage), Violations: Details(violations)})
+		e.Emit(EventOutputRejected, OutputRejectedData{Stage: e.flow.StageName(marker.Stage), Violations: Details(violations)})
 		text := e.rejectionText(marker, violations, outcome)
 		if e.refusedBefore(ctx, marker, text) {
 			return adapter.ToolResult{}, ErrHandoffBudget
@@ -125,12 +125,12 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 	}); err != nil {
 		return adapter.ToolResult{}, err
 	}
-	e.Emit(EventOutputAccepted, OutputAcceptedData{Stage: e.flow.Name(marker.Stage), Path: path, Outcome: string(outcome), Markdown: strings.TrimSpace(h.Markdown)})
+	e.Emit(EventOutputAccepted, OutputAcceptedData{Stage: e.flow.StageName(marker.Stage), Path: path, Outcome: string(outcome), Markdown: strings.TrimSpace(h.Markdown)})
 	h.Saved.Outcome = outcome
 	e.EmitTransition(true, e.transitionLabel(marker.Stage, h.Saved, e.recoveryProgressed(ctx, marker, h.Saved)))
 	e.hooks.Accepted(h)
 	e.SetHandoffReady(host.SessionID())
-	note := e.flow.Stages()[marker.Stage].Schema.Over(h.Markdown)
+	note := e.flow.Stages[marker.Stage].Schema.Over(h.Markdown)
 	reply := strings.TrimSpace(note + "\n" + h.Note)
 	e.mu.Lock()
 	e.overNote = note
@@ -139,7 +139,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 }
 
 func (e *Engine) output(h *Handoff) spec.StageOutput {
-	return spec.StageOutput{Stage: spec.StageID(e.flow.Name(h.Marker.Stage)), Outcome: h.Outcome, Markdown: h.Markdown}
+	return spec.StageOutput{Stage: spec.StageID(e.flow.StageName(h.Marker.Stage)), Outcome: h.Outcome, Markdown: h.Markdown}
 }
 
 func (e *Engine) handoffPath(marker spec.Marker) string {
@@ -158,7 +158,7 @@ func (e *Engine) refusedBefore(ctx context.Context, marker spec.Marker, problem 
 }
 
 func (e *Engine) rejectionText(marker spec.Marker, violations []spec.Violation, outcome workflow.Outcome) string {
-	schema := e.flow.Stages()[marker.Stage].Schema
+	schema := e.flow.Stages[marker.Stage].Schema
 	headings := slices.Clone(schema.Headings)
 	for _, heading := range schema.OutcomeHeadings[spec.Outcome(outcome)] {
 		if !slices.Contains(headings, heading) {
@@ -179,7 +179,7 @@ func (e *Engine) rejectionText(marker spec.Marker, violations []spec.Violation, 
 }
 
 func (e *Engine) repairText(marker spec.Marker) string {
-	return workflow.RepairText(marker.Stage, e.handoffPath(marker))
+	return workflow.RepairText(e.flow.Stages[marker.Stage], e.handoffPath(marker))
 }
 
 func (e *Engine) repairCount(marker spec.Marker, attempt int) int {
@@ -257,7 +257,7 @@ func (e *Engine) ReviseStage(marker spec.Marker, reason string) error {
 	if err != nil {
 		return err
 	}
-	if err := e.appendOverride(marker.ID, fmt.Sprintf(workflow.ReviseLabelFmt, e.flow.Stages()[marker.Stage].Label), saved.Attempt, reason); err != nil {
+	if err := e.appendOverride(marker.ID, fmt.Sprintf(workflow.ReviseLabelFmt, e.flow.Stages[marker.Stage].Label), saved.Attempt, reason); err != nil {
 		return err
 	}
 	e.host.SendUserMessage(e.reviseText(marker, reason), spec.SendOpts{})
@@ -266,7 +266,7 @@ func (e *Engine) ReviseStage(marker spec.Marker, reason string) error {
 
 func (e *Engine) reviseText(marker spec.Marker, reason string) string {
 	parts := []string{
-		fmt.Sprintf(workflow.ReviseHeadFmt, e.flow.Stages()[marker.Stage].Label, reason),
+		fmt.Sprintf(workflow.ReviseHeadFmt, e.flow.Stages[marker.Stage].Label, reason),
 		e.repairText(marker),
 	}
 	return strings.Join(parts, "\n\n")

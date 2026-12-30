@@ -29,7 +29,7 @@ func (e *Engine) Suspend(_ context.Context, call adapter.Call) (string, error) {
 	}); err != nil {
 		return "", err
 	}
-	e.host.Notify(spec.LevelInfo, fmt.Sprintf(notifyWaitingFmt, e.flow.Stages()[marker.Stage].Label, marker.ID, call.Workflow))
+	e.host.Notify(spec.LevelInfo, fmt.Sprintf(notifyWaitingFmt, e.flow.Stages[marker.Stage].Label, marker.ID, call.Workflow))
 	return "", nil
 }
 
@@ -41,7 +41,7 @@ func (e *Engine) Resume(ctx context.Context, ret adapter.Return) error {
 	if saved.Completed || saved.Cancelled || !e.flow.Valid(saved.Stage) {
 		return fmt.Errorf(errRunOverFmt, ret.RunID)
 	}
-	label := e.flow.Stages()[saved.Stage].Label
+	label := e.flow.Stages[saved.Stage].Label
 	if result := ret.ResultText(); result != "" && ret.Call != nil {
 		why := strings.TrimSpace(ret.Call.Why)
 		if why == "" {
@@ -136,7 +136,7 @@ func (e *Engine) OnResume(ctx context.Context, ev adapter.ResumeEvent) bool {
 	same := ev.Reattached && saved.SessionID == e.host.SessionID()
 	moving := saved.Outcome != "" || e.pendingJump(saved)
 	if !same && !moving {
-		e.host.Notify(spec.LevelInfo, fmt.Sprintf(NotifyResumeRestartFmt, e.flow.Stages()[m2.Stage].Label, m2.ID))
+		e.host.Notify(spec.LevelInfo, fmt.Sprintf(NotifyResumeRestartFmt, e.flow.Stages[m2.Stage].Label, m2.ID))
 		// There is no live session to inherit from. The saved model may
 		// have been a temporary fallback. NewSession already applies the
 		// current pool and any explicit pin.
@@ -154,7 +154,7 @@ func (e *Engine) OnResume(ctx context.Context, ev adapter.ResumeEvent) bool {
 			e.host.AppendEntry(workflow.MarkerType, m2)
 		}
 		if saved.Paused && !e.pendingJump(saved) {
-			e.host.SetStatus(workflow.StatusKey, workflow.StatusPausedAfter(m2.ID, m2.Stage))
+			e.host.SetStatus(workflow.StatusKey, workflow.StatusPausedAfter(m2.ID, e.flow.Label(m2.Stage)))
 			return false
 		}
 		e.transition(ctx, m2, true)

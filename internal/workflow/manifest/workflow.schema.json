@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endmin.dev/schemas/workflow-v2.json",
+  "title": "Endmin workflow v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["document", "prompt"],
+  "properties": {
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dsl", "name", "summary"],
+      "properties": {
+        "dsl": { "const": "2.0.0" },
+        "name": { "$ref": "#/$defs/name" },
+        "version": { "type": "string" },
+        "title": { "type": "string" },
+        "summary": { "type": "string", "minLength": 1 }
+      }
+    },
+    "lead": { "type": "string" },
+    "prompt": { "type": "string", "minLength": 1 },
+    "recovery": { "$ref": "#/$defs/name" },
+    "stages": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/stage" } },
+    "outcomes": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/outcome" },
+      "additionalProperties": { "type": "string" }
+    },
+    "tools": { "$ref": "#/$defs/names" }
+  },
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9]*([_-][a-z0-9]+)*$" },
+    "names": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "outcome": { "enum": ["advance", "fast", "done", "blocked"] },
+    "stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "label": { "type": "string" },
+        "artifact": { "type": "string", "pattern": "^[^/\\\\]+\\.md$" },
+        "contract": { "type": "string", "minLength": 1 },
+        "starts": { "type": "string" },
+        "routes": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/outcome" },
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        },
+        "handoff": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "headings": { "$ref": "#/$defs/names" },
+            "with": {
+              "type": "object",
+              "propertyNames": { "$ref": "#/$defs/outcome" },
+              "additionalProperties": { "$ref": "#/$defs/names" }
+            }
+          }
+        },
+        "questions": { "type": "integer", "minimum": 0 },
+        "tools": { "$ref": "#/$defs/names" },
+        "builds": { "type": "boolean" },
+        "now": { "$ref": "#/$defs/name" }
+      }
+    }
+  }
+}

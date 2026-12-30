@@ -112,10 +112,10 @@ func (e *Engine) releaseStage(marker spec.Marker) {
 
 func (e *Engine) activateStage(marker spec.Marker) {
 	host := e.host
-	host.SetStatus(workflow.StatusKey, workflow.StatusStage(marker.ID, marker.Stage))
+	host.SetStatus(workflow.StatusKey, workflow.StatusStage(marker.ID, e.flow.Label(marker.Stage)))
 	active := host.Active()
 	wanted := e.cfg.Tools(marker.Stage)
-	if e.flow.Stages()[marker.Stage].AllTools {
+	if e.flow.Stages[marker.Stage].Builds {
 		e.mu.Lock()
 		base := e.baseTools
 		e.mu.Unlock()
@@ -163,7 +163,7 @@ func (e *Engine) openStage(ctx context.Context, marker spec.Marker, carry workfl
 		// stage session picks one as any first session does.
 		primary = nil
 	}
-	data, err := json.Marshal(spec.Marker{ID: marker.ID, Stage: marker.Stage, Primary: primary})
+	data, err := json.Marshal(spec.Marker{ID: marker.ID, Stage: marker.Stage, Workflow: e.workflow(), Primary: primary})
 	if err != nil {
 		return false, err
 	}
@@ -182,7 +182,7 @@ func (e *Engine) openStage(ctx context.Context, marker spec.Marker, carry workfl
 			if err != nil {
 				return err
 			}
-			carry.SessionID, carry.Stage, carry.Attempt = sessionID, marker.Stage, attempt
+			carry.SessionID, carry.Stage, carry.Attempt, carry.Workflow = sessionID, marker.Stage, attempt, e.workflow()
 			return e.store.SaveState(marker.ID, carry)
 		},
 		Send: &spec.SendSpec{Text: BeginCommand, Opts: spec.SendOpts{ExpandTemplates: true}},

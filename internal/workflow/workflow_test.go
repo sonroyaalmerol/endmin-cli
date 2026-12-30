@@ -47,23 +47,23 @@ func TestGuardrails_StagesAndJumpProblem(t *testing.T) {
 		t.Fatalf("stages = %v, want %v", Coding.Names(), wantStages)
 	}
 
-	if got := JumpProblem(2, 2, new("x")); !strings.Contains(got, "current stage") || got != ErrJumpCurrentStage {
+	if got := JumpProblem(Coding, 2, 2, new("x")); !strings.Contains(got, "current stage") || got != ErrJumpCurrentStage {
 		t.Fatalf("JumpProblem(2, 2, x) = %q, want %q", got, ErrJumpCurrentStage)
 	}
 	wantSkip := "Skipping ahead needs a brief: write what Execute should rely on (findings, decisions, the plan) so it replaces the skipped handoffs."
-	if got := JumpProblem(0, 3, nil); !strings.Contains(got, "needs a brief") || got != wantSkip {
+	if got := JumpProblem(Coding, 0, 3, nil); !strings.Contains(got, "needs a brief") || got != wantSkip {
 		t.Fatalf("JumpProblem(0, 3, nil) = %q, want %q", got, wantSkip)
 	}
-	if got := JumpProblem(0, 3, new("  ")); !strings.Contains(got, "needs a brief") || got != wantSkip {
+	if got := JumpProblem(Coding, 0, 3, new("  ")); !strings.Contains(got, "needs a brief") || got != wantSkip {
 		t.Fatalf("JumpProblem(0, 3, blank) = %q, want %q", got, wantSkip)
 	}
-	if got := JumpProblem(0, 3, new("Change retry to 45")); got != "" {
+	if got := JumpProblem(Coding, 0, 3, new("Change retry to 45")); got != "" {
 		t.Fatalf("JumpProblem(0, 3, brief) = %q, want empty", got)
 	}
-	if got := JumpProblem(3, 2, nil); got != "" {
+	if got := JumpProblem(Coding, 3, 2, nil); got != "" {
 		t.Fatalf("JumpProblem(3, 2, nil) = %q, want empty", got)
 	}
-	if got := JumpProblem(2, 0, new("redo with ownership focus")); got != "" {
+	if got := JumpProblem(Coding, 2, 0, new("redo with ownership focus")); got != "" {
 		t.Fatalf("JumpProblem(2, 0, brief) = %q, want empty", got)
 	}
 }
@@ -647,7 +647,7 @@ func init() {
 		if stage.Contract == nil {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join("stages", stage.Name, "CONTEXT.md"))
+		raw, err := os.ReadFile(filepath.Join("builtin", "coding", stage.Name+".md"))
 		if err != nil {
 			panic(err)
 		}
@@ -661,7 +661,7 @@ func init() {
 // to the store.
 func testContracts(t testing.TB) fs.FS {
 	t.Helper()
-	tree, err := ContractFS(Stages[:], testWorkers)
+	tree, err := ContractFS(Stages, testWorkers)
 	if err != nil {
 		t.Fatalf("ContractFS err = %v", err)
 	}
@@ -778,7 +778,7 @@ func TestOpenUpgradesStockBriefsAndKeepsEditedOnes(t *testing.T) {
 			if err := store.Close(); err != nil {
 				t.Fatalf("Close err = %v", err)
 			}
-			tree, err := ContractFS(Stages[:], upgraded)
+			tree, err := ContractFS(Stages, upgraded)
 			if err != nil {
 				t.Fatalf("ContractFS err = %v", err)
 			}

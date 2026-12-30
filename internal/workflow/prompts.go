@@ -25,7 +25,7 @@ const (
 func init() {
 	prompt.Tools(AskUserTool, TodoTool, ReadMoreTool, ContextInspectTool)
 	prompt.Value("CommitLines", CommitLines)
-	prompt.Value("PlanQuestions", planQuestions)
+	prompt.Value("PlanQuestions", Stages[StagePlan].Questions)
 	prompt.Value("AskOptionsMin", askOptionsMin)
 	prompt.Value("AskOptionsMax", askOptionsMax)
 	prompt.Value("HandoffKiB", spec.DefaultOutputMaxBytes/1024)

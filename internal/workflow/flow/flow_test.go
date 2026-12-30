@@ -26,8 +26,17 @@ func testStages() []Stage {
 	}
 }
 
+func must(t *testing.T, recovery string, stages []Stage) *Definition {
+	t.Helper()
+	d, err := New(Definition{Recovery: recovery, Stages: stages})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
 func TestAFormerStageKeepsItsPlaceAndItsWorkGoesToAnother(t *testing.T) {
-	d := Must("research", testStages()...)
+	d := must(t, "research", testStages())
 	if got := d.Names(); !slices.Equal(got, []string{"research", "plan", "execute"}) {
 		t.Fatalf("Names() = %v, want the stages a run goes through", got)
 	}
@@ -40,13 +49,13 @@ func TestAFormerStageKeepsItsPlaceAndItsWorkGoesToAnother(t *testing.T) {
 	if n, ok := d.Index("nope"); ok || n != -1 {
 		t.Fatalf("Index(nope) = %d %t, want none", n, ok)
 	}
-	if got := d.Stages()[3].Folder; got != "04_execute" {
+	if got := d.Stages[3].Folder; got != "04_execute" {
 		t.Fatalf("folder = %q, want its place counted with the former stage", got)
 	}
 }
 
 func TestRoutesSayWhatComesNextAndWhatCameBefore(t *testing.T) {
-	d := Must("research", testStages()...)
+	d := must(t, "research", testStages())
 	for _, tc := range []struct {
 		stage   int
 		outcome spec.Outcome
@@ -88,14 +97,16 @@ func TestNewRefusesADefinitionThatDoesNotHoldTogether(t *testing.T) {
 		{"twice", "research", func(s []Stage) { s[3].Name = "plan" }, "two stages"},
 		{"former", "research", func(s []Stage) { s[1].Now = "nope" }, `done by "nope"`},
 		{"contract", "research", func(s []Stage) { s[2].Contract = nil }, "no contract"},
-		{"schema", "research", func(s []Stage) { s[2].Name, s[1].Now, s[0].Routes[spec.OutcomeAdvance] = "other", "other", "other" }, "no handoff schema"},
+		{"schema", "research", func(s []Stage) { s[2].Name, s[1].Now, s[0].Routes[spec.OutcomeAdvance] = "other", "other", "other" }, "no headings"},
 		{"target", "research", func(s []Stage) { s[2].Routes[spec.OutcomeAdvance] = "draft" }, `leads to "draft"`},
 		{"missing", "research", func(s []Stage) { delete(s[2].Routes, spec.OutcomeBlocked) }, "leads nowhere"},
+		{"unknown", "research", func(s []Stage) { s[2].Routes["maybe"] = End }, `"maybe" is not an outcome`},
+		{"unreachable", "research", func(s []Stage) { s[0].Routes[spec.OutcomeAdvance] = "execute" }, "no stage advances to it"},
 		{"extra", "research", func(s []Stage) { s[2].Routes[spec.OutcomeDone] = End }, "not in its handoff schema"},
 	} {
 		stages := testStages()
 		tc.change(stages)
-		if _, err := New(tc.recovery, stages...); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := New(Definition{Recovery: tc.recovery, Stages: stages}); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want it to hold %q", tc.name, err, tc.want)
 		}
 	}

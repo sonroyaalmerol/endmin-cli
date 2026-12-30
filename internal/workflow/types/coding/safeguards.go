@@ -192,7 +192,7 @@ func (s safeguards) EscalatedText(saved workflow.State, handoff string) string {
 	return fmt.Sprintf(NotifyNoImplementerFmt, handoff)
 }
 
-func (s safeguards) Carry(ctx context.Context, marker spec.Marker, saved workflow.State, step workflow.Transition, markdown string, carry *workflow.State) error {
+func (s safeguards) Carry(ctx context.Context, marker spec.Marker, saved workflow.State, step workflow.Transition, carry *workflow.State) {
 	e := s.e
 	switch step.Kind {
 	case workflow.TransitionJump:
@@ -201,10 +201,7 @@ func (s safeguards) Carry(ctx context.Context, marker spec.Marker, saved workflo
 		carry.NoFast = saved.NoFast || (saved.Fast && saved.FastTripped)
 	case workflow.TransitionAdvance:
 		if marker.Stage != workflow.StageResearch || saved.Outcome != workflow.OutcomeFast || step.Stage != workflow.StageExecute {
-			return nil
-		}
-		if err := e.store.WriteFile(e.store.ArtifactPath(marker.ID, workflow.StagePlan), []byte(strings.TrimSpace(markdown)+"\n"), 0o600); err != nil {
-			return err
+			return
 		}
 		carry.Fast = true
 		if tuned, samples := e.fast.TunedConfig(); samples > 0 {
@@ -216,7 +213,6 @@ func (s safeguards) Carry(ctx context.Context, marker spec.Marker, saved workflo
 		}
 		e.fast.CaptureBaseline(ctx, marker.ID)
 	}
-	return nil
 }
 
 func (s safeguards) Leaving(ctx context.Context, marker spec.Marker, target int, brief string) string {

@@ -44,8 +44,9 @@ func toolNames(desc adapter.Description) []string {
 
 func TestScriptGuidanceReachesCodingRolesWithScripts(t *testing.T) {
 	guide := implement.ScriptGuidance.Text().String()
-	for _, src := range []*prompt.Source{routingPrompt, ImplementerSystemPrompt, ScoutSystemPrompt, ReviewerSystemPrompt} {
-		want := src == routingPrompt || src == ImplementerSystemPrompt
+	routing := workflow.CodingManifest.System()
+	for _, src := range []*prompt.Source{routing, ImplementerSystemPrompt, ScoutSystemPrompt, ReviewerSystemPrompt} {
+		want := src == routing || src == ImplementerSystemPrompt
 		if got := strings.Count(src.Text().String(), guide); (want && got != 1) || (!want && got != 0) {
 			t.Errorf("%s includes script guidance %d times", src.Name(), got)
 		}
