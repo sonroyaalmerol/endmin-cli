@@ -124,25 +124,12 @@ func (k *Key) Seal(dst, plaintext []byte) ([]byte, error) {
 
 // OpenInPlace checks IV || ciphertext || MAC and decrypts it where it is;
 // the plaintext shares sealed's memory.
-func (k *Key) OpenInPlace(sealed []byte) ([]byte, error) {
-	if len(sealed) < Overhead {
-		return nil, errors.New("the data is too short to be encrypted")
-	}
-	nonce, data, tag := sealed[:ivSize], sealed[ivSize:len(sealed)-macSize], sealed[len(sealed)-macSize:]
-	want := k.mac(nonce, data)
-	if !hmacEqual(want[:], tag) {
-		return nil, errAuth
-	}
-	block, _, err := k.ciphers()
-	if err != nil {
-		return nil, err
-	}
-	cipher.NewCTR(block, nonce).XORKeyStream(data, data)
-	return data, nil
-}
+func (k *Key) OpenInPlace(sealed []byte) ([]byte, error) { return k.open(sealed, true) }
 
 // Open checks and decrypts IV || ciphertext || MAC.
-func (k *Key) Open(sealed []byte) ([]byte, error) {
+func (k *Key) Open(sealed []byte) ([]byte, error) { return k.open(sealed, false) }
+
+func (k *Key) open(sealed []byte, inPlace bool) ([]byte, error) {
 	if len(sealed) < Overhead {
 		return nil, errors.New("the data is too short to be encrypted")
 	}
@@ -155,7 +142,10 @@ func (k *Key) Open(sealed []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	plain := make([]byte, len(data))
+	plain := data
+	if !inPlace {
+		plain = make([]byte, len(data))
+	}
 	cipher.NewCTR(block, nonce).XORKeyStream(plain, data)
 	return plain, nil
 }

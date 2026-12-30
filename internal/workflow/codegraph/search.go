@@ -254,32 +254,14 @@ func (g *Graph) Impact(files, syms []string) ImpactResult {
 }
 
 func (g *Graph) DiffImpact(unifiedDiff string) ImpactResult {
-	var ranges []diffRange
-	file := ""
-	for line := range strings.SplitSeq(unifiedDiff, "\n") {
-		switch {
-		case strings.HasPrefix(line, "+++ b/"):
-			file = strings.TrimRight(strings.TrimPrefix(line, "+++ b/"), whitespaceChars)
-		case strings.HasPrefix(line, "+++ /dev/null"):
-			file = ""
-		case strings.HasPrefix(line, "@@ "):
-			if file == "" {
-				continue
-			}
-			start, end, ok := hunkRange(line)
-			if !ok {
-				continue
-			}
-			ranges = append(ranges, diffRange{file: file, start: start, end: end})
-		}
-	}
+	ranges := DiffRanges(unifiedDiff)
 	if len(ranges) == 0 {
 		return ImpactResult{}
 	}
 	var syms []string
 	seen := map[string]bool{}
 	for _, r := range ranges {
-		for _, decl := range g.declsInRange(r.file, r.start, r.end) {
+		for _, decl := range g.declsInRange(r.File, r.Start, r.End) {
 			if seen[decl.ID] {
 				continue
 			}
@@ -293,12 +275,30 @@ func (g *Graph) DiffImpact(unifiedDiff string) ImpactResult {
 	return g.Impact(nil, syms)
 }
 
-const whitespaceChars = " \t\n\v\f\r"
+// DiffRange is the lines Start to End of File, as they are after a change.
+type DiffRange struct {
+	File       string
+	Start, End int
+}
 
-type diffRange struct {
-	file  string
-	start int
-	end   int
+// DiffRanges are the places a unified diff changes, one for each hunk. A hunk
+// that only removes lines counts as the line it is at.
+func DiffRanges(unifiedDiff string) []DiffRange {
+	var ranges []DiffRange
+	file := ""
+	for line := range strings.SplitSeq(unifiedDiff, "\n") {
+		switch {
+		case strings.HasPrefix(line, "+++ b/"):
+			file = strings.TrimSpace(strings.TrimPrefix(line, "+++ b/"))
+		case strings.HasPrefix(line, "+++ /dev/null"):
+			file = ""
+		case strings.HasPrefix(line, "@@ ") && file != "":
+			if start, end, ok := hunkRange(line); ok {
+				ranges = append(ranges, DiffRange{File: file, Start: start, End: end})
+			}
+		}
+	}
+	return ranges
 }
 
 func hunkRange(line string) (int, int, bool) {

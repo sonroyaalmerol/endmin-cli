@@ -47,10 +47,8 @@ type Library struct {
 	client *http.Client
 
 	mu          sync.Mutex
-	index       *Index
-	indexAt     time.Time // the time of the file it was read from
-	errata      Errata
-	errataAt    time.Time
+	index       parsed[*Index]
+	errata      parsed[Errata]
 	documents   map[int]*Document
 	recent      []int // of documents, the last used last
 	downloading sync.Mutex
@@ -67,40 +65,38 @@ func NewLibrary(dir, site string) *Library {
 
 // Index is the RFC index.
 func (l *Library) Index(ctx context.Context) (*Index, error) {
-	path, at, err := l.file(ctx, "rfc-index.xml", "/rfc-index.xml", fresh)
-	if err != nil {
-		return nil, err
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.index != nil && l.indexAt.Equal(at) {
-		return l.index, nil
-	}
-	index, err := readFile(path, ParseIndex)
-	if err != nil {
-		return nil, err
-	}
-	l.index, l.indexAt = index, at
-	return index, nil
+	return kept(ctx, l, &l.index, "rfc-index.xml", "/rfc-index.xml", ParseIndex)
 }
 
 // Errata are the errata of every RFC.
 func (l *Library) Errata(ctx context.Context) (Errata, error) {
-	path, at, err := l.file(ctx, "errata.json", "/api/v1/errata.json", fresh)
+	return kept(ctx, l, &l.errata, "errata.json", "/api/v1/errata.json", ParseErrata)
+}
+
+// parsed is what was read from a file that had the time at.
+type parsed[T any] struct {
+	value T
+	at    time.Time
+}
+
+// kept is a list of the RFC Editor, parsed again only when its file is newer.
+func kept[T any](ctx context.Context, l *Library, have *parsed[T], name, url string, parse func(io.Reader) (T, error)) (T, error) {
+	var none T
+	path, at, err := l.file(ctx, name, url, fresh)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.errata != nil && l.errataAt.Equal(at) {
-		return l.errata, nil
+	if !have.at.IsZero() && have.at.Equal(at) {
+		return have.value, nil
 	}
-	errata, err := readFile(path, ParseErrata)
+	value, err := readFile(path, parse)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
-	l.errata, l.errataAt = errata, at
-	return errata, nil
+	*have = parsed[T]{value, at}
+	return value, nil
 }
 
 // Document is the text of RFC n, read.

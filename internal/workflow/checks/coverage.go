@@ -243,59 +243,15 @@ func coverageFile(root, module, file string) string {
 
 func changedLines(diff string) map[string]map[int]bool {
 	out := map[string]map[int]bool{}
-	file := ""
-	for line := range strings.SplitSeq(diff, "\n") {
-		switch {
-		case strings.HasPrefix(line, "+++ b/"):
-			file = strings.TrimSpace(strings.TrimPrefix(line, "+++ b/"))
-		case strings.HasPrefix(line, "+++ /dev/null"):
-			file = ""
-		case strings.HasPrefix(line, "@@ "):
-			if file == "" {
-				continue
-			}
-			start, count, ok := coverageHunk(line)
-			if !ok {
-				continue
-			}
-			if out[file] == nil {
-				out[file] = map[int]bool{}
-			}
-			end := start + count - 1
-			if count == 0 {
-				end = start
-			}
-			for changed := start; changed <= end; changed++ {
-				out[file][changed] = true
-			}
+	for _, r := range codegraph.DiffRanges(diff) {
+		if out[r.File] == nil {
+			out[r.File] = map[int]bool{}
+		}
+		for line := r.Start; line <= r.End; line++ {
+			out[r.File][line] = true
 		}
 	}
 	return out
-}
-
-func coverageHunk(line string) (int, int, bool) {
-	_, after, ok := strings.Cut(line, "+")
-	if !ok {
-		return 0, 0, false
-	}
-	rest := after
-	if space := strings.IndexByte(rest, ' '); space >= 0 {
-		rest = rest[:space]
-	}
-	count := 1
-	if comma := strings.IndexByte(rest, ','); comma >= 0 {
-		parsed, err := strconv.Atoi(rest[comma+1:])
-		if err != nil {
-			return 0, 0, false
-		}
-		count = parsed
-		rest = rest[:comma]
-	}
-	start, err := strconv.Atoi(rest)
-	if err != nil {
-		return 0, 0, false
-	}
-	return start, count, true
 }
 
 func formatCoverageLines(lines map[string]map[int]bool) []string {
@@ -347,8 +303,6 @@ func uncoveredDecls(graph *codegraph.Graph, uncovered map[string]map[int]bool) [
 }
 
 const (
-	DeltaNew       = "new"
-	DeltaExisting  = "pre-existing"
 	rerunCap       = 8
 	rerunTimeoutMS = 300000
 )
