@@ -627,6 +627,37 @@ func TestStartRunCarriesImages(t *testing.T) {
 	}
 }
 
+type taskBackend struct {
+	forwardBackend
+	tasks chan core.Task
+}
+
+func (b taskBackend) StartRun(_ context.Context, task core.Task) (rpc.Run, error) {
+	b.tasks <- task
+	return b.run, nil
+}
+
+func TestStartRunPinsTheModelItNames(t *testing.T) {
+	cases := map[string]struct{ named, flag, want string }{
+		"named":          {named: "zai/named", want: "zai/named"},
+		"named and flag": {named: "zai/named", flag: "zai/flag", want: "zai/named"},
+		"flag":           {flag: "zai/flag", want: "zai/flag"},
+		"neither":        {},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			backend := taskBackend{forwardBackend{run: &forwardRun{id: "run-1", sub: newForwardStream()}}, make(chan core.Task, 1)}
+			in := strings.NewReader(fmt.Sprintf(`{"type":"start_run","message":"go","model":%q}`, tc.named) + "\n")
+			if err := rpc.ServeOn(t.Context(), in, io.Discard, backend, rpc.Options{Model: tc.flag}); err != nil {
+				t.Fatal(err)
+			}
+			if task := <-backend.tasks; task.Model != tc.want || task.Pin != tc.want {
+				t.Fatalf("model %q, pin %q; want both %q", task.Model, task.Pin, tc.want)
+			}
+		})
+	}
+}
+
 type forwardBackend struct {
 	run *forwardRun
 }

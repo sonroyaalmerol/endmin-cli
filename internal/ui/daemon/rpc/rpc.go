@@ -4,6 +4,7 @@ package rpc
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -654,18 +655,13 @@ func (s *Server) startRun(cmd command) {
 		s.respondError(cmd, core.ErrEmptyTask)
 		return
 	}
-	model := strings.TrimSpace(cmd.Model)
-	pin := ""
-	if model == "" && s.model != "" {
-		model = s.model
-		pin = s.model
-	}
+	model := cmp.Or(strings.TrimSpace(cmd.Model), s.model)
 	run, err := s.core.StartRun(s.ctx, core.Task{
 		Text:         text,
 		Cwd:          cmd.Cwd,
 		AddDirs:      cmd.AddDirs,
 		Model:        model,
-		Pin:          pin,
+		Pin:          model,
 		Effort:       cmd.Effort,
 		WorkflowType: cmd.WorkflowType,
 		Interactive:  cmd.Interactive,
