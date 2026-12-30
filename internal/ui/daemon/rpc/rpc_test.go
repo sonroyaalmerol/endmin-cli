@@ -309,7 +309,7 @@ func TestScriptedRun(t *testing.T) {
 		reason, _ := data["stopReason"].(string)
 		return reason == string(acp.StopCancelled)
 	})
-	must.Equal(t, turnEnd["runId"], runID)
+	must.Equal(t, turnEnd["runId"], any(runID))
 
 	h.send(map[string]any{"id": "6", "type": "shutdown"})
 	shutdown := h.wait(5*time.Second, "the shutdown response", response("shutdown"))
