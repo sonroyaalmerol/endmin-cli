@@ -2,17 +2,19 @@ package stream_test
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
 	"io"
 	"io/fs"
 	"math"
 	"math/rand/v2"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/stream"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 )
 
 var subject = stream.ID{Family: "test", Key: "a"}
@@ -65,27 +67,37 @@ func read(t *testing.T, log *stream.Log, size int64) []byte {
 	return data
 }
 
-func segmentFiles(t *testing.T, dir string) []string {
+func exec(t *testing.T, dir, query string) (count int) {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(dir, "storage", "streams", "segments", "*.zst"))
+	db, err := tier1.OpenSQLite(t.Context(), storage.StatePath(dir), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return files
+	if err := errors.Join(db.Update(t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(t.Context(), query).Scan(&count)
+	}), db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return count
 }
 
-func TestAStreamReadsInOrderAcrossSegmentRecordsAndItsTail(t *testing.T) {
+func chunkCount(t *testing.T, dir string) int {
+	t.Helper()
+	return exec(t, dir, `SELECT COUNT(*) FROM stream_index`)
+}
+
+func TestAStreamReadsInOrderAcrossChunksAndItsTail(t *testing.T) {
 	dir := t.TempDir()
 	log := open(t, dir)
 	large := noise(3 << 20)
 	appendBytes(t, log, subject, []byte("head"))
-	if files := segmentFiles(t, dir); len(files) != 0 {
-		t.Fatalf("segments = %v, want a small append to wait in the database", files)
+	if chunks := chunkCount(t, dir); chunks != 0 {
+		t.Fatalf("%d chunks, want a small append to wait for more", chunks)
 	}
 	appendBytes(t, log, subject, large)
 	size := appendBytes(t, log, subject, []byte("tail"))
-	if len(segmentFiles(t, dir)) == 0 {
-		t.Fatal("want the large append to have reached a segment")
+	if chunkCount(t, dir) == 0 {
+		t.Fatal("want the large append to have been packed")
 	}
 	want := append(append([]byte("head"), large...), "tail"...)
 	if size != int64(len(want)) {
@@ -108,7 +120,7 @@ func TestAReadUpToASizeStaysTheSameAfterCompaction(t *testing.T) {
 	}
 }
 
-func TestARolledBackAppendLeavesNoSegment(t *testing.T) {
+func TestARolledBackAppendLeavesNothing(t *testing.T) {
 	dir := t.TempDir()
 	log := open(t, dir)
 	abort := errors.New("abort")
@@ -121,43 +133,23 @@ func TestARolledBackAppendLeavesNoSegment(t *testing.T) {
 	if !errors.Is(err, abort) {
 		t.Fatalf("update = %v, want the abort", err)
 	}
-	if files := segmentFiles(t, dir); len(files) != 0 {
-		t.Fatalf("segments = %v, want none for a transaction that did not commit", files)
+	if chunks := chunkCount(t, dir); chunks != 0 {
+		t.Fatalf("%d chunks, want none for a transaction that did not commit", chunks)
 	}
 }
 
-func TestAnAppendStaysKeptWhenItsCompactionFails(t *testing.T) {
-	dir := t.TempDir()
-	log := open(t, dir)
-	segments := filepath.Join(dir, "storage", "streams", "segments")
-	if err := os.RemoveAll(segments); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(segments, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	payload := noise(1 << 20)
-	appendBytes(t, log, subject, payload)
-	if _, err := log.Compact(subject); err == nil {
-		t.Fatal("compaction succeeded, want it to fail for the appends to be tested against")
-	}
-	if got := read(t, log, math.MaxInt64); !bytes.Equal(got, payload) {
-		t.Fatalf("read %d bytes, want the %d appended", len(got), len(payload))
-	}
-}
-
-func TestDeletingAStreamRetiresTheSegmentsNothingElseUses(t *testing.T) {
+func TestDeletingAStreamDropsItsChunksAlone(t *testing.T) {
 	dir := t.TempDir()
 	log := open(t, dir)
 	other := stream.ID{Family: "test", Key: "b"}
 	appendBytes(t, log, subject, noise(5<<20))
 	appendBytes(t, log, other, noise(5<<20))
-	before := len(segmentFiles(t, dir))
+	before := chunkCount(t, dir)
 	if err := log.Delete(subject); err != nil {
 		t.Fatal(err)
 	}
-	if after := len(segmentFiles(t, dir)); after >= before {
-		t.Fatalf("segments = %d, want fewer than %d", after, before)
+	if after := chunkCount(t, dir); after != before/2 {
+		t.Fatalf("%d chunks, want half of %d", after, before)
 	}
 	if size, err := log.Size(other); err != nil || size != 5<<20 {
 		t.Fatalf("other size = %d, %v; want it kept", size, err)

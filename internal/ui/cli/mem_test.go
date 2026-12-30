@@ -17,7 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/packed"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -321,7 +321,7 @@ func TestMemSetInstructionsKeepsThemForTheNamedAudience(t *testing.T) {
 func TestMemVerifyReportsGlossaryStaleness(t *testing.T) {
 	c := newMemCLI(t)
 	c.must(t, "body\n", c.args("commit", planURI))
-	wantText(t, c.must(t, "", c.args("verify")), "database: ok", "segments: ok", "artifacts: 1", planURI+" rev 1, glossary current")
+	wantText(t, c.must(t, "", c.args("verify")), "database: ok", "records: ok", "artifacts: 1", planURI+" rev 1, glossary current")
 	term := "[[term]]\nid = \"a\"\ncanonical = \"gadget\"\n"
 	if err := os.WriteFile(filepath.Join(c.repo, glossary.File), []byte(term), 0o600); err != nil {
 		t.Fatal(err)
@@ -329,46 +329,21 @@ func TestMemVerifyReportsGlossaryStaleness(t *testing.T) {
 	wantText(t, c.must(t, "", c.args("verify")), planURI+" rev 1, glossary stale")
 }
 
-func flipMiddleByte(t *testing.T, segmentsDir string) {
-	t.Helper()
-	segments, err := filepath.Glob(filepath.Join(segmentsDir, "*"))
-	if err != nil || len(segments) == 0 {
-		t.Fatalf("a segment must have been written under %s: %v (%v)", segmentsDir, segments, err)
-	}
-	data, err := os.ReadFile(segments[0])
+func TestMemVerifyFailsOnADamagedRecord(t *testing.T) {
+	c := newMemCLI(t)
+	c.must(t, "body\n", c.args("commit", planURI))
+	engine, err := storage.OpenEngine(t.Context(), c.agentDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data[len(data)/2] ^= 0xff
-	if err := os.WriteFile(segments[0], data, 0o600); err != nil {
+	if err := errors.Join(engine.DB.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE stream_index SET payload = CAST(SUBSTR(payload, 1, LENGTH(payload) - 1) || x'00' AS BLOB)`)
+		return err
+	}), engine.Close()); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func TestMemVerifyFailsOnADamagedSegment(t *testing.T) {
-	c := newMemCLI(t)
-	c.must(t, "body\n", c.args("commit", planURI))
-	flipMiddleByte(t, filepath.Join(filepath.Dir(storage.StatePath(c.agentDir)), "segments"))
-	if out, err := c.run(t, "", c.args("verify")); err == nil {
-		t.Fatalf("verify must fail on a changed segment, printed %q", out)
-	}
-}
-
-func TestMemVerifyFailsOnADamagedStreamSegment(t *testing.T) {
-	c := newMemCLI(t)
-	c.must(t, "body\n", c.args("commit", planURI))
-	log, err := storage.OpenStreamLog(c.agentDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _, appendErr := log.Append(1, 0, []byte("a stream record"))
-	if err := errors.Join(appendErr, log.Close()); err != nil {
-		t.Fatal(err)
-	}
-	c.must(t, "", c.args("verify"))
-	flipMiddleByte(t, filepath.Join(filepath.Dir(storage.StatePath(c.agentDir)), "streams", "segments"))
-	if out, err := c.run(t, "", c.args("verify")); !errors.Is(err, segment.ErrCorrupt) {
-		t.Fatalf("verify must fail on a changed stream segment: %v, printed %q", err, out)
+	if out, err := c.run(t, "", c.args("verify")); !errors.Is(err, packed.ErrCorrupt) {
+		t.Fatalf("verify must fail on a changed record: %v, printed %q", err, out)
 	}
 }
 

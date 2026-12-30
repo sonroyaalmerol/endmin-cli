@@ -30,7 +30,7 @@ func twoRecordReader(t *testing.T, size int64) *reader {
 	}
 	out, ok := content.(*reader)
 	if !ok || len(out.chunks) != 2 {
-		t.Fatalf("reader = %#v, want one over two segment records", content)
+		t.Fatalf("reader = %#v, want one over two chunks", content)
 	}
 	return out
 }
@@ -45,11 +45,11 @@ func TestAReadOfExactlyItsSizeGivesItsBufferBack(t *testing.T) {
 	}
 }
 
-func TestAFailedSegmentReadGivesItsBufferBack(t *testing.T) {
+func TestAFailedReadGivesItsBufferBack(t *testing.T) {
 	content := twoRecordReader(t, 2*chunkBytes)
-	content.chunks[1].at.Segment += 100
+	content.chunks[1].seq += 100
 	if _, err := io.Copy(io.Discard, content); err == nil {
-		t.Fatal("read succeeded, want the missing segment reported")
+		t.Fatal("read succeeded, want the missing chunk reported")
 	}
 	if content.buffer != nil {
 		t.Fatal("the buffer is still held, want it pooled after the failure")

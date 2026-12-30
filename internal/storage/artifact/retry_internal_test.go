@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 )
 
@@ -34,9 +33,9 @@ func (r retrying) Update(ctx context.Context, fn func(*sql.Tx) error) error {
 
 var retried = URI{Scope: "repo", RunID: "run1", Stage: "plan", Name: "plan"}
 
-func openState(t *testing.T, dir string) (*tier1.DB, *segment.Log) {
+func openState(t *testing.T) *tier1.DB {
 	t.Helper()
-	db, err := tier1.OpenSQLite(t.Context(), filepath.Join(dir, "state.db"), 0)
+	db, err := tier1.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "state.db"), 0)
 	if err != nil {
 		t.Fatalf("open the database: %v", err)
 	}
@@ -45,16 +44,7 @@ func openState(t *testing.T, dir string) (*tier1.DB, *segment.Log) {
 			t.Errorf("close the database: %v", err)
 		}
 	})
-	log, err := Recover(t.Context(), db, dir)
-	if err != nil {
-		t.Fatalf("recover: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := log.Close(); err != nil {
-			t.Errorf("close the log: %v", err)
-		}
-	})
-	return db, log
+	return db
 }
 
 func mustCommit(t *testing.T, store *Store, uri URI) {
@@ -65,30 +55,18 @@ func mustCommit(t *testing.T, store *Store, uri URI) {
 }
 
 func TestACommitWhoseTransactionRunsAgainAppendsItsRecordOnce(t *testing.T) {
-	db, log := openState(t, t.TempDir())
-	mustCommit(t, &Store{db: retrying{DB: db, between: func() {}}, log: log}, retried)
-	records := 0
-	err := log.Scan(segment.Location{}, func(segment.Location, segment.Record) error {
-		records++
-		return nil
-	})
-	manifest, manifestErr := log.Manifest()
-	if err != nil || manifestErr != nil || records != 1 || manifest.Number != 1 {
-		t.Fatalf("%d records under manifest %d, %v, %v; want one of each", records, manifest.Number, err, manifestErr)
+	db := openState(t)
+	mustCommit(t, &Store{db: retrying{DB: db, between: func() {}}}, retried)
+	if records := recordCount(t, db); records != 1 {
+		t.Fatalf("%d records, want one", records)
 	}
 }
 
-func TestACommitThatRunsAgainKeepsTheCheckpointOfALaterWriter(t *testing.T) {
-	db, log := openState(t, t.TempDir())
-	other := URI{Scope: "repo", RunID: "run1", Stage: "plan", Name: "other"}
-	between := func() { mustCommit(t, New(db, log), other) }
-	mustCommit(t, &Store{db: retrying{DB: db, between: between}, log: log}, retried)
-	var saved uint64
-	err := db.View(t.Context(), func(tx *sql.Tx) (err error) {
-		saved, err = checkpoint(t.Context(), tx)
-		return err
-	})
-	if err != nil || saved != 2 {
-		t.Fatalf("checkpoint = %d, %v; want 2, the manifest of the later writer", saved, err)
+func TestACommitThatRunsAgainAfterAnotherWriterIsRefused(t *testing.T) {
+	db := openState(t)
+	between := func() { mustCommit(t, New(db), retried) }
+	store := &Store{db: retrying{DB: db, between: between}}
+	if _, err := store.Commit(t.Context(), Change{URI: retried, Content: []byte("late\n")}); !errors.Is(err, ErrRevConflict) {
+		t.Fatalf("commit = %v, want ErrRevConflict", err)
 	}
 }

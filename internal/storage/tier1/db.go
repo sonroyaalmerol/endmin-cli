@@ -201,7 +201,11 @@ func OpenSQLiteReadOnly(ctx context.Context, path string) (*DB, error) {
 	if err != nil {
 		return nil, errors.Join(err, sqlDB.Close())
 	}
-	return &DB{path: abs, sql: sqlDB, watcher: watched, schema: SchemaState}, nil
+	db := &DB{path: abs, sql: sqlDB, watcher: watched, schema: SchemaState}
+	if err := db.current(ctx); err != nil {
+		return nil, errors.Join(fmt.Errorf("tier1: %s: %w", abs, err), db.Close())
+	}
+	return db, nil
 }
 
 func (db *DB) DataVersion(ctx context.Context) (version int64, err error) {

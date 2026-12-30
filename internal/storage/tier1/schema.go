@@ -3,6 +3,7 @@ package tier1
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 )
 
@@ -163,6 +164,21 @@ var migrations = []migration{
 		},
 	},
 	{
+		version: 7,
+		schema:  SchemaState,
+		columns: []column{{table: "stream_index", name: "payload", definition: "BLOB"}},
+	},
+	{
+		version: 8,
+		schema:  SchemaState,
+		statements: []string{
+			`DROP TABLE IF EXISTS cold_partitions`,
+			`DROP INDEX IF EXISTS stream_index_segment`,
+			`CREATE INDEX IF NOT EXISTS stream_index_unmoved ON stream_index (segment_id, offset) WHERE payload IS NULL`,
+			`CREATE INDEX IF NOT EXISTS stream_index_metrics ON stream_index (at) WHERE stream >= 'metrics:' AND stream < 'metrics;'`,
+		},
+	},
+	{
 		version: 1,
 		schema:  SchemaSettings,
 		statements: []string{
@@ -228,6 +244,21 @@ func (db *DB) migrate(ctx context.Context) error {
 			}
 		}
 		return nil
+	})
+}
+
+// ErrOutdated is a database that only an open for writing brings up to date.
+var ErrOutdated = errors.New("an older version of endmin wrote this store; start endmin once to update it")
+
+func (db *DB) current(ctx context.Context) error {
+	known := currentMigrations(db.schema)
+	return db.View(ctx, func(tx *sql.Tx) error {
+		var applied int
+		err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM migrations WHERE schema = ?`, db.schemaName()).Scan(&applied)
+		if err == nil && applied < known[len(known)-1].version {
+			err = ErrOutdated
+		}
+		return err
 	})
 }
 

@@ -13,7 +13,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/cold"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 )
 
@@ -30,16 +29,12 @@ func open(t testing.TB) fixture {
 	if err != nil {
 		t.Fatalf("open the database: %v", err)
 	}
-	log, err := segment.Open(dir, segment.Options{})
-	if err != nil {
-		t.Fatalf("open the log: %v", err)
-	}
 	t.Cleanup(func() {
-		if err := errors.Join(log.Close(), db.Close()); err != nil {
+		if err := db.Close(); err != nil {
 			t.Errorf("close: %v", err)
 		}
 	})
-	return fixture{dir: dir, db: db, store: artifact.New(db, log)}
+	return fixture{dir: dir, db: db, store: artifact.New(db)}
 }
 
 func document(name string) artifact.URI {

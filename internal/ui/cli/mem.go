@@ -23,7 +23,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/cold"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/packed"
 	memorytools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 )
 
@@ -590,45 +590,24 @@ func runMemVerify(ctx context.Context, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	agentDir, err := AgentDir(*dirs.agentDir)
-	if err != nil {
-		return err
-	}
 	return dirs.withEngine(ctx, storage.OpenEngineReadOnly, func(engine *storage.Engine) error {
 		if err := checkIntegrity(ctx, engine); err != nil {
 			return err
 		}
-		if err := checkSegments(engine, agentDir); err != nil {
-			return fmt.Errorf("mem verify: segments: %w", err)
+		if err := checkRecords(ctx, engine); err != nil {
+			return fmt.Errorf("mem verify: records: %w", err)
 		}
-		if _, err := fmt.Fprintln(stdout, "database: ok\nsegments: ok"); err != nil {
+		if _, err := fmt.Fprintln(stdout, "database: ok\nrecords: ok"); err != nil {
 			return err
 		}
 		return reportGlossaryStatus(ctx, engine, memorytools.GlossaryRoot(workDir), stdout)
 	})
 }
 
-func checkLog(log *segment.Log) error {
-	if err := log.Verify(); err != nil {
-		return err
-	}
-	return log.Scan(segment.Location{}, func(segment.Location, segment.Record) error { return nil })
-}
-
-func checkSegments(engine *storage.Engine, agentDir string) error {
-	if err := checkLog(engine.Log); err != nil {
-		return err
-	}
-	for _, open := range []func(string) (*segment.Log, error){storage.OpenStreamLogReadOnly, storage.OpenMetricLogReadOnly} {
-		log, err := open(agentDir)
-		if err != nil {
-			return err
-		}
-		if err := errors.Join(checkLog(log), log.Close()); err != nil {
-			return err
-		}
-	}
-	return nil
+func checkRecords(ctx context.Context, engine *storage.Engine) error {
+	return engine.DB.View(ctx, func(tx *sql.Tx) error {
+		return packed.Each(ctx, tx, func(_ []byte, err error) error { return err }, `SELECT payload FROM stream_index`)
+	})
 }
 
 func queryRows(ctx context.Context, engine *storage.Engine, query string, visit func(*sql.Rows) error) error {

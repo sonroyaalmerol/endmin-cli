@@ -184,20 +184,23 @@ func TestDatabaseFilesHavePrivatePermissions(t *testing.T) {
 	}
 }
 
-func TestOpeningAVersionOneDatabaseAddsTheArchiveTables(t *testing.T) {
+func TestOpeningAVersionOneDatabaseAddsWhatCameLater(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
 	old, err := OpenSQLite(t.Context(), path, defaultPerm)
 	if err != nil {
 		t.Fatalf("first open: %v", err)
 	}
 	if err := old.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.Exec(`DROP TABLE cold_partitions; DROP TABLE vector_entries; DELETE FROM migrations WHERE version > 1`)
+		_, err := tx.Exec(`DROP TABLE vector_entries; DROP INDEX stream_index_unmoved; DROP INDEX stream_index_metrics; ALTER TABLE stream_index DROP COLUMN payload; DELETE FROM migrations WHERE version > 1`)
 		return err
 	}); err != nil {
 		t.Fatalf("return the database to version one: %v", err)
 	}
 	if err := old.Close(); err != nil {
 		t.Fatalf("close: %v", err)
+	}
+	if _, err := OpenSQLiteReadOnly(t.Context(), path); !errors.Is(err, ErrOutdated) {
+		t.Fatalf("read-only open = %v, want ErrOutdated", err)
 	}
 
 	upgraded, err := OpenSQLite(t.Context(), path, defaultPerm)
@@ -212,7 +215,7 @@ func TestOpeningAVersionOneDatabaseAddsTheArchiveTables(t *testing.T) {
 
 	var rows int
 	if err := upgraded.View(t.Context(), func(tx *sql.Tx) error {
-		return tx.QueryRow(`SELECT (SELECT COUNT(*) FROM cold_partitions) + (SELECT COUNT(*) FROM vector_entries)`).Scan(&rows)
+		return tx.QueryRow(`SELECT (SELECT COUNT(payload) FROM stream_index) + (SELECT COUNT(*) FROM vector_entries)`).Scan(&rows)
 	}); err != nil {
 		t.Fatalf("query the archive tables: %v, expected an upgraded database to have them", err)
 	}
@@ -281,8 +284,8 @@ func TestSchemaMigrationIsIdempotent(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("count migrations: %v", err)
 	}
-	if applied != 6 {
-		t.Fatalf("applied migrations = %d, want 6, one for each state version", applied)
+	if want := len(currentMigrations(SchemaState)); applied != want {
+		t.Fatalf("applied migrations = %d, want %d, one for each state version", applied, want)
 	}
 	var got []byte
 	err = second.ViewTx(context.Background(), func(tx *Tx) error {

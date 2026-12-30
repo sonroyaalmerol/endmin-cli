@@ -1363,10 +1363,6 @@ func TestRenderLeavesTheAgentDirectoryByteIdentical(t *testing.T) {
 	if _, err := runs.TidyKeptRuns(agentDir, at.Add(25*time.Hour), 0, nil); err != nil {
 		t.Fatal(err)
 	}
-	packed, err := filepath.Glob(filepath.Join(agentDir, "storage", "streams", "segments", "*.zst"))
-	if err != nil || len(packed) == 0 {
-		t.Fatalf("segments = %v, %v; want the session events packed before the snapshot", packed, err)
-	}
 	writeWorkflowStore(t, agentDir)
 	before := snapshotDir(t, agentDir)
 	queries := []Query{

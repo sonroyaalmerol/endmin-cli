@@ -82,9 +82,12 @@ func TestCommittingAURIWithAnEscapingPartWritesNothing(t *testing.T) {
 	if _, err := engine.Artifacts.Commit(t.Context(), artifact.Change{URI: escaping}); !errors.Is(err, artifact.ErrBadURI) {
 		t.Fatalf("commit %s: %v; want ErrBadURI", escaping, err)
 	}
-	manifest, err := engine.Log.Manifest()
-	if err != nil || manifest.Number != 0 {
-		t.Fatalf("manifest = %d, %v; want none, as a record that cannot be indexed would break the replay", manifest.Number, err)
+	var records int
+	err := engine.DB.View(t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM stream_index`).Scan(&records)
+	})
+	if err != nil || records != 0 {
+		t.Fatalf("%d records, %v; want none", records, err)
 	}
 }
 

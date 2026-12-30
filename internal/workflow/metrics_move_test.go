@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,7 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/packed"
 )
 
 var recordedAt = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
@@ -108,167 +107,32 @@ func execSQL(t *testing.T, store Store, statements ...string) {
 	}
 }
 
-func rowCount(t *testing.T, store Store, table string) (count int) {
-	t.Helper()
-	err := store.handle.engine.DB.View(t.Context(), func(tx *sql.Tx) error {
-		return tx.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+table).Scan(&count)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return count
-}
-
-func historyLen(t *testing.T, store Store) int {
-	t.Helper()
-	history, err := store.ReadMetricHistory(time.Time{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return len(history)
-}
-
-func TestAFailedCompactionNeitherLosesNorDuplicatesMetrics(t *testing.T) {
-	store := openRunStore(t, t.TempDir())
-	appendCalls(t, store, "", 0, metricBatch-1)
-	if indexed := rowCount(t, store, "stream_index"); indexed != 0 {
-		t.Fatalf("indexed = %d; want no compaction below a full batch", indexed)
-	}
-	execSQL(t, store, `CREATE TRIGGER refuse BEFORE DELETE ON metric_tail BEGIN SELECT RAISE(ABORT, 'refused'); END`)
-	if err := appendCall(t, store, "", metricBatch-1); err == nil {
-		t.Fatal("append succeeded; want the failed compaction reported")
-	}
-	if got := historyLen(t, store); got != metricBatch {
-		t.Fatalf("history has %d records; want all %d kept despite the failure", got, metricBatch)
-	}
-	execSQL(t, store, "DROP TRIGGER refuse")
-	appendCalls(t, store, "", metricBatch, metricBatch+1)
-	if tail, got := rowCount(t, store, "metric_tail"), historyLen(t, store); tail != 1 || got != metricBatch+1 {
-		t.Fatalf("tail = %d, history = %d; want a full batch compacted once", tail, got)
-	}
-}
-
-func TestARunReadsItsCompactedAndNewMetricsInOrder(t *testing.T) {
+func TestARunReadsItsMetricsInOrder(t *testing.T) {
 	store := openRunStore(t, t.TempDir())
 	id, _, err := store.CreateRun(CreateRunOpts{Task: "a task"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	appendCalls(t, store, id, 0, metricBatch+3)
-	if tail := rowCount(t, store, "metric_tail"); tail != 3 {
-		t.Fatalf("tail = %d; want 3 records after one compaction", tail)
-	}
+	const count = 20
+	appendCalls(t, store, id, 0, count)
+	appendCalls(t, store, "", 0, 1)
 	got, err := store.ReadMetrics(id)
 	ordered := slices.IsSortedFunc(got, func(a, b metrics.Envelope) int { return a.Timestamp.Compare(b.Timestamp) })
-	if err != nil || len(got) != metricBatch+3 || !ordered {
-		t.Fatalf("read %d records, ordered %t, %v; want all %d oldest first", len(got), ordered, err, metricBatch+3)
+	if err != nil || len(got) != count || !ordered {
+		t.Fatalf("read %d records, ordered %t, %v; want all %d oldest first", len(got), ordered, err, count)
 	}
 }
 
-func TestAMetricTooLargeToCompactIsRefused(t *testing.T) {
+func TestAMetricThatIsTooLargeIsRefused(t *testing.T) {
 	store := openRunStore(t, t.TempDir())
-	data := json.RawMessage(`"` + strings.Repeat("x", segment.MaxPayloadBytes) + `"`)
+	data := json.RawMessage(`"` + strings.Repeat("x", packed.MaxBytes) + `"`)
 	err := store.AppendMetric("", metrics.Envelope{Timestamp: recordedAt, Kind: "call", Data: data})
-	if !errors.Is(err, segment.ErrPayloadTooLarge) {
-		t.Fatalf("append = %v; want %v", err, segment.ErrPayloadTooLarge)
+	if !errors.Is(err, packed.ErrTooLarge) {
+		t.Fatalf("append = %v; want %v", err, packed.ErrTooLarge)
 	}
 }
 
-func TestTheRecordLeftBehindABatchWaitsForTheNextOne(t *testing.T) {
-	store := openRunStore(t, t.TempDir())
-	execSQL(t, store, `CREATE TRIGGER refuse BEFORE DELETE ON metric_tail BEGIN SELECT RAISE(ABORT, 'refused'); END`)
-	appendCalls(t, store, "", 0, metricBatch-1)
-	if err := appendCall(t, store, "", metricBatch-1); err == nil {
-		t.Fatal("append succeeded; want the refused compaction")
-	}
-	execSQL(t, store, "DROP TRIGGER refuse")
-	appendCalls(t, store, "", metricBatch, metricBatch+2)
-	if tail := rowCount(t, store, "metric_tail"); tail != 2 {
-		t.Fatalf("tail = %d; want the 2 records short of a batch to stay", tail)
-	}
-}
-
-func appendBulkyBatch(t *testing.T, store Store, at time.Time) {
-	t.Helper()
-	random := rand.NewChaCha8([32]byte{})
-	raw := make([]byte, 9000)
-	for range metricBatch {
-		if _, err := random.Read(raw); err != nil {
-			t.Fatal(err)
-		}
-		data, err := json.Marshal(raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := store.AppendMetric("", metrics.Envelope{Timestamp: at, Kind: "call", Data: data}); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func twoSegments(t *testing.T, sealed, tail time.Time) (Store, []string, func() []string) {
-	t.Helper()
-	dir := t.TempDir()
-	store := openRunStore(t, dir)
-	appendBulkyBatch(t, store, sealed)
-	appendBulkyBatch(t, store, tail)
-	segments := func() []string {
-		found, err := filepath.Glob(filepath.Join(dir, "storage", "metrics", "segments", "*"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return found
-	}
-	before := segments()
-	if len(before) != 2 {
-		t.Fatalf("segments = %v; want a sealed segment and the tail", before)
-	}
-	return store, before, segments
-}
-
-var (
-	oldMetrics    = recordedAt
-	recentMetrics = recordedAt.Add(time.Hour)
-	pruneLimit    = recordedAt.Add(time.Minute)
-)
-
-func TestPruneRemovesASealedSegmentWithoutLiveMetrics(t *testing.T) {
-	store, before, segments := twoSegments(t, oldMetrics, recentMetrics)
-	future := time.Now().Add(time.Hour)
-	if err := os.Chtimes(before[0], future, future); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.PruneMetricHistory(pruneLimit); err != nil {
-		t.Fatal(err)
-	}
-	if left, got := segments(), historyLen(t, store); len(left) != 1 || got != metricBatch {
-		t.Fatalf("segments = %v with %d records; want the tail alone with its records", left, got)
-	}
-}
-
-func TestPruneKeepsASealedSegmentThatHoldsLiveMetrics(t *testing.T) {
-	store, _, segments := twoSegments(t, recentMetrics, oldMetrics)
-	if _, err := store.PruneMetricHistory(pruneLimit); err != nil {
-		t.Fatal(err)
-	}
-	if left, got := segments(), historyLen(t, store); len(left) != 2 || got != metricBatch {
-		t.Fatalf("segments = %v with %d records; want both segments and the recent records", left, got)
-	}
-}
-
-func TestAPruneThatDoesNotCommitKeepsEverySegment(t *testing.T) {
-	store, _, segments := twoSegments(t, oldMetrics, recentMetrics)
-	execSQL(t, store,
-		"CREATE TABLE parent (id INTEGER PRIMARY KEY)",
-		"CREATE TABLE child (parent INTEGER REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED)",
-		"CREATE TRIGGER refuse AFTER DELETE ON stream_index BEGIN INSERT INTO child VALUES (1); END")
-	if _, err := store.PruneMetricHistory(pruneLimit); err == nil {
-		t.Fatal("prune succeeded; want the refused commit reported")
-	}
-	if left, got := segments(), historyLen(t, store); len(left) != 2 || got != 2*metricBatch {
-		t.Fatalf("segments = %v with %d records; want nothing removed", left, got)
-	}
-}
+var pruneLimit = recordedAt.Add(time.Minute)
 
 func handoffRun(t *testing.T) (Store, string, string) {
 	t.Helper()
@@ -448,34 +312,6 @@ func assertNoLocks(t *testing.T, store Store) {
 	t.Helper()
 	if _, err := os.Stat(filepath.Join(store.AgentDir, locksDirName)); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("locks stat = %v; want no lock directory", err)
-	}
-}
-
-func TestACompactionLeavesAPartialBatchQueued(t *testing.T) {
-	store := openRunStore(t, t.TempDir())
-	appendCalls(t, store, "", 0, 1)
-	err := store.handle.engine.DB.Update(t.Context(), func(tx *sql.Tx) error {
-		return compactMetrics(tx, store.handle.metrics)
-	})
-	if tail, indexed := rowCount(t, store, "metric_tail"), rowCount(t, store, "stream_index"); err != nil || tail != 1 || indexed != 0 {
-		t.Fatalf("tail = %d, indexed = %d, %v; want the record left queued", tail, indexed, err)
-	}
-}
-
-func TestAPrunedGapInTheQueueDoesNotFlushAPartialBatch(t *testing.T) {
-	store := openRunStore(t, t.TempDir())
-	recent := int(pruneLimit.Sub(recordedAt) / time.Second)
-	appendCalls(t, store, "", recent, recent+1)
-	for range metricBatch - 3 {
-		appendCalls(t, store, "", 0, 1)
-	}
-	appendCalls(t, store, "", recent, recent+1)
-	if _, err := store.PruneMetricHistory(pruneLimit); err != nil {
-		t.Fatal(err)
-	}
-	appendCalls(t, store, "", recent, recent+1)
-	if tail, indexed := rowCount(t, store, "metric_tail"), rowCount(t, store, "stream_index"); tail != 3 || indexed != 0 {
-		t.Fatalf("tail = %d, indexed = %d; want the 3 records queued until a batch is full", tail, indexed)
 	}
 }
 

@@ -12,13 +12,12 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/packed"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 )
 
 const (
 	namespace = "journal/"
-	streams   = `stream >= 'journal/' AND stream < 'journal0'`
 
 	selectMeta = `SELECT value FROM kv_state WHERE bucket = ? AND key = ?`
 	selectSize = `SELECT head_offset FROM stream_meta WHERE stream = ?`
@@ -26,9 +25,9 @@ const (
 		(SELECT COALESCE(SUM(length), 0) FROM stream_index WHERE stream = ?1 || k.key)
 		+ (SELECT COALESCE(SUM(LENGTH(payload)), 0) FROM stream_tail WHERE stream = ?1 || k.key)
 		FROM kv_state k LEFT JOIN stream_meta m ON m.stream = ?1 || k.key WHERE k.bucket = ?2`
-	selectChunks = `SELECT segment_id, offset, length, NULL, seq FROM stream_index WHERE stream = ?1
-		UNION ALL SELECT 0, 0, 0, payload, seq FROM stream_tail WHERE stream = ?1 ORDER BY 5`
-	liveSegments = `SELECT DISTINCT segment_id FROM stream_index WHERE ` + streams
+	selectChunks = `SELECT seq, NULL FROM stream_index WHERE stream = ?1
+		UNION ALL SELECT seq, payload FROM stream_tail WHERE stream = ?1 ORDER BY 1`
+	selectChunk = `SELECT payload FROM stream_index WHERE stream = ? AND seq = ?`
 )
 
 type ID struct {
@@ -50,10 +49,9 @@ type Entry struct {
 }
 
 type Log struct {
-	path     string
-	db       *tier1.DB
-	segments *segment.Log
-	refs     int
+	path string
+	db   *tier1.DB
+	refs int
 }
 
 var shared = struct {
@@ -72,15 +70,11 @@ func Open(agentDir string) (*Log, error) {
 		log.refs++
 		return log, nil
 	}
-	db, err := tier1.OpenSQLite(tier1.RootContext{}, storage.StatePath(abs), 0)
+	db, err := storage.OpenState(tier1.RootContext{}, abs)
 	if err != nil {
 		return nil, err
 	}
-	segments, err := storage.OpenStreamLog(abs)
-	if err != nil {
-		return nil, errors.Join(err, db.Close())
-	}
-	log := &Log{path: abs, db: db, segments: segments, refs: 1}
+	log := &Log{path: abs, db: db, refs: 1}
 	shared.logs[abs] = log
 	return log, nil
 }
@@ -97,11 +91,7 @@ func OpenReadOnly(agentDir string) (*Log, error) {
 	if err != nil {
 		return nil, err
 	}
-	segments, err := storage.OpenStreamLogReadOnly(agentDir)
-	if err != nil {
-		return nil, errors.Join(err, db.Close())
-	}
-	return &Log{db: db, segments: segments}, nil
+	return &Log{db: db}, nil
 }
 
 func (l *Log) Close() error {
@@ -113,7 +103,7 @@ func (l *Log) Close() error {
 		}
 		delete(shared.logs, l.path)
 	}
-	return errors.Join(l.segments.Close(), l.db.Close())
+	return l.db.Close()
 }
 
 func (l *Log) Meta(id ID) (value []byte, err error) {
@@ -159,14 +149,15 @@ func (l *Log) List(family string) (entries []Entry, err error) {
 }
 
 type chunk struct {
-	at   segment.Location
+	seq  int64
 	tail []byte
 }
 
 var readBuffers = sync.Pool{New: func() any { return new([]byte) }}
 
 type reader struct {
-	segments  *segment.Log
+	db        *tier1.DB
+	name      string
 	chunks    []chunk
 	buffer    *[]byte
 	current   bytes.Reader
@@ -181,7 +172,7 @@ func (r *reader) Read(into []byte) (int, error) {
 			r.current.Reset(next.tail)
 			continue
 		}
-		if err := r.segments.Read(next.at, r.hold); err != nil {
+		if err := r.load(next.seq); err != nil {
 			r.release()
 			return 0, err
 		}
@@ -198,7 +189,7 @@ func (r *reader) Read(into []byte) (int, error) {
 	return n, err
 }
 
-func (r *reader) hold(record segment.Record) error {
+func (r *reader) load(seq int64) error {
 	if r.buffer == nil {
 		pooled, ok := readBuffers.Get().(*[]byte)
 		if !ok {
@@ -206,7 +197,13 @@ func (r *reader) hold(record segment.Record) error {
 		}
 		r.buffer = pooled
 	}
-	*r.buffer = append((*r.buffer)[:0], record.Payload...)
+	err := r.db.View(tier1.RootContext{}, func(tx *sql.Tx) (err error) {
+		*r.buffer, err = packed.Read(tier1.RootContext{}, tx, (*r.buffer)[:0], selectChunk, r.name, seq)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("stream: read %s at %d: %w", r.name, seq, err)
+	}
 	return nil
 }
 
@@ -222,9 +219,9 @@ func (r *reader) release() {
 }
 
 func (l *Log) Reader(id ID, size int64) (io.Reader, error) {
-	out := &reader{segments: l.segments, remaining: size}
+	out := &reader{db: l.db, name: id.name(), remaining: size}
 	err := l.db.View(tier1.RootContext{}, func(tx *sql.Tx) (err error) {
-		out.chunks, err = chunksOf(tx, id.name())
+		out.chunks, err = chunksOf(tx, out.name)
 		return err
 	})
 	return out, err
@@ -238,8 +235,7 @@ func chunksOf(tx *sql.Tx, name string) (chunks []chunk, err error) {
 	defer func() { err = errors.Join(err, rows.Close()) }()
 	for rows.Next() {
 		var next chunk
-		var seq int64
-		if err := rows.Scan(&next.at.Segment, &next.at.Offset, &next.at.Length, &next.tail, &seq); err != nil {
+		if err := rows.Scan(&next.seq, &next.tail); err != nil {
 			return nil, err
 		}
 		chunks = append(chunks, next)

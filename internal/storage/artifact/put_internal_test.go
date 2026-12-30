@@ -4,8 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
 )
 
 func mustPut(t *testing.T, db database, writer *Writer, content string) {
@@ -18,15 +16,13 @@ func mustPut(t *testing.T, db database, writer *Writer, content string) {
 	}
 }
 
-func recordCount(t *testing.T, log *segment.Log) int {
+func recordCount(t *testing.T, db database) (records int) {
 	t.Helper()
-	records := 0
-	err := log.Scan(segment.Location{}, func(segment.Location, segment.Record) error {
-		records++
-		return nil
+	err := db.View(t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM stream_index`).Scan(&records)
 	})
 	if err != nil {
-		t.Fatalf("scan the log: %v", err)
+		t.Fatalf("count the records: %v", err)
 	}
 	return records
 }
@@ -41,10 +37,10 @@ func mustRead(t *testing.T, store *Store, rev int64) Document {
 }
 
 func TestAPutWhoseTransactionRunsAgainAppendsItsRecordOnce(t *testing.T) {
-	db, log := openState(t, t.TempDir())
-	store := New(db, log)
+	db := openState(t)
+	store := New(db)
 	mustPut(t, retrying{DB: db, between: func() {}}, store.Writer(), "text\n")
-	if count := recordCount(t, log); count != 1 {
+	if count := recordCount(t, db); count != 1 {
 		t.Errorf("%d records, want 1 for one put", count)
 	}
 	if document := mustRead(t, store, 0); document.Rev != 1 || string(document.Content) != "text\n" {
@@ -53,8 +49,8 @@ func TestAPutWhoseTransactionRunsAgainAppendsItsRecordOnce(t *testing.T) {
 }
 
 func TestAPutThatRunsAgainAfterAnotherWriterTakesTheNextRevision(t *testing.T) {
-	db, log := openState(t, t.TempDir())
-	store := New(db, log)
+	db := openState(t)
+	store := New(db)
 	between := func() { mustPut(t, db, store.Writer(), "other\n") }
 	mustPut(t, retrying{DB: db, between: between}, store.Writer(), "text\n")
 	first, latest := mustRead(t, store, 1), mustRead(t, store, 0)
@@ -64,12 +60,12 @@ func TestAPutThatRunsAgainAfterAnotherWriterTakesTheNextRevision(t *testing.T) {
 }
 
 func TestPuttingAURIWithAnEscapingPartAppendsNothing(t *testing.T) {
-	db, log := openState(t, t.TempDir())
-	writer := New(db, log).Writer()
+	db := openState(t)
+	writer := New(db).Writer()
 	err := db.Update(t.Context(), func(tx *sql.Tx) error {
 		return writer.PutIn(t.Context(), tx, URI{Scope: "repo", RunID: "..", Stage: "plan", Name: "plan"}, []byte("text\n"))
 	})
-	if count := recordCount(t, log); !errors.Is(err, ErrBadURI) || count != 0 {
+	if count := recordCount(t, db); !errors.Is(err, ErrBadURI) || count != 0 {
 		t.Errorf("%v with %d records, want ErrBadURI and none", err, count)
 	}
 }
@@ -87,8 +83,8 @@ func matches(t *testing.T, db database, word string) int {
 }
 
 func TestPuttingAgainAddsARevisionAndReplacesTheSearchText(t *testing.T) {
-	db, log := openState(t, t.TempDir())
-	store := New(db, log)
+	db := openState(t)
+	store := New(db)
 	writer := store.Writer()
 	mustPut(t, db, writer, "apricot\n")
 	mustPut(t, db, writer, "banana\n")
@@ -102,8 +98,8 @@ func TestPuttingAgainAddsARevisionAndReplacesTheSearchText(t *testing.T) {
 }
 
 func TestRemovingAnArtifactDropsItsRevisionsAndSearchText(t *testing.T) {
-	db, log := openState(t, t.TempDir())
-	store := New(db, log)
+	db := openState(t)
+	store := New(db)
 	writer := store.Writer()
 	mustPut(t, db, writer, "apricot\n")
 	mustPut(t, db, writer, "banana\n")

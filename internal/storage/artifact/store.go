@@ -15,7 +15,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/packed"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 )
 
@@ -32,9 +32,8 @@ var removals = []string{
 }
 
 const (
-	latestRevision   = `SELECT rev FROM artifacts WHERE uri = ?`
-	latestLocation   = `SELECT rev, segment_id, content_offset, content_length FROM artifacts WHERE uri = ?`
-	revisionLocation = `SELECT seq, segment_id, offset, length FROM stream_index WHERE stream = ? AND seq = ?`
+	latestRevision = `SELECT rev FROM artifacts WHERE uri = ?`
+	selectRecord   = `SELECT payload FROM stream_index WHERE stream = ? AND seq = ?`
 )
 
 type database interface {
@@ -43,14 +42,9 @@ type database interface {
 	Update(context.Context, func(*sql.Tx) error) error
 }
 
-type Store struct {
-	db  database
-	log *segment.Log
-}
+type Store struct{ db database }
 
-func New(db *tier1.DB, log *segment.Log) *Store {
-	return &Store{db: db, log: log}
-}
+func New(db *tier1.DB) *Store { return &Store{db: db} }
 
 type Change struct {
 	URI          URI
@@ -109,33 +103,22 @@ func (s *Store) Commit(ctx context.Context, change Change) (Revision, error) {
 		return Revision{}, fmt.Errorf("artifact: hash the glossary: %w", err)
 	}
 	head := header{URI: change.URI.String(), Rev: change.ExpectedRev + 1, GlossaryHash: bound, At: time.Now().Unix()}
-	payload, err := encodeRecord(head, change.Content)
+	record, err := encodeRecord(head, change.Content)
 	if err != nil {
 		return Revision{}, err
 	}
-	var at segment.Location
-	var number uint64
 	err = s.db.Update(ctx, func(tx *sql.Tx) error {
 		if err := lockForWriting(ctx, tx); err != nil {
 			return err
 		}
-		var current int64
-		err := tx.QueryRowContext(ctx, latestRevision, head.URI).Scan(&current)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		current, err := revisionOf(ctx, tx, head.URI)
+		if err != nil {
 			return err
 		}
 		if current != change.ExpectedRev {
 			return fmt.Errorf("%w: %s is at revision %d, not %d", ErrRevConflict, head.URI, current, change.ExpectedRev)
 		}
-		if number == 0 {
-			if at, number, err = s.log.Append(RecordKind, 0, payload); err != nil {
-				return err
-			}
-		}
-		if err := index(ctx, tx, at, head, change.Content); err != nil {
-			return err
-		}
-		return saveCheckpoint(ctx, tx, number)
+		return index(ctx, tx, head, change.Content, record)
 	})
 	if err != nil {
 		return Revision{}, fmt.Errorf("artifact: commit %s: %w", head.URI, err)
@@ -143,27 +126,9 @@ func (s *Store) Commit(ctx context.Context, change Change) (Revision, error) {
 	return head.revision(change.URI, change.Content), nil
 }
 
-type Writer struct {
-	store        *Store
-	appended     map[draft]appended
-	glossaryHash string
-}
+type Writer struct{ glossaryHash string }
 
-type draft struct {
-	uri         string
-	rev         int64
-	contentHash string
-}
-
-type appended struct {
-	head   header
-	at     segment.Location
-	number uint64
-}
-
-func (s *Store) Writer() *Writer {
-	return &Writer{store: s, appended: map[draft]appended{}}
-}
+func (s *Store) Writer() *Writer { return &Writer{} }
 
 func (w *Writer) Bind(glossaryRoot string) error {
 	bound, err := glossaryHash(glossaryRoot)
@@ -178,36 +143,25 @@ func (w *Writer) PutIn(ctx context.Context, tx *sql.Tx, uri URI, content []byte)
 	if err := lockForWriting(ctx, tx); err != nil {
 		return err
 	}
-	var current int64
-	err := tx.QueryRowContext(ctx, latestRevision, uri.String()).Scan(&current)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	record, err := w.appendOnce(draft{uri: uri.String(), rev: current + 1, contentHash: contentHash(content)}, content)
+	current, err := revisionOf(ctx, tx, uri.String())
 	if err != nil {
 		return err
 	}
-	if err := index(ctx, tx, record.at, record.head, content); err != nil {
+	head := header{URI: uri.String(), Rev: current + 1, GlossaryHash: w.glossaryHash, At: time.Now().Unix()}
+	record, err := encodeRecord(head, content)
+	if err != nil {
 		return err
 	}
-	return saveCheckpoint(ctx, tx, record.number)
+	return index(ctx, tx, head, content, record)
 }
 
-func (w *Writer) appendOnce(key draft, content []byte) (appended, error) {
-	if record, ok := w.appended[key]; ok {
-		return record, nil
+// revisionOf is the latest revision of an artifact, 0 when there is none.
+func revisionOf(ctx context.Context, tx *sql.Tx, name string) (rev int64, err error) {
+	err = tx.QueryRowContext(ctx, latestRevision, name).Scan(&rev)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
 	}
-	record := appended{head: header{URI: key.uri, Rev: key.rev, GlossaryHash: w.glossaryHash, At: time.Now().Unix()}}
-	payload, err := encodeRecord(record.head, content)
-	if err != nil {
-		return appended{}, err
-	}
-	record.at, record.number, err = w.store.log.Append(RecordKind, 0, payload)
-	if err != nil {
-		return appended{}, err
-	}
-	w.appended[key] = record
-	return record, nil
+	return rev, err
 }
 
 func (s *Store) RemoveIn(ctx context.Context, tx *sql.Tx, uri URI) error {
@@ -220,17 +174,15 @@ func (s *Store) RemoveIn(ctx context.Context, tx *sql.Tx, uri URI) error {
 }
 
 func (s *Store) Read(ctx context.Context, uri URI, rev int64) (Document, error) {
-	return s.read(ctx, s.db.View, uri, rev, cloned)
+	return s.read(ctx, s.db.View, uri, rev, whole)
 }
 
 func (s *Store) ReadIn(ctx context.Context, tx *sql.Tx, uri URI) (Document, error) {
 	within := func(_ context.Context, fn func(*sql.Tx) error) error { return fn(tx) }
-	return s.read(ctx, within, uri, 0, cloned)
+	return s.read(ctx, within, uri, 0, whole)
 }
 
-func cloned(content []byte) ([]byte, error) {
-	return bytes.Clone(content), nil
-}
+func whole(content []byte) ([]byte, error) { return content, nil }
 
 func (s *Store) ReadHeading(ctx context.Context, uri URI, rev int64, heading string) (Document, error) {
 	section, err := s.ReadSection(ctx, uri, rev, heading, 1)
@@ -266,13 +218,15 @@ func (s *Store) Outline(ctx context.Context, uri URI, rev int64) (Contents, erro
 
 func (s *Store) read(ctx context.Context, view func(context.Context, func(*sql.Tx) error) error, uri URI, rev int64, keep func([]byte) ([]byte, error)) (Document, error) {
 	name := uri.String()
-	query, args := latestLocation, []any{name}
-	if rev != 0 {
-		query, args = revisionLocation, []any{name, rev}
-	}
-	var at segment.Location
-	err := view(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, query, args...).Scan(&rev, &at.Segment, &at.Offset, &at.Length)
+	var payload []byte
+	err := view(ctx, func(tx *sql.Tx) (err error) {
+		if rev == 0 {
+			if rev, err = revisionOf(ctx, tx, name); err != nil {
+				return err
+			}
+		}
+		payload, err = packed.Read(ctx, tx, payload[:0], selectRecord, name, rev)
+		return err
 	})
 	if errors.Is(err, sql.ErrNoRows) && rev != 0 {
 		return Document{}, fmt.Errorf("%w: %s rev %d", ErrNotFound, name, rev)
@@ -281,22 +235,17 @@ func (s *Store) read(ctx context.Context, view func(context.Context, func(*sql.T
 		return Document{}, fmt.Errorf("%w: %s", ErrNotFound, name)
 	}
 	if err != nil {
-		return Document{}, fmt.Errorf("artifact: locate %s: %w", name, err)
+		return Document{}, fmt.Errorf("artifact: read %s: %w", name, err)
 	}
-	var document Document
-	visit := func(record segment.Record) error {
-		head, content, err := decodeRecord(record.Payload)
-		if err != nil {
-			return err
-		}
-		if head.URI != name || head.Rev != rev {
-			return fmt.Errorf("%w: the index points at %s revision %d", segment.ErrCorrupt, head.URI, head.Rev)
-		}
-		document.Revision = head.revision(uri, content)
-		document.Content, err = keep(content)
-		return err
+	head, content, err := decodeRecord(payload)
+	if err != nil {
+		return Document{}, fmt.Errorf("artifact: read %s: %w", name, err)
 	}
-	if err := s.log.Read(at, visit); err != nil {
+	if head.URI != name || head.Rev != rev {
+		return Document{}, fmt.Errorf("%w: the index points at %s revision %d", packed.ErrCorrupt, head.URI, head.Rev)
+	}
+	document := Document{Revision: head.revision(uri, content)}
+	if document.Content, err = keep(content); err != nil {
 		return Document{}, fmt.Errorf("artifact: read %s: %w", name, err)
 	}
 	return document, nil

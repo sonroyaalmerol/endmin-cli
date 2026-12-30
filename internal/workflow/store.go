@@ -22,7 +22,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/changes"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/flow"
@@ -113,11 +112,7 @@ func openReadOnlyHandle(agentDir string) (*storeHandle, error) {
 	if err != nil {
 		return nil, err
 	}
-	log, err := storage.OpenMetricLogReadOnly(agentDir)
-	if err != nil {
-		return nil, errors.Join(err, engine.Close())
-	}
-	return newStoreHandle(engine, log), nil
+	return newStoreHandle(engine), nil
 }
 
 func (s Store) Close() error {
@@ -712,18 +707,17 @@ func (s Store) writeFileMode(path string, data []byte, perm fs.FileMode) error {
 }
 
 type storeHandle struct {
-	engine  *storage.Engine
-	metrics *segment.Log
-	states  *stateCache
-	refs    int
+	engine *storage.Engine
+	states *stateCache
+	refs   int
 }
 
-func newStoreHandle(engine *storage.Engine, log *segment.Log) *storeHandle {
-	return &storeHandle{engine: engine, metrics: log, states: &stateCache{runs: map[string]runState{}}, refs: 1}
+func newStoreHandle(engine *storage.Engine) *storeHandle {
+	return &storeHandle{engine: engine, states: &stateCache{runs: map[string]runState{}}, refs: 1}
 }
 
 func (h *storeHandle) close() error {
-	return errors.Join(h.metrics.Close(), h.engine.Close())
+	return h.engine.Close()
 }
 
 var storeHandles = struct {
@@ -742,11 +736,7 @@ func acquireStore(agentDir string) (*storeHandle, error) {
 	if err != nil {
 		return nil, err
 	}
-	log, err := storage.OpenMetricLog(agentDir)
-	if err != nil {
-		return nil, errors.Join(err, engine.Close())
-	}
-	handle := newStoreHandle(engine, log)
+	handle := newStoreHandle(engine)
 	storeHandles.entries[agentDir] = handle
 	return handle, nil
 }

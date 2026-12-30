@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/packed"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 )
 
@@ -20,16 +20,16 @@ const (
 	advance     = `INSERT INTO stream_meta (stream, count, head_offset, updated_at) VALUES (?1, 1, ?2, ?3)
 		ON CONFLICT(stream) DO UPDATE SET count = count + 1, head_offset = head_offset + ?2, updated_at = ?3
 		RETURNING count, head_offset`
-	reserve    = `UPDATE stream_meta SET count = count + ?2 WHERE stream = ?1 RETURNING count`
-	insertTail = `INSERT INTO stream_tail (stream, seq, payload) VALUES (?, ?, ?)`
-	tailBytes  = `SELECT COALESCE(SUM(LENGTH(payload)), 0) FROM stream_tail WHERE stream = ?`
-	selectTail = `SELECT payload FROM stream_tail WHERE stream = ? ORDER BY seq`
-	dropTail   = `DELETE FROM stream_tail WHERE stream = ?`
-	indexChunk = `INSERT INTO stream_index (stream, seq, segment_id, offset, length, kind, at) VALUES (?, ?, ?, ?, ?, ?, ?)`
-	dropIndex  = `DELETE FROM stream_index WHERE stream = ?`
-	dropStream = `DELETE FROM stream_meta WHERE stream = ?`
-	putMeta    = `INSERT OR REPLACE INTO kv_state (bucket, key, value, updated_at) VALUES (?, ?, ?, unixepoch())`
-	dropMeta   = `DELETE FROM kv_state WHERE bucket = ? AND key = ?`
+	reserve     = `UPDATE stream_meta SET count = count + ?2 WHERE stream = ?1 RETURNING count`
+	insertTail  = `INSERT INTO stream_tail (stream, seq, payload) VALUES (?, ?, ?)`
+	tailBytes   = `SELECT COALESCE(SUM(LENGTH(payload)), 0) FROM stream_tail WHERE stream = ?`
+	selectTail  = `SELECT payload FROM stream_tail WHERE stream = ? ORDER BY seq`
+	dropTail    = `DELETE FROM stream_tail WHERE stream = ?`
+	insertChunk = `INSERT INTO stream_index (stream, seq, segment_id, offset, length, kind, at, payload) VALUES (?, ?, 0, 0, ?, ?, 0, ?)`
+	dropIndex   = `DELETE FROM stream_index WHERE stream = ?`
+	dropStream  = `DELETE FROM stream_meta WHERE stream = ?`
+	putMeta     = `INSERT OR REPLACE INTO kv_state (bucket, key, value, updated_at) VALUES (?, ?, ?, unixepoch())`
+	dropMeta    = `DELETE FROM kv_state WHERE bucket = ? AND key = ?`
 )
 
 type Writer struct {
@@ -132,26 +132,21 @@ func (w Writer) compact(id ID) (compacted bool, err error) {
 	if err != nil || len(joined) == 0 {
 		return false, err
 	}
-	var locations []segment.Location
-	if _, err := w.log.segments.Write(func(batch *segment.Batch) error {
-		for part := range slices.Chunk(joined, chunkBytes) {
-			at, err := batch.Append(recordKind, 0, part)
-			if err != nil {
-				return err
-			}
-			locations = append(locations, at)
+	var chunks [][]byte
+	for part := range slices.Chunk(joined, chunkBytes) {
+		chunk, err := packed.Pack(part)
+		if err != nil {
+			return false, err
 		}
-		return nil
-	}); err != nil {
-		return false, err
+		chunks = append(chunks, chunk)
 	}
 	var last int64
-	if err := w.tx.QueryRowContext(tier1.RootContext{}, reserve, name, len(locations)).Scan(&last); err != nil {
+	if err := w.tx.QueryRowContext(tier1.RootContext{}, reserve, name, len(chunks)).Scan(&last); err != nil {
 		return false, err
 	}
-	first := last - int64(len(locations)) + 1
-	for i, at := range locations {
-		if err := w.exec(indexChunk, name, first+int64(i), at.Segment, at.Offset, at.Length, recordKind, 0); err != nil {
+	first := last - int64(len(chunks)) + 1
+	for i, chunk := range chunks {
+		if err := w.exec(insertChunk, name, first+int64(i), len(chunk), recordKind, chunk); err != nil {
 			return false, err
 		}
 	}
@@ -159,45 +154,12 @@ func (w Writer) compact(id ID) (compacted bool, err error) {
 }
 
 func (l *Log) Delete(id ID) error {
-	if err := l.Update(func(w Writer) error {
+	return l.Update(func(w Writer) error {
 		return errors.Join(
 			w.exec(dropIndex, id.name()),
 			w.exec(dropTail, id.name()),
 			w.exec(dropStream, id.name()),
 			w.exec(dropMeta, id.bucket(), id.Key),
 		)
-	}); err != nil {
-		return err
-	}
-	return l.Update(Writer.retireUnindexed)
-}
-
-func (w Writer) retireUnindexed() (err error) {
-	manifest, err := w.log.segments.Manifest()
-	if err != nil {
-		return err
-	}
-	rows, err := w.tx.QueryContext(tier1.RootContext{}, liveSegments)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, rows.Close()) }()
-	live := map[uint64]bool{}
-	for rows.Next() {
-		var id uint64
-		if err := rows.Scan(&id); err != nil {
-			return err
-		}
-		live[id] = true
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	var unindexed []uint64
-	for _, sealed := range manifest.Segments {
-		if !live[sealed.ID] {
-			unindexed = append(unindexed, sealed.ID)
-		}
-	}
-	return w.log.segments.Retire(unindexed)
+	})
 }
