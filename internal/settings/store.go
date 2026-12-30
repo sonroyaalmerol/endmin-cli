@@ -18,7 +18,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/cold"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/migrate"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 )
 
@@ -110,9 +109,6 @@ func Open(agentDir string) (*Store, error) {
 		return nil, fmt.Errorf("settings: the agent directory is required")
 	}
 	path := filepath.Join(agentDir, DBName)
-	if _, err := migrate.SettingsDB(rootContext{}, path); err != nil {
-		return nil, fmt.Errorf("settings: migrate %s: %w", path, err)
-	}
 	db, err := tier1.OpenSettingsSQLite(rootContext{}, path, filePerm)
 	if err != nil {
 		return nil, fmt.Errorf("settings: open %s: %w", path, err)

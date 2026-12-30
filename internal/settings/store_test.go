@@ -1,11 +1,9 @@
 package settings_test
 
 import (
-	"encoding/binary"
 	"encoding/json"
 	"flag"
 	"fmt"
-	"hash/crc32"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -260,44 +258,13 @@ func seedRaw(t *testing.T, dir string, rows map[string]string, doc string) {
 	}
 }
 
-func legacyRecord(op byte, bucket, key, value string) []byte {
-	payload := []byte{op}
-	payload = binary.BigEndian.AppendUint16(payload, uint16(len(bucket)))
-	payload = append(payload, bucket...)
-	payload = binary.BigEndian.AppendUint32(payload, uint32(len(key)))
-	payload = append(payload, key...)
-	payload = append(payload, value...)
-	record := binary.BigEndian.AppendUint32(nil, uint32(4+len(payload)))
-	record = binary.BigEndian.AppendUint32(record, crc32.Checksum(payload, crc32.MakeTable(crc32.Castagnoli)))
-	return append(record, payload...)
-}
-
-func TestOpenReadsWhatALegacyDatabaseHolds(t *testing.T) {
-	const put, commit = 1, 3
-	dir := t.TempDir()
-	legacy := append(legacyRecord(put, "secrets", "brave", "brave-key"), legacyRecord(commit, "", "", "")...)
-	path := filepath.Join(dir, settings.DBName)
-	if err := os.WriteFile(path, legacy, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(path, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	value, found, err := open(t, dir).Secret(settings.SecretBrave)
-	if err != nil || !found || value != "brave-key" {
-		t.Fatalf("Secret after opening a legacy database = %q, %v, %v, want the stored key kept", value, found, err)
-	}
-	assertOwnerOnly(t, path)
-	if value, found := rawRecord(t, dir, "secrets", "brave"); !found || value != "brave-key" {
-		t.Fatalf("secrets/brave in the SQLite database = %q, %v, want the legacy key migrated into it", value, found)
-	}
-}
-
-func assertOwnerOnly(t *testing.T, path string) {
-	t.Helper()
+func TestTheDatabaseIsReadableByItsOwnerOnly(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		return
 	}
+	dir := t.TempDir()
+	open(t, dir)
+	path := filepath.Join(dir, settings.DBName)
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
