@@ -160,7 +160,7 @@ func TestAStartThatFailsKeepsNothing(t *testing.T) {
 	f, _ := leaseFixture(t)
 	spec, path := fileLease(t)
 	spec.Ready = "false"
-	f.host.leases.ReadyWait = 100 * time.Millisecond
+	f.host.leases.ReadyWait = time.Second
 	if _, err := f.host.leases.Start(t.Context(), spec); err == nil || !strings.Contains(err.Error(), "not ready") {
 		t.Fatalf("start = %v", err)
 	}
