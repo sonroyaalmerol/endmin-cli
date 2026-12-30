@@ -1,0 +1,16 @@
+document:
+  dsl: 2.0.0
+  name: ops
+  title: Ops
+  summary: "Operating live systems, including the user’s own computer. Choose Ops for installing applications or games, configuring launchers, troubleshooting peripherals and drivers, changing kernel settings, and managing local users or permissions. Also covers inspecting and changing servers, containers, Kubernetes clusters, networks and cloud services over ssh, kubectl, the Cloudflare API and similar tools, including changing their desired state in Git: GitOps repositories, Kubernetes manifests, Helm values and kustomizations that Argo CD or Flux apply."
+lead: orchestrator-ops
+prompt: prompt.md
+tools: [run_script]
+limits:
+  # Commands and file changes go through the ops tools, where they are vetted
+  # and logged.
+  refuse:
+    run_program: The ops workflow runs commands through ops_exec, which vets them and asks before a change; use that.
+    write: The ops workflow changes files only through an approved ops_exec change.
+    edit: The ops workflow changes files only through an approved ops_exec change.
+  read_only_scripts: Ops scripts are read-only. Make changes through ops_exec.

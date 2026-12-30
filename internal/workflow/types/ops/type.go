@@ -12,7 +12,6 @@ package ops
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -27,6 +26,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/builtin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/limits"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/cloudflare"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/gitops"
@@ -40,32 +41,16 @@ import (
 // Name identifies the ops workflow in settings and run state.
 const Name = "ops"
 
-//go:embed prompt.md
-var routing string
-
-// routingPrompt is the system prompt of every ops session.
-var routingPrompt = prompt.New("ops/prompt.md", routing)
-
-var native = []string{toolloop.RunScriptToolName}
-
-const commandsRefusal = "The ops workflow runs commands through ops_exec, which vets them and asks before a change; use that."
-
-// blocked are the agent's own tools an ops session refuses: commands and
-// file changes go through the ops tools, where they are vetted and logged.
-var blocked = map[string]string{
-	toolloop.RunProgramToolName: commandsRefusal,
-	"write":                     "The ops workflow changes files only through an approved ops_exec change.",
-	"edit":                      "The ops workflow changes files only through an approved ops_exec change.",
-}
+var written = builtin.Load(Name)
 
 // Type is the ops workflow as the host sees it.
 func Type() adapter.Type {
 	return adapter.Type{
 		Name:         Name,
-		Lead:         spec.OpsOrchestrator,
-		Title:        "Ops",
-		Description:  "Operating live systems, including the user’s own computer. Choose Ops for installing applications or games, configuring launchers, troubleshooting peripherals and drivers, changing kernel settings, and managing local users or permissions. Also covers inspecting and changing servers, containers, Kubernetes clusters, networks and cloud services over ssh, kubectl, the Cloudflare API and similar tools, including changing their desired state in Git: GitOps repositories, Kubernetes manifests, Helm values and kustomizations that Argo CD or Flux apply.",
-		Prompt:       routingPrompt.Text(),
+		Lead:         written.Role(),
+		Title:        written.Document.Title,
+		Description:  written.Document.Summary,
+		Prompt:       written.System().Text(),
 		PromptScopes: promptScopes,
 		Describe: func(models spec.ModelConfig) adapter.Description {
 			return toolkit.Describe(build(nil, adapter.Deps{Models: models.Now}, nil, nil))
@@ -73,7 +58,7 @@ func Type() adapter.Type {
 		Tools: allToolNames(),
 		ToolSets: func(desc adapter.Description) (known, active []string) {
 			known, active = adapter.DescribedToolSets(desc)
-			return append(known, native...), append(active, native...)
+			return append(known, written.Tools...), append(active, written.Tools...)
 		},
 		Output: adapter.RemainingOutput,
 		New:    New,
@@ -90,7 +75,7 @@ func promptScopes(tempDir string) ([]adapter.PromptScope, error) {
 			Stage:     spec.StageOperate,
 			Workspace: tempDir,
 			Tools:     worker.LoopTools(tools, nil),
-			Builtins:  native,
+			Builtins:  written.Tools,
 		})
 		if err != nil {
 			return nil, err
@@ -105,7 +90,7 @@ func New(deps adapter.Deps) (adapter.Driver, error) {
 	executor := NewExecutor(deps)
 	monitor := worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name).Guarded(deps.Repeats)
 	done := &journal{auditDir: auditDir(deps.AgentDir)}
-	options := toolkit.Options{Blocked: blocked, Commands: []toolkit.Command{{
+	options := toolkit.Options{Limits: limits.New(written.Limits, nil), Commands: []toolkit.Command{{
 		Spec: worker.LogsCommandSpec,
 		Run:  func(ctx context.Context, _ string) error { return monitor.BrowseLogs(ctx) },
 	}, {
@@ -126,20 +111,7 @@ func New(deps adapter.Deps) (adapter.Driver, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &opsDriver{driver}, nil
-}
-
-type opsDriver struct{ *toolkit.Driver }
-
-func (d *opsDriver) OnToolCall(ctx context.Context, ev adapter.ToolCallEvent) (*adapter.Block, map[string]any) {
-	if ev.ToolName == toolloop.RunScriptToolName {
-		for key, value := range ev.Input {
-			if strings.EqualFold(key, "write") && value != false {
-				return &adapter.Block{Block: true, Reason: "Ops scripts are read-only. Make changes through ops_exec."}, nil
-			}
-		}
-	}
-	return d.Driver.OnToolCall(ctx, ev)
+	return driver, nil
 }
 
 // NewExecutor runs commands on the targets of a session.

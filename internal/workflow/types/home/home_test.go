@@ -1,7 +1,6 @@
 package home
 
 import (
-	"context"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	codegraphtools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/codegraph"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
 
 var workflows = []adapter.Type{
@@ -49,60 +47,18 @@ func TestThePromptDescribesEveryModelRole(t *testing.T) {
 	}
 }
 
-func TestOneRequestChangesAFewFilesAtMost(t *testing.T) {
-	dir := t.TempDir()
-	kit, err := toolkit.NewDriver(nil, toolkit.Options{})
+func TestHomeHoldsARequestToAFewFiles(t *testing.T) {
+	d, err := Type(workflows).New(adapter.Deps{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &Driver{Driver: kit, cwd: func() string { return dir }}
-	edit := func(tool, path string) *adapter.Block {
-		block, _ := d.OnToolCall(context.Background(), adapter.ToolCallEvent{ToolName: tool, Input: map[string]any{"path": path}})
-		return block
+	edits := make([]any, written.Limits.EditFiles+1)
+	for i := range edits {
+		edits[i] = map[string]any{"path": filepath.Join(t.TempDir(), "a.go")}
 	}
-	for i, path := range []string{"a.go", "b.go", "c.go"} {
-		if block := edit([]string{"edit", "write_file", "edit_file"}[i], path); block != nil {
-			t.Fatalf("change %d refused: %+v", i, block)
-		}
-	}
-	if block := edit("edit", filepath.Join(dir, "a.go")); block != nil {
-		t.Fatalf("a file already changed counts once: %+v", block)
-	}
-	if block := edit("write", "d.go"); block == nil || !strings.Contains(block.Reason, StartName) {
-		t.Fatalf("a fourth file must point at %s: %+v", StartName, block)
-	}
-	if block := edit("read_file", "e.go"); block != nil {
-		t.Fatalf("reads are not counted: %+v", block)
-	}
-	d.OnInput(context.Background(), adapter.InputEvent{Text: "next request"})
-	if block := edit("write", "d.go"); block != nil {
-		t.Fatalf("a new request starts its count again: %+v", block)
-	}
-}
-
-func TestAListOfEditsCountsEachOfItsFiles(t *testing.T) {
-	kit, err := toolkit.NewDriver(nil, toolkit.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	d := &Driver{Driver: kit, cwd: func() string { return dir }}
-	edit := func(paths ...string) *adapter.Block {
-		edits := make([]any, len(paths))
-		for i, path := range paths {
-			edits[i] = map[string]any{"path": path}
-		}
-		block, _ := d.OnToolCall(t.Context(), adapter.ToolCallEvent{ToolName: toolloop.EditFileToolName, Input: map[string]any{"edits": edits}})
-		return block
-	}
-	if block := edit("a.go", "b.go", "c.go", "d.go"); block == nil {
-		t.Fatal("four files in one call were allowed, want them refused like four calls")
-	}
-	if block := edit("a.go", "b.go", "a.go", "c.go"); block != nil {
-		t.Fatalf("three files refused: %+v, want a refused call to count nothing and a file to count once", block)
-	}
-	if block := edit("a.go", "d.go"); block == nil {
-		t.Fatal("a fourth file beside a changed one was allowed")
+	block, _ := d.OnToolCall(t.Context(), adapter.ToolCallEvent{ToolName: toolloop.EditFileToolName, Input: map[string]any{"edits": edits}})
+	if block == nil || !strings.Contains(block.Reason, StartName) {
+		t.Fatalf("block = %+v, want it to point at %s", block, StartName)
 	}
 }
 

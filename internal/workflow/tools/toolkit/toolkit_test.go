@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/limits"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/manifest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
 
@@ -41,8 +43,8 @@ func TestTheDriverBlocksToolKindsAndRedactsResults(t *testing.T) {
 		},
 	}
 	driver, err := toolkit.NewDriver([]toolkit.Tool{echo}, toolkit.Options{
-		Blocked: map[string]string{"run_program": "use the ops tools"},
-		Redact:  func(text string) string { return strings.ReplaceAll(text, "s3cret", "{{secret:x}}") },
+		Limits: limits.New(manifest.Limits{Refuse: map[string]string{"run_program": "use the ops tools"}}, nil),
+		Redact: func(text string) string { return strings.ReplaceAll(text, "s3cret", "{{secret:x}}") },
 	})
 	if err != nil {
 		t.Fatal(err)

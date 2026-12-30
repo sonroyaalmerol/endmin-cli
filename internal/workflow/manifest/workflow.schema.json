@@ -27,7 +27,16 @@
       "propertyNames": { "$ref": "#/$defs/outcome" },
       "additionalProperties": { "type": "string" }
     },
-    "tools": { "$ref": "#/$defs/names" }
+    "tools": { "$ref": "#/$defs/names" },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "edit_files": { "type": "integer", "minimum": 0 },
+        "refuse": { "type": "object", "additionalProperties": { "type": "string", "minLength": 1 } },
+        "read_only_scripts": { "type": "string", "minLength": 1 }
+      }
+    }
   },
   "$defs": {
     "name": { "type": "string", "pattern": "^[a-z][a-z0-9]*([_-][a-z0-9]+)*$" },

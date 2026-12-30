@@ -48,6 +48,7 @@ var layers = map[string][]string{
 	"internal/workflow/flow":                 {"internal/workflow", "internal/llm", "internal/agent", "core"},
 	"internal/workflow/manifest":             {"internal/workflow/types", "internal/workflow/tools", "internal/llm", "internal/agent", "core"},
 	"internal/workflow/builtin":              {"internal/workflow/types", "internal/workflow/tools", "internal/llm", "internal/agent", "core"},
+	"internal/workflow/limits":               {"internal/workflow/types", "internal/workflow/tools", "internal/agent", "core"},
 	"internal/workflow/engine":               {"internal/workflow/types", "internal/workflow/worker", "internal/llm", "internal/agent", "core"},
 	"internal/workflow/worker":               {"internal/workflow/types"},
 	"core":                                   {"internal/ui/app", "internal/ui/daemon", "internal/ui/tui", "internal/ui/web"},

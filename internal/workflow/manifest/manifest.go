@@ -52,9 +52,21 @@ type Manifest struct {
 	Outcomes map[spec.Outcome]string `yaml:"outcomes"`
 	// Tools are the tools of a workflow without stages.
 	Tools []string `yaml:"tools"`
+	// Limits hold the sessions back from what the agent's own tools can do.
+	Limits Limits `yaml:"limits"`
 
 	system *prompt.Source
 	flow   *flow.Definition
+}
+
+// Limits are what sessions may not do with the agent's own tools.
+type Limits struct {
+	// EditFiles is how many files one request may change; zero is no limit.
+	EditFiles int `yaml:"edit_files"`
+	// Refuse are tools a session is refused, each with the reason it is told.
+	Refuse map[string]string `yaml:"refuse"`
+	// ReadOnlyScripts refuses scripts that ask to write, with this reason.
+	ReadOnlyScripts string `yaml:"read_only_scripts"`
 }
 
 // Document names a workflow.
@@ -105,7 +117,7 @@ func LoadFile(file string) (m *Manifest, err error) {
 	defer func() { err = errors.Join(err, root.Close()) }()
 	name := filepath.Base(file)
 	return Load(root.FS(), name, func(from, text string) *prompt.Source {
-		return prompt.New(name+"/"+from, strings.ReplaceAll(text, "{{", `{{"{{"}}`))
+		return prompt.Raw(name+"/"+from, text)
 	})
 }
 
@@ -179,6 +191,8 @@ func (m *Manifest) check() error {
 		return fmt.Errorf("%d stages are more than the %d a workflow may have", len(m.Stages), MaxStages)
 	case len(m.Stages) > 0 && len(m.Tools) > 0:
 		return errors.New("tools are for a workflow without stages; give each stage its own")
+	case m.Limits.EditFiles < 0:
+		return errors.New("limits.edit_files must not be negative")
 	case len(m.Stages) == 0 && (m.Recovery != "" || len(m.Outcomes) > 0):
 		return errors.New("recovery and outcomes are for a workflow with stages")
 	}

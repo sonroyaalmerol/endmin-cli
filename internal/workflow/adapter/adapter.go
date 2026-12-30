@@ -5,7 +5,7 @@
 // routing prompt. A type plugs in by returning a Type whose New builds a
 // Driver, and the host only ever talks to that Driver. The coding workflow in
 // internal/workflow/types/coding is one such type; another workflow lives in its own
-// package beside it and reuses the stage packages under internal/workflow/stages.
+// package beside it.
 package adapter
 
 import (

@@ -126,6 +126,7 @@ type Source struct {
 	// keys are the values each use gives it, with With.
 	keys  []string
 	whole []part
+	raw   bool
 
 	once     sync.Once
 	rendered string
@@ -150,6 +151,13 @@ func New(name, text string, keys ...string) *Source {
 	reg.sources = append(reg.sources, s)
 	reg.Unlock()
 	return s
+}
+
+// Raw is a source the harness did not write, such as a user's: it reaches the
+// model as it is, and is not held to the rules of the harness's own.
+func Raw(name, text string) *Source {
+	text = strings.TrimSpace(text)
+	return &Source{name: name, text: text, whole: []part{{content: text}}, raw: true}
 }
 
 // NewFS registers every Markdown file of fsys as a source named prefix/path.
@@ -243,6 +251,9 @@ func (s *Source) With(data map[string]any) Text {
 // Render renders the source against what is registered, with a stand-in for
 // each key a use gives.
 func (s *Source) Render() (string, error) {
+	if s.raw {
+		return s.text, nil
+	}
 	s.once.Do(func() {
 		s.rendered, s.err = s.execute(nil)
 	})

@@ -1,8 +1,8 @@
 // Package toolkit builds a workflow driver from a list of tools.
 //
 // A workflow type whose work is "call the right tools, with the right
-// guards" does not need an engine of its own: it lists its tools, names the
-// host tools it refuses, and NewDriver gives it an adapter.Driver. Tool
+// guards" does not need an engine of its own: it lists its tools and limits,
+// and NewDriver gives it an adapter.Driver. Tool
 // packages such as opstools and opstools/change return []Tool, so any workflow
 // can reuse them by adding them to its list.
 package toolkit
@@ -18,6 +18,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/limits"
 )
 
 // Tool is one tool a workflow offers: its schema for the model and the code
@@ -26,7 +27,9 @@ type Tool = adapter.Tool
 
 // Options shape a Driver beyond its tools.
 type Options struct {
-	Blocked map[string]string
+	// Limits is what the session may not do with the host's tools; nil is
+	// all.
+	Limits *limits.Guard
 	// Redact cleans every result before the model sees it; nil keeps it.
 	Redact func(string) string
 	// Commands are the slash commands the workflow offers.
@@ -115,11 +118,8 @@ func (d *Driver) Execute(ctx context.Context, name, _ string, params json.RawMes
 	return result, err
 }
 
-func (d *Driver) OnToolCall(_ context.Context, ev adapter.ToolCallEvent) (*adapter.Block, map[string]any) {
-	if reason, blocked := d.options.Blocked[adapter.NativeToolName(ev.ToolName)]; blocked {
-		return &adapter.Block{Block: true, Reason: reason}, nil
-	}
-	return nil, nil
+func (d *Driver) OnToolCall(ctx context.Context, ev adapter.ToolCallEvent) (*adapter.Block, map[string]any) {
+	return d.options.Limits.Check(ctx, ev), nil
 }
 
 func (d *Driver) redact() func(string) string {
@@ -137,6 +137,7 @@ func (d *Driver) Changed(context.Context, adapter.ToolCallEvent, []string) ([]st
 }
 func (d *Driver) OnAgentSettled(context.Context, adapter.SettledEvent) {}
 func (d *Driver) OnInput(context.Context, adapter.InputEvent) adapter.InputResult {
+	d.options.Limits.Request()
 	return adapter.InputResult{Action: adapter.InputContinue}
 }
 func (d *Driver) OnResume(context.Context, adapter.ResumeEvent) bool { return false }

@@ -1,8 +1,7 @@
 // Package coding is the coding workflow: Research, Plan and Execute
 // over a Git repository.
 //
-// Type is its entry point for the host. The stages come from the reusable
-// packages under internal/workflow/stages; this package adds what makes the
+// Type is its entry point for the host. This package adds what makes the
 // workflow about code: the Engine that drives a session through the stages,
 // its tools and commands, the discovery, implementation, refine and review
 // workers and their briefs in workers/. Its stages, their contracts and its

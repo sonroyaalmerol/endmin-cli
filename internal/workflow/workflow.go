@@ -510,12 +510,12 @@ func RefusalText(reason, stage string, allowed []string, next string) string {
 	return render(reason, stage, allowed, next)
 }
 
-// toolWorkflowStart opens a run.
-const toolWorkflowStart = "workflow_start"
+// StartTool hands work to a workflow.
+const StartTool = "workflow_start"
 
 func NextStep(tool string, stage int, allowed []string) string {
 	switch {
-	case stage < StageResearch && slices.Contains(allowed, toolWorkflowStart):
+	case stage < StageResearch && slices.Contains(allowed, StartTool):
 		return NextNoRun
 	case stage < StageResearch:
 		return NextUseAllowed

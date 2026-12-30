@@ -13,12 +13,13 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
 
 // Name is the tool.
-const Name = "workflow_start"
+const Name = workflow.StartTool
 
 // Home is the type that holds the conversation; it calls, but is never
 // called, and needs no reason to.

@@ -1,0 +1,37 @@
+document:
+  dsl: 2.0.0
+  name: home
+  title: Endmin
+  summary: "The conversation itself: questions, opinions, reviews and small changes, and handing larger work to the workflow it fits."
+lead: home
+prompt: prompt.md
+tools:
+  # The agent's own: home reads, edits a little, and runs commands.
+  - read
+  - edit
+  - write
+  - run_program
+  - ls
+  - grep
+  - find
+  - read_file
+  - glob_files
+  - grep_search
+  - edit_file
+  - git_inspect
+  - project_check
+  - run_script
+  - background
+  - wait_until
+  # The host's.
+  - read_skill
+  - ask_user
+  - todo
+  - read_more
+  - history_search
+  - read_result
+  - web_search
+  - fetch_content
+limits:
+  # Past this many files a request has to go to a workflow.
+  edit_files: 3
