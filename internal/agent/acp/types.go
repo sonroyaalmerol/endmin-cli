@@ -3,11 +3,11 @@ package acp
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
-	"unicode/utf8"
 )
 
 const ProtocolVersion = 1
@@ -410,74 +410,54 @@ func decodeUpdateKind(data []byte) (string, error) {
 	return head.SessionUpdate, nil
 }
 
-const sessionUpdateKey = "sessionUpdate"
+const sessionUpdateKey = `"sessionUpdate"`
 
+type kindDecoder struct {
+	text jsontext.Decoder
+	from bytes.Buffer
+}
+
+var kindDecoders = sync.Pool{New: func() any { return new(kindDecoder) }}
+
+// updateKind leaves what encoding/json reads in its own way, such as a key in
+// another case, to it. The buffer has the decoder read data in place.
 func updateKind(data []byte) (string, error) {
-	i := skipJSONSpace(data, 0)
-	if i >= len(data) || data[i] != '{' {
+	d := kindDecoders.Get().(*kindDecoder)
+	defer func() {
+		d.from = bytes.Buffer{}
+		kindDecoders.Put(d)
+	}()
+	d.from = *bytes.NewBuffer(data)
+	d.text.Reset(&d.from, jsontext.AllowDuplicateNames(true))
+	if start, err := d.text.ReadToken(); err != nil || start.Kind() != '{' {
 		return decodeUpdateKind(data)
 	}
-	i++
 	kind := ""
-	for {
-		i = skipJSONSpace(data, i)
-		if i >= len(data) {
+	for d.text.PeekKind() == '"' {
+		key, err := d.text.ReadValue()
+		if err != nil || oddUpdateKey(key) {
 			return decodeUpdateKind(data)
 		}
-		if data[i] == '}' {
-			return kind, nil
-		}
-		if data[i] != '"' {
-			return decodeUpdateKind(data)
-		}
-		keyEnd, ok := scanJSONString(data, i)
-		if !ok {
-			return decodeUpdateKind(data)
-		}
-		key := data[i+1 : keyEnd-1]
-		if bytes.IndexByte(key, '\\') >= 0 {
-			return decodeUpdateKind(data)
-		}
-		i = skipJSONSpace(data, keyEnd)
-		if i >= len(data) || data[i] != ':' {
-			return decodeUpdateKind(data)
-		}
-		i = skipJSONSpace(data, i+1)
-		if i >= len(data) {
-			return decodeUpdateKind(data)
-		}
-		valueEnd, ok := scanJSONValue(data, i)
-		if !ok {
-			return decodeUpdateKind(data)
-		}
-		if string(key) == sessionUpdateKey {
-			if data[i] == '"' {
-				value := data[i+1 : valueEnd-1]
-				if bytes.IndexByte(value, '\\') >= 0 || !utf8.Valid(value) {
-					return decodeUpdateKind(data)
-				}
-				kind = updateKindName(value)
-			} else {
-				if string(data[i:valueEnd]) != "null" {
-					return decodeUpdateKind(data)
-				}
+		if string(key) != sessionUpdateKey {
+			if err := d.text.SkipValue(); err != nil {
+				return decodeUpdateKind(data)
 			}
-		} else if ambiguousSessionUpdateKey(key) {
+			continue
+		}
+		value, err := d.text.ReadValue()
+		if err != nil || value.Kind() != '"' || bytes.IndexByte(value, '\\') >= 0 {
 			return decodeUpdateKind(data)
 		}
-		i = skipJSONSpace(data, valueEnd)
-		if i >= len(data) {
-			return decodeUpdateKind(data)
-		}
-		switch data[i] {
-		case ',':
-			i++
-		case '}':
-			return kind, nil
-		default:
-			return decodeUpdateKind(data)
-		}
+		kind = updateKindName(value[1 : len(value)-1])
 	}
+	if _, err := d.text.ReadToken(); err != nil {
+		return decodeUpdateKind(data)
+	}
+	return kind, nil
+}
+
+func oddUpdateKey(key []byte) bool {
+	return bytes.IndexByte(key, '\\') >= 0 || string(key) != sessionUpdateKey && bytes.EqualFold(key, []byte(sessionUpdateKey))
 }
 
 func updateKindName(value []byte) string {
@@ -510,102 +490,6 @@ func updateKindName(value []byte) string {
 		return UpdateAccount
 	}
 	return string(value)
-}
-
-func ambiguousSessionUpdateKey(key []byte) bool {
-	for _, b := range key {
-		if b >= 0x80 {
-			return true
-		}
-	}
-	if len(key) != len(sessionUpdateKey) {
-		return false
-	}
-	for i := range key {
-		left := lowerASCII(key[i])
-		right := lowerASCII(sessionUpdateKey[i])
-		if left != right {
-			return false
-		}
-	}
-	return true
-}
-
-func lowerASCII(b byte) byte {
-	if b >= 'A' && b <= 'Z' {
-		return b + ('a' - 'A')
-	}
-	return b
-}
-
-func skipJSONSpace(data []byte, i int) int {
-	for i < len(data) {
-		switch data[i] {
-		case ' ', '\t', '\n', '\r':
-			i++
-		default:
-			return i
-		}
-	}
-	return i
-}
-
-func scanJSONString(data []byte, i int) (int, bool) {
-	i++
-	for i < len(data) {
-		switch data[i] {
-		case '\\':
-			i += 2
-		case '"':
-			return i + 1, true
-		default:
-			i++
-		}
-	}
-	return i, false
-}
-
-func scanJSONValue(data []byte, i int) (int, bool) {
-	switch data[i] {
-	case '"':
-		return scanJSONString(data, i)
-	case '{', '[':
-		return scanJSONComposite(data, i)
-	default:
-		start := i
-		for i < len(data) {
-			switch data[i] {
-			case ',', '}', ']', ' ', '\t', '\n', '\r':
-				return i, i > start
-			}
-			i++
-		}
-		return i, i > start
-	}
-}
-
-func scanJSONComposite(data []byte, i int) (int, bool) {
-	depth := 0
-	for i < len(data) {
-		switch data[i] {
-		case '"':
-			end, ok := scanJSONString(data, i)
-			if !ok {
-				return i, false
-			}
-			i = end
-			continue
-		case '{', '[':
-			depth++
-		case '}', ']':
-			depth--
-			if depth == 0 {
-				return i + 1, true
-			}
-		}
-		i++
-	}
-	return i, false
 }
 
 func (u SessionUpdate) MarshalJSON() ([]byte, error) {
