@@ -1072,6 +1072,7 @@ const governancePrefix = "The %s call was blocked by the %s workflow: %s. Contin
 
 type Previews interface {
 	For(runID string, dirs []string) preview.ForRun
+	RunEnded(runID string)
 }
 
 func WithPreviews(p Previews) Option {

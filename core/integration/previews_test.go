@@ -57,5 +57,11 @@ func TestAModelShowsWhatItBuilds(t *testing.T) {
 		if shown := service.List(run.ID()); len(shown) != 1 {
 			t.Errorf("%s: the run shows %+v", workflow, shown)
 		}
+		if err := run.Close(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if shown := service.List(run.ID()); len(shown) != 0 {
+			t.Errorf("%s: the closed run still shows %+v", workflow, shown)
+		}
 	}
 }

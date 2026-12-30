@@ -996,6 +996,9 @@ func (c *Core) remove(id string) {
 	}
 	c.mu.Unlock()
 	if known {
+		if c.opts.previews != nil {
+			c.opts.previews.RunEnded(id)
+		}
 		c.notices.Publish(RunNotice{Type: RunClosed, RunID: id})
 	}
 }
