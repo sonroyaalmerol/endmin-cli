@@ -28,6 +28,11 @@ type Guard struct {
 
 // New is a guard for a session that works in cwd.
 func New(limits manifest.Limits, cwd func() string) *Guard {
+	refused := make(map[string]string, len(limits.Refuse))
+	for name, reason := range limits.Refuse {
+		refused[adapter.NativeToolName(name)] = reason
+	}
+	limits.Refuse = refused
 	return &Guard{limits: limits, cwd: cwd}
 }
 

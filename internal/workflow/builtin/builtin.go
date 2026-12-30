@@ -14,6 +14,9 @@ import (
 //go:embed */*.yaml */*.md
 var files embed.FS
 
+// Names are the names of the workflows, which no other can have.
+func Names() []string { return []string{"home", "coding", "ops"} }
+
 // Load is the workflow of that name. Its prompts are templates that read the
 // harness's facts; keys name what its system prompt is given besides.
 func Load(name string, keys ...string) *manifest.Manifest {

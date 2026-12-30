@@ -112,3 +112,5 @@ var outcomeMeaning = map[workflow.Outcome]string{
 	workflow.OutcomeDone:    "the run is complete",
 	workflow.OutcomeBlocked: "the approach cannot work; record the evidence so a recovery pass can find another",
 }
+
+func init() { prompt.Tools(ToolControl, ToolHandoff) }

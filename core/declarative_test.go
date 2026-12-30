@@ -10,174 +10,105 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/driver"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/registry"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/call"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/declared"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/home"
 )
 
-func TestDeclarativeWorkflowDiscoveryStartsSuspendsResumesAndFinishes(t *testing.T) {
-	const (
-		promptText = "Confirm the release notes are ready."
-		task       = "check the release"
-		resumed    = "release verified"
-	)
-	projectDir := t.TempDir()
-	workflowDir := filepath.Join(projectDir, ".endmin", "workflows")
-	if err := os.MkdirAll(workflowDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(workflowDir, "prompt.md"), []byte(promptText), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	manifest := `document:
-  dsl: 1.0.0
+const releaseCheck = `document:
+  dsl: 2.0.0
   name: release-check
   title: Release check
-  summary: Check release readiness
-do:
-  - prepare:
-      call: endmin:stage
-      with:
-        export:
-          as: prepared
-  - verify:
-      call: endmin:stage
-      with:
-        prompt: ./prompt.md
+  summary: Check that a release is ready.
+prompt: ./prompt.md
+stages:
+  - name: prepare
+    starts: nobody listed what the release holds
+    contract: List what the release holds.
+    routes: {advance: verify, blocked: recover}
+    handoff: {headings: [Contents]}
+    tools: [read_file]
+  - name: verify
+    contract: Confirm that the release is ready.
+    routes: {done: end, blocked: recover}
+    handoff: {headings: [Verdict]}
+    tools: [read_file, run_program]
 `
-	if err := os.WriteFile(filepath.Join(workflowDir, "release-check.workflow.yaml"), []byte(manifest), 0o600); err != nil {
+
+func writeReleaseCheck(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-
-	reached := make(chan driver.StepRequest, 1)
-	release := make(chan struct{})
-	firstRunner := func(ctx context.Context, req driver.StepRequest) (driver.StepOutput, error) {
-		if req.Step.Name == "prepare" {
-			return driver.StepOutput{Report: "prepared"}, nil
-		}
-		reached <- req
-		select {
-		case <-release:
-			return driver.StepOutput{}, errors.New("suspended run abandoned")
-		case <-ctx.Done():
-			return driver.StepOutput{}, ctx.Err()
+	for name, text := range map[string]string{"release-check.workflow.yaml": releaseCheck, "prompt.md": "Trust no changelog."} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
 		}
 	}
-	discovered, errs := registry.DiscoverWithOptions([]driver.Option{driver.WithStepRunner(firstRunner)}, workflowDir)
+}
+
+func TestAUsersWorkflowRunsThroughItsStagesAndHandsBack(t *testing.T) {
+	dir := t.TempDir()
+	writeReleaseCheck(t, dir)
+	found, errs := declared.Discover(dir)
 	if len(errs) != 0 {
-		t.Fatalf("DiscoverWithOptions errors = %v; want none", errs)
+		t.Fatal(errs)
 	}
 	saved := builtinTypes
-	builtinTypes = buildTypes(discovered...)
+	builtinTypes = buildTypes(found...)
 	t.Cleanup(func() { builtinTypes = saved })
-
-	typ, err := LookupType("release-check")
-	if err != nil {
-		t.Fatalf("LookupType(release-check) error = %v; want a discovered workflow", err)
-	}
-	if typ.Title != "Release check" || !strings.HasPrefix(typ.Description, "Check release readiness") || typ.Lead != spec.Orchestrator {
-		t.Fatalf("type title=%q description=%q lead=%q; want the manifest title, summary and default lead", typ.Title, typ.Description, typ.Lead)
-	}
-	entries := make([]string, 0, len(typ.Entries))
-	for _, entry := range typ.Entries {
-		entries = append(entries, entry.Name)
-	}
-	if strings.Join(entries, ",") != "prepare,verify" {
-		t.Fatalf("entries = %v; want [prepare verify]", entries)
-	}
-	if !slices.ContainsFunc(Types(), func(t adapter.Type) bool { return t.Name == "release-check" }) {
-		t.Fatal("Types() lacks release-check; want the discovered workflow listed")
-	}
-	const homeLine = "- release-check (Release check): Check release readiness"
-	if text := home.Type(Workflows()).Prompt.String(); !strings.Contains(text, homeLine) || !strings.Contains(text, "Entries: prepare; verify.") {
-		t.Fatalf("home's routing prompt lacks the workflow line %q with its entries:\n%s", homeLine, text)
+	const homeLine = "- release-check (Release check): Check that a release is ready."
+	if text := home.Type(Workflows()).Prompt.String(); !strings.Contains(text, homeLine) || !strings.Contains(text, "Entries: prepare, when nobody listed what the release holds; verify.") {
+		t.Fatalf("home's prompt lacks %q with its entries:\n%s", homeLine, text)
 	}
 
 	f := newFixture(t, atHome)
-	if err := f.host.Input(t.Context(), "/release-check "+task, DeliverAsFollowUp); err != nil {
+	host := f.host
+	var calls atomic.Int32
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond, PromptHook: func(ctx context.Context, _ acp.PromptParams) {
+		marker, ok := workflow.StageMarker(host)
+		if !ok || marker.Workflow != "release-check" || host.homeInFront() {
+			return
+		}
+		calls.Add(1)
+		markdown, outcome := "## Contents\n\nOne fix.\n", "advance"
+		if marker.Stage == 1 {
+			markdown, outcome = "## Verdict\n\nReady to ship.\n", "done"
+		}
+		result, err := testkit.CallBridge(ctx, host.bridge.Path, host.bridge.Token, "workflow_handoff", map[string]any{"markdown": markdown, "outcome": outcome})
+		if err == nil && result.IsError {
+			err = errors.New(result.Text)
+		}
+		f.errs.Add(err)
+	}})
+	if err := host.Input(t.Context(), "/release-check check the release", DeliverAsFollowUp); err != nil {
 		t.Fatal(err)
 	}
-	var verifyReq driver.StepRequest
-	testkit.WaitFor(t, 5*time.Second, func() bool {
-		select {
-		case verifyReq = <-reached:
-			return true
-		default:
-			return false
-		}
-	}, "release-check to reach verify")
-	if got := f.stackNames(); got != "home>release-check" {
-		t.Fatalf("stack = %q; want home>release-check", got)
+	testkit.WaitFor(t, 10*time.Second, func() bool {
+		return f.errs.First() != nil || calls.Load() == 2 && host.homeInFront() && !host.queue.Busy()
+	}, "the workflow to end and home to take over")
+	if err := f.errs.First(); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(verifyReq.Prompt, promptText) || !strings.Contains(verifyReq.Prompt, task) || !strings.Contains(verifyReq.Prompt, "prepared") {
-		t.Fatalf("verify prompt = %q; want the task, the relative prompt file and the exported variable", verifyReq.Prompt)
-	}
-
-	checkpoint, err := f.host.driver.Suspend(t.Context(), adapter.Call{Workflow: "other", Why: "test suspend"})
-	if err != nil {
-		t.Fatalf("Suspend error = %v; want a checkpoint", err)
-	}
-	if !json.Valid([]byte(checkpoint)) {
-		t.Fatalf("checkpoint = %q; want valid JSON", checkpoint)
-	}
-	cp, err := driver.UnmarshalCheckpoint(checkpoint)
-	if err != nil {
-		t.Fatalf("UnmarshalCheckpoint error = %v; want a readable checkpoint", err)
-	}
-	if cp.StepIndex != 1 || cp.StepName != "verify" || cp.Vars["prepared"] != "prepared" {
-		t.Fatalf("checkpoint = %+v; want position (1, verify) with prepared=prepared", cp)
-	}
-
-	var resumedSteps []string
-	var resumedReq driver.StepRequest
-	resumedRunner := func(_ context.Context, req driver.StepRequest) (driver.StepOutput, error) {
-		resumedSteps = append(resumedSteps, req.Step.Name)
-		resumedReq = req
-		return driver.StepOutput{Report: resumed}, nil
-	}
-	resumedTypes, errs := registry.DiscoverWithOptions([]driver.Option{driver.WithStepRunner(resumedRunner)}, workflowDir)
-	if len(errs) != 0 || len(resumedTypes) != 1 {
-		t.Fatalf("resumed discovery = (%d types, %v); want one type and no errors", len(resumedTypes), errs)
-	}
-	resumedDriver, err := resumedTypes[0].New(f.host.deps())
-	if err != nil {
-		t.Fatalf("New resumed driver error = %v; want a driver", err)
-	}
-	if err := resumedDriver.Resume(t.Context(), adapter.Return{
-		Workflow:   "release-check",
-		Brief:      adapter.Brief{Task: task},
-		Checkpoint: checkpoint,
-		Call:       &adapter.Call{Workflow: "other", Why: "test suspend"},
-		Result:     &adapter.Finished{Workflow: "other", Outcome: adapter.OutcomeDone, Report: "called report"},
-	}); err != nil {
-		t.Fatalf("Resume error = %v; want the workflow to carry on", err)
-	}
-	if strings.Join(resumedSteps, ",") != "verify" {
-		t.Fatalf("resumed steps = %v; want only verify from the checkpoint", resumedSteps)
-	}
-	if resumedReq.Vars["prepared"] != "prepared" || resumedReq.Vars["result"] != "called report" {
-		t.Fatalf("resumed vars = %v; want prepared and result from checkpoint and return", resumedReq.Vars)
-	}
-	if !strings.Contains(resumedReq.Prompt, promptText) || !strings.Contains(resumedReq.Prompt, "called report") {
-		t.Fatalf("resumed prompt = %q; want the step prompt and the called workflow report", resumedReq.Prompt)
-	}
-
-	close(release)
-	testkit.WaitFor(t, 5*time.Second, func() bool {
-		return f.host.homeInFront() && f.stackNames() == "home" && !f.host.queue.Busy()
-	}, "home in front after the resumed workflow finished")
-	items := f.host.stack.log.Items()
+	items := host.stack.log.Items()
 	last := items[len(items)-1]
-	if last.Kind != transcript.Ended || last.Workflow != "release-check" || last.Outcome != string(adapter.OutcomeDone) || last.Text != resumed {
-		t.Fatalf("last transcript item = %+v; want release-check ended done with %q", last, resumed)
+	if last.Kind != transcript.Ended || last.Workflow != "release-check" || last.Outcome != string(adapter.OutcomeDone) || !strings.Contains(last.Text, "Ready to ship.") {
+		t.Fatalf("last transcript item = %+v, want release-check done with its last handoff", last)
+	}
+	prompts := strings.Join(testkit.PromptTexts(f.fake.Prompts()), "\n")
+	for _, want := range []string{"List what the release holds.", "Confirm that the release is ready.", "One fix.", "check the release"} {
+		if !strings.Contains(prompts, want) {
+			t.Fatalf("the stages were not told %q:\n%s", want, prompts)
+		}
 	}
 }
 
@@ -195,16 +126,10 @@ func TestProjectManifestsLoadForTheSessionDirectory(t *testing.T) {
 	project := t.TempDir()
 	workflowDir := filepath.Join(project, ".endmin", "workflows")
 	driverDir := filepath.Join(project, ".endmin", "drivers")
-	if err := os.MkdirAll(workflowDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.MkdirAll(driverDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	manifest := "document:\n  dsl: 1.0.0\n  name: release-check\n  title: Release check\ndo:\n  - verify:\n      call: endmin:stage\n"
-	if err := os.WriteFile(filepath.Join(workflowDir, "release-check.workflow.yaml"), []byte(manifest), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeReleaseCheck(t, workflowDir)
 	driver := "name: deploy\ntitle: Deploy\ncommand: echo\n"
 	if err := os.WriteFile(filepath.Join(driverDir, "deploy.driver.yaml"), []byte(driver), 0o600); err != nil {
 		t.Fatal(err)
@@ -215,12 +140,12 @@ func TestProjectManifestsLoadForTheSessionDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartRun error = %v; want a run whose session cwd is %s", err, project)
 	}
-	declared, err := run.host.LookupType(declaredName)
+	found, err := run.host.LookupType(declaredName)
 	if err != nil {
-		t.Fatalf("LookupType(%s) error = %v; want the project's declarative workflow", declaredName, err)
+		t.Fatalf("LookupType(%s) error = %v; want the project's workflow", declaredName, err)
 	}
-	if declared.Title != declaredTitle {
-		t.Fatalf("LookupType(%s).Title = %q; want %q", declaredName, declared.Title, declaredTitle)
+	if found.Title != declaredTitle {
+		t.Fatalf("LookupType(%s).Title = %q; want %q", declaredName, found.Title, declaredTitle)
 	}
 	external, err := run.host.LookupType(driverName)
 	if err != nil {
@@ -248,16 +173,10 @@ func TestProjectDriverIsIgnoredWithoutOptIn(t *testing.T) {
 	project := t.TempDir()
 	workflowDir := filepath.Join(project, ".endmin", "workflows")
 	driverDir := filepath.Join(project, ".endmin", "drivers")
-	if err := os.MkdirAll(workflowDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.MkdirAll(driverDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	manifest := "document:\n  dsl: 1.0.0\n  name: release-check\n  title: Release check\ndo:\n  - verify:\n      call: endmin:stage\n"
-	if err := os.WriteFile(filepath.Join(workflowDir, "release-check.workflow.yaml"), []byte(manifest), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeReleaseCheck(t, workflowDir)
 	driver := "name: deploy\ntitle: Deploy\ncommand: echo\n"
 	if err := os.WriteFile(filepath.Join(driverDir, "deploy.driver.yaml"), []byte(driver), 0o600); err != nil {
 		t.Fatal(err)
@@ -268,12 +187,12 @@ func TestProjectDriverIsIgnoredWithoutOptIn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartRun error = %v; want a run whose session cwd is %s", err, project)
 	}
-	declared, err := run.host.LookupType(declaredName)
+	found, err := run.host.LookupType(declaredName)
 	if err != nil {
-		t.Fatalf("LookupType(%s) error = %v; want the project's declarative workflow", declaredName, err)
+		t.Fatalf("LookupType(%s) error = %v; want the project's workflow", declaredName, err)
 	}
-	if declared.Title != declaredTitle {
-		t.Fatalf("LookupType(%s).Title = %q; want %q", declaredName, declared.Title, declaredTitle)
+	if found.Title != declaredTitle {
+		t.Fatalf("LookupType(%s).Title = %q; want %q", declaredName, found.Title, declaredTitle)
 	}
 	if _, err := run.host.LookupType(driverName); !errors.Is(err, ErrUnknownType) {
 		t.Fatalf("LookupType(%s) error = %v; want %v when %s is unset", driverName, err, ErrUnknownType, allowProjectDriversEnv)
@@ -294,16 +213,10 @@ func TestDaemonCwdProjectManifestsStayOutOfOtherSessions(t *testing.T) {
 	project := t.TempDir()
 	workflowDir := filepath.Join(project, ".endmin", "workflows")
 	driverDir := filepath.Join(project, ".endmin", "drivers")
-	if err := os.MkdirAll(workflowDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.MkdirAll(driverDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	manifest := "document:\n  dsl: 1.0.0\n  name: release-check\n  title: Release check\ndo:\n  - verify:\n      call: endmin:stage\n"
-	if err := os.WriteFile(filepath.Join(workflowDir, "release-check.workflow.yaml"), []byte(manifest), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeReleaseCheck(t, workflowDir)
 	driver := "name: deploy\ntitle: Deploy\ncommand: echo\n"
 	if err := os.WriteFile(filepath.Join(driverDir, "deploy.driver.yaml"), []byte(driver), 0o600); err != nil {
 		t.Fatal(err)

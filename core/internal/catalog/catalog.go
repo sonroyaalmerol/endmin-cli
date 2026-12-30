@@ -7,8 +7,8 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/registry"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/external"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/declared"
 )
 
 type Result struct {
@@ -39,18 +39,18 @@ func discover(cwd string, build func(declared, drivers []adapter.Type) []adapter
 	if homeErr != nil {
 		errs = append(errs, fmt.Errorf("user home directory: %w", homeErr))
 	}
-	declared, drivers, projectErrs := discoverSources("", cwd)
+	types, drivers, projectErrs := discoverSources("", cwd)
 	errs = append(errs, projectErrs...)
-	project := len(declared) > 0 || len(drivers) > 0 || len(projectErrs) > 0
+	project := len(types) > 0 || len(drivers) > 0 || len(projectErrs) > 0
 	userDeclared, userDrivers, userErrs := discoverSources(home, "")
-	declared = append(declared, userDeclared...)
+	types = append(types, userDeclared...)
 	drivers = append(drivers, userDrivers...)
 	errs = append(errs, userErrs...)
-	return Result{Types: build(declared, drivers), Errors: errs, Project: project}
+	return Result{Types: build(types, drivers), Errors: errs, Project: project}
 }
 
-func discoverSources(home, project string) (declared, drivers []adapter.Type, errs []error) {
-	declared, declaredErrs := registry.Discover(registry.DefaultDirs(home, project)...)
+func discoverSources(home, project string) (types, drivers []adapter.Type, errs []error) {
+	types, declaredErrs := declared.Discover(declared.DefaultDirs(home, project)...)
 	drivers, driverErrs := external.Discover(external.AllowProject(), external.DefaultDirs(home, project)...)
-	return declared, drivers, slices.Concat(declaredErrs, driverErrs)
+	return types, drivers, slices.Concat(declaredErrs, driverErrs)
 }

@@ -1,49 +1,30 @@
 document:
-  dsl: 1.0.0
+  dsl: 2.0.0
   name: review
-  version: 0.1.0
+  version: 0.2.0
   title: Review a change
-  summary: Review the current project change with read-only tools and report findings.
-input:
-  write_notes: "false"
-limits:
-  max_steps: 6
-  max_retries: 1
-  timeout: 5m
-do:
-  - review:
-      call: endmin:stage
-      with:
-        role: reviewer
-        prompt: |
-          Review the current project change for bugs, missing tests and regressions.
-          Name each finding with its file and line, or say the change passes review.
-        tools: [read_file, grep_search, git_inspect]
-        read_only: true
-        output_artifact: review.md
-        export:
-          as: findings
-  - decide:
-      switch:
-        - when: write_notes == "false"
-          then: end
-  - write-notes:
-      try:
-        do:
-          - write-notes-file:
-              call: endmin:stage
-              with:
-                role: reviewer
-                prompt: Write the review findings to docs/review.md.
-                tools: [read_file, write]
-                approval: true
-        catch:
-          - on: error
-            do:
-              - report:
-                  call: endmin:stage
-                  with:
-                    role: reviewer
-                    prompt: Report that the review notes could not be written and repeat the findings.
-                    tools: [read_file]
-                    read_only: true
+  summary: Reviews the current change of the project and reports its findings; it changes no files.
+lead: reviewer
+prompt: |
+  A finding names its file and line, says what goes wrong and when, and rests on code
+  you read. Leave out matters of taste.
+stages:
+  - name: inspect
+    starts: a change is to be reviewed
+    contract: |
+      Read the current change with git and the code around it. List every bug, missing
+      test and regression you can support, and what you looked at without finding one.
+    routes: {advance: report, blocked: recover}
+    handoff:
+      headings: [Findings, Checked]
+      with: {blocked: [Evidence]}
+    tools: [read_file, grep_search, glob_files, git_inspect, code_callers, code_impact]
+  - name: report
+    contract: |
+      Try to refute each finding of the handoff against the code. Report the ones that
+      hold, the most serious first, or say that the change passes.
+    routes: {done: end, blocked: recover}
+    handoff:
+      headings: [Findings]
+      with: {blocked: [Evidence]}
+    tools: [read_file, grep_search, git_inspect, code_definition]

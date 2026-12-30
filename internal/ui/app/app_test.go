@@ -696,7 +696,7 @@ func TestAProjectWorkflowStartsFromTheFirstMessage(t *testing.T) {
 	)
 	t.Setenv("HOME", t.TempDir())
 	project := t.TempDir()
-	manifest := "document:\n  dsl: 1.0.0\n  name: release-check\n  title: Release check\ndo:\n  - verify:\n      call: endmin:stage\n"
+	manifest := "document:\n  dsl: 2.0.0\n  name: release-check\n  title: Release check\n  summary: Check a release.\nprompt: Check the release.\ntools: [read_file]\n"
 	if err := os.MkdirAll(filepath.Join(project, ".endmin", "workflows"), 0o755); err != nil {
 		t.Fatal(err)
 	}

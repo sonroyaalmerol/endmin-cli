@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,23 +23,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	otelmetrics "github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics/otel"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/driver"
-	declspec "github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/spec"
 )
-
-type otelWorkspaceHost struct {
-	spec.Host
-	dir string
-}
-
-func (h otelWorkspaceHost) Cwd() string            { return h.dir }
-func (h otelWorkspaceHost) Current() *spec.Current { return nil }
 
 func newOtelTestProvider(t *testing.T) (*sdktrace.TracerProvider, *tracetest.InMemoryExporter) {
 	t.Helper()
@@ -251,114 +237,6 @@ func TestOtelCoreCloseFlushesSpansToOTLPEndpoint(t *testing.T) {
 	}
 	if !bytes.Contains(bodies[0], []byte("invoke_agent "+TypeHome)) || !bytes.Contains(bodies[0], []byte(run.ID())) {
 		t.Fatalf("OTLP export body does not contain the run span %q for run %q", "invoke_agent "+TypeHome, run.ID())
-	}
-}
-
-func TestOtelDeclarativeWorkerEmitsStageModelAndToolSpans(t *testing.T) {
-	const (
-		inputTokens      = 1000
-		outputTokens     = 200
-		cacheReadTokens  = 400
-		cacheWriteTokens = 300
-	)
-	workspace := t.TempDir()
-	if err := os.WriteFile(filepath.Join(workspace, "note.txt"), []byte("the scheduler is fixed"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("OTEL_TEST_API_KEY", "secret")
-	usage := fmt.Sprintf(`"usage":{"prompt_tokens":%d,"completion_tokens":%d,"cache_write_tokens":%d,"prompt_tokens_details":{"cached_tokens":%d}}`, inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens)
-	readArgs, err := json.Marshal(map[string]string{"path": "note.txt"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	submitArgs, err := json.Marshal(map[string]string{"markdown": "observed", "outcome": "advance"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	readReply := fmt.Sprintf(`{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"read-1","type":"function","function":{"name":%q,"arguments":%q}}]},"finish_reason":"tool_calls"}],%s}`, toolloop.ReadFileToolName, string(readArgs), usage)
-	submitReply := fmt.Sprintf(`{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"submit-1","type":"function","function":{"name":%q,"arguments":%q}}]},"finish_reason":"tool_calls"}],%s}`, toolloop.SubmitToolName, string(submitArgs), usage)
-	var requests atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
-		w.Header().Set("Content-Type", "application/json")
-		if requests.Add(1) == 1 {
-			_, _ = io.WriteString(w, readReply)
-			return
-		}
-		_, _ = io.WriteString(w, submitReply)
-	}))
-	t.Cleanup(srv.Close)
-	cfg := spec.ModelConfig{
-		Providers: map[string]spec.Provider{"test": {BaseURL: srv.URL, APIKeyEnv: "OTEL_TEST_API_KEY", Tools: spec.BoolPtr(true), JSONSchema: spec.BoolPtr(true)}},
-		Roles:     map[spec.Role][]string{spec.Orchestrator: {"test/model"}},
-	}
-	manifestYAML := fmt.Sprintf(`document:
-  dsl: 1.0.0
-  name: otel-flow
-do:
-  - work:
-      call: endmin:stage
-      with:
-        tools: [%s]
-`, toolloop.ReadFileToolName)
-	m, err := declspec.Parse([]byte(manifestYAML), workspace)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := declspec.Validate(m, workspace); err != nil {
-		t.Fatal(err)
-	}
-	tp, exporter := newOtelTestProvider(t)
-	var finished []adapter.Finished
-	drv, err := driver.New(m, adapter.Deps{
-		Host:           otelWorkspaceHost{dir: workspace},
-		AgentDir:       t.TempDir(),
-		Models:         func() spec.ModelConfig { return cfg },
-		TracerProvider: tp,
-		Finish:         func(f adapter.Finished) { finished = append(finished, f) },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := drv.Start(context.Background(), adapter.Brief{Task: "inspect the note"}); err != nil {
-		t.Fatalf("Start() error = %v, want nil", err)
-	}
-	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
-		t.Fatalf("finished = %+v, want one done workflow", finished)
-	}
-	stage := findOtelSpan(t, exporter, "endmin.stage work")
-	if got := otelSpanAttribute(t, stage, "endmin.workflow").AsString(); got != "otel-flow" {
-		t.Fatalf("declarative stage endmin.workflow = %q, want %q", got, "otel-flow")
-	}
-	if got := otelSpanAttribute(t, stage, "endmin.stage").AsString(); got != "work" {
-		t.Fatalf("declarative stage endmin.stage = %q, want %q", got, "work")
-	}
-	if got := otelSpanAttribute(t, stage, "endmin.role").AsString(); got != spec.Orchestrator.String() {
-		t.Fatalf("declarative stage endmin.role = %q, want %q", got, spec.Orchestrator.String())
-	}
-	workerStage := findOtelSpan(t, exporter, "endmin.stage "+string(spec.StageBrief))
-	if got := otelSpanAttribute(t, workerStage, "endmin.stage").AsString(); got != string(spec.StageBrief) {
-		t.Fatalf("worker stage endmin.stage = %q, want %q", got, string(spec.StageBrief))
-	}
-	chat := findOtelSpan(t, exporter, "chat model")
-	if got := otelSpanAttribute(t, chat, "gen_ai.usage.input_tokens").AsInt64(); got != inputTokens {
-		t.Fatalf("chat input tokens = %d, want %d", got, inputTokens)
-	}
-	if got := otelSpanAttribute(t, chat, "gen_ai.usage.output_tokens").AsInt64(); got != outputTokens {
-		t.Fatalf("chat output tokens = %d, want %d", got, outputTokens)
-	}
-	if got := otelSpanAttribute(t, chat, "gen_ai.usage.cache_read.input_tokens").AsInt64(); got != cacheReadTokens {
-		t.Fatalf("chat cache read tokens = %d, want %d", got, cacheReadTokens)
-	}
-	if got := otelSpanAttribute(t, chat, "gen_ai.usage.cache_creation.input_tokens").AsInt64(); got != cacheWriteTokens {
-		t.Fatalf("chat cache creation tokens = %d, want %d", got, cacheWriteTokens)
-	}
-	tool := findOtelSpan(t, exporter, "execute_tool "+toolloop.ReadFileToolName)
-	if got := otelSpanAttribute(t, tool, "gen_ai.tool.name").AsString(); got != toolloop.ReadFileToolName {
-		t.Fatalf("tool span gen_ai.tool.name = %q, want %q", got, toolloop.ReadFileToolName)
-	}
-	if got := otelSpanAttribute(t, tool, "endmin.tool.status").AsString(); got != metrics.ToolOK {
-		t.Fatalf("tool span endmin.tool.status = %q, want %q", got, metrics.ToolOK)
 	}
 }
 

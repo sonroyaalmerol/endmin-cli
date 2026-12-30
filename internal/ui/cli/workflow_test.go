@@ -4,9 +4,11 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -270,227 +272,89 @@ func writeProjectMCPManifest(t *testing.T) (string, string) {
 		t.Fatal(err)
 	}
 	writeManifest(t, filepath.Join(project, ".endmin"), "mcp.yaml", "mcpServers:\n  project-srv:\n    command: project-mcp\n")
-	path := writeManifest(t, project, "flow.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: mcp-flow\ndo:\n  - work:\n      call: endmin:stage\n      with:\n        tools: [mcp:project-srv:run]\n")
+	path := writeManifest(t, project, "flow.workflow.yaml", plainWorkflow("mcp-flow", "'mcp:project-srv:run'"))
 	return project, path
+}
+
+// plainWorkflow is a workflow without stages that lists tools.
+func plainWorkflow(name, tools string) string {
+	return "document:\n  dsl: 2.0.0\n  name: " + name + "\n  summary: Checks a change.\nprompt: Check the change.\ntools: [" + tools + "]\n"
+}
+
+func validate(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	return captureWorkflowStdout(t, func() error { return Workflow(append([]string{"validate"}, args...)) })
 }
 
 func TestWorkflowValidateAcceptsYAMLAndJSONManifests(t *testing.T) {
 	dir := t.TempDir()
-	yamlPath := writeManifest(t, dir, "release.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: release-check\ndo:\n  - work:\n      call: endmin:stage\n      with:\n        prompt: Summarize the change.\n")
-	jsonPath := writeManifest(t, dir, "json.workflow.json", `{"document":{"dsl":"1.0.0","name":"json-flow"},"do":[{"work":{"call":"endmin:stage","with":{"prompt":"Summarize the change."}}}]}`)
-	out, err := captureWorkflowStdout(t, func() error {
-		return Workflow([]string{"validate", yamlPath, jsonPath})
-	})
+	yamlPath := writeManifest(t, dir, "release.workflow.yaml", plainWorkflow("release-check", "read_file"))
+	jsonPath := writeManifest(t, dir, "json.workflow.json", `{"document":{"dsl":"2.0.0","name":"json-flow","summary":"Checks a change."},"prompt":"Check the change.","tools":["read_file"]}`)
+	out, err := validate(t, yamlPath, jsonPath)
 	if err != nil {
 		t.Fatalf("validate rejected valid manifests: %v", err)
 	}
-	for _, path := range []string{yamlPath, jsonPath} {
-		if want := "valid: " + path + "\n"; !strings.Contains(out, want) {
-			t.Fatalf("stdout = %q, want it to contain %q", out, want)
-		}
-	}
-}
-
-func TestWorkflowValidateRejectsInvalidManifests(t *testing.T) {
-	base := "document:\n  dsl: 1.0.0\n  name: flow\n"
-	tests := []struct {
-		name     string
-		manifest string
-		want     []string
-	}{
-		{
-			name:     "invalid yaml",
-			manifest: "document: [\n",
-			want:     []string{"yaml"},
-		},
-		{
-			name:     "unknown tool",
-			manifest: base + "do:\n  - work:\n      call: endmin:stage\n      with:\n        tools: [not_a_tool]\n",
-			want:     []string{"unknown tool", "not_a_tool"},
-		},
-		{
-			name:     "mutating tool on read_only stage",
-			manifest: base + "do:\n  - work:\n      call: endmin:stage\n      with:\n        tools: [write]\n        read_only: true\n",
-			want:     []string{"read_only", "write"},
-		},
-		{
-			name:     "non-canonical workflow name",
-			manifest: "document:\n  dsl: 1.0.0\n  name: Bad-Name\ndo:\n  - work:\n      call: endmin:stage\n",
-			want:     []string{"Bad-Name", "lowercase"},
-		},
-		{
-			name:     "non-canonical step name",
-			manifest: base + "do:\n  - Work:\n      call: endmin:stage\n",
-			want:     []string{"Work", "lowercase"},
-		},
-		{
-			name:     "non-canonical step name inside try do",
-			manifest: base + "do:\n  - attempt:\n      try:\n        do:\n          - Inner:\n              call: endmin:stage\n",
-			want:     []string{"Inner", "lowercase"},
-		},
-		{
-			name:     "non-canonical step name inside catch do",
-			manifest: base + "do:\n  - attempt:\n      try:\n        do:\n          - work:\n              call: endmin:stage\n        catch:\n          - on: error\n            do:\n              - Handler:\n                  call: endmin:stage\n",
-			want:     []string{"Handler", "lowercase"},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			path := writeManifest(t, t.TempDir(), "flow.workflow.yaml", tt.manifest)
-			out, err := captureWorkflowStdout(t, func() error {
-				return Workflow([]string{"validate", path})
-			})
-			if err == nil {
-				t.Fatalf("validate accepted %s manifest; want a non-nil error", tt.name)
-			}
-			if !strings.Contains(err.Error(), path) {
-				t.Fatalf("error = %q, want it to name manifest path %q", err, path)
-			}
-			msg := strings.ReplaceAll(err.Error(), path, "")
-			for _, want := range tt.want {
-				if !strings.Contains(msg, want) {
-					t.Fatalf("error = %q, want it to contain %q", err, want)
-				}
-			}
-			if out != "" {
-				t.Fatalf("stdout = %q for rejected manifest; want no valid line", out)
-			}
-		})
-	}
-}
-
-func TestWorkflowValidateRejectsMissingFileAndMissingArgs(t *testing.T) {
-	err := Workflow([]string{"validate"})
-	if err == nil {
-		t.Fatal("validate with no arguments must fail")
-	}
-	if !strings.Contains(err.Error(), "usage") || !strings.Contains(err.Error(), "validate") {
-		t.Fatalf("error = %q, want the validate usage text", err)
-	}
-	missing := filepath.Join(t.TempDir(), "absent.workflow.yaml")
-	err = Workflow([]string{"validate", missing})
-	if !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("validate of missing file %q = %v, want an fs.ErrNotExist error", missing, err)
-	}
-	if !strings.Contains(err.Error(), missing) {
-		t.Fatalf("error = %q, want it to name missing path %q", err, missing)
+	if want := "valid: " + yamlPath + "\nvalid: " + jsonPath + "\n"; out != want {
+		t.Fatalf("stdout = %q, want %q", out, want)
 	}
 }
 
 func TestWorkflowValidateReportsEveryFailure(t *testing.T) {
 	dir := t.TempDir()
-	validPath := writeManifest(t, dir, "good.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: good-flow\ndo:\n  - work:\n      call: endmin:stage\n")
-	firstBadPath := writeManifest(t, dir, "first-bad.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: first-bad\ndo:\n  - work:\n      call: endmin:stage\n      with:\n        tools: [first_nope]\n")
-	secondBadPath := writeManifest(t, dir, "second-bad.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: second-bad\ndo:\n  - work:\n      call: endmin:stage\n      with:\n        tools: [second_nope]\n")
-	out, err := captureWorkflowStdout(t, func() error {
-		return Workflow([]string{"validate", firstBadPath, validPath, secondBadPath})
-	})
+	good := writeManifest(t, dir, "good.workflow.yaml", plainWorkflow("good-flow", "read_file"))
+	bad := map[string]string{
+		writeManifest(t, dir, "yaml.workflow.yaml", "document: [\n"):                          "yaml",
+		writeManifest(t, dir, "tool.workflow.yaml", plainWorkflow("tool-flow", "not_a_tool")): "not_a_tool",
+		writeManifest(t, dir, "name.workflow.yaml", plainWorkflow("Bad-Name", "read_file")):   "lowercase",
+		writeManifest(t, dir, "reserved.workflow.yaml", plainWorkflow("coding", "read_file")): "built-in",
+		writeManifest(t, dir, "empty.workflow.yaml", plainWorkflow("empty-flow", "")):         "neither stages nor tools",
+		filepath.Join(dir, "absent.workflow.yaml"):                                            "no such file",
+	}
+	out, err := validate(t, append(slices.Collect(maps.Keys(bad)), good)...)
 	if err == nil {
-		t.Fatal("validate accepted a batch containing invalid manifests")
+		t.Fatal("validate accepted invalid manifests")
 	}
-	if want := "valid: " + validPath + "\n"; !strings.Contains(out, want) {
-		t.Fatalf("stdout = %q, want it to contain %q", out, want)
+	if want := "valid: " + good + "\n"; out != want {
+		t.Fatalf("stdout = %q, want %q", out, want)
 	}
-	for _, bad := range []string{firstBadPath, secondBadPath} {
-		if strings.Contains(out, bad) {
-			t.Fatalf("stdout = %q, must not report invalid manifest %q as valid", out, bad)
-		}
-		if !strings.Contains(err.Error(), bad) {
-			t.Fatalf("error = %q, want it to name invalid manifest %q", err, bad)
-		}
-	}
-	for _, want := range []string{"first_nope", "second_nope"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("error = %q, want it to contain failure %q", err, want)
+	for path, want := range bad {
+		lines := strings.Split(err.Error(), "\n")
+		if !slices.ContainsFunc(lines, func(line string) bool { return strings.HasPrefix(line, path+": ") }) || !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want %s with %q", err, path, want)
 		}
 	}
 }
 
-func TestWorkflowValidateRejectsMCPToolFromUnconfiguredServer(t *testing.T) {
-	agentDir := t.TempDir()
-	writeManifest(t, agentDir, "mcp.yaml", "mcpServers:\n  github:\n    command: github-mcp\n")
-	path := writeManifest(t, t.TempDir(), "flow.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: mcp-flow\ndo:\n  - work:\n      call: endmin:stage\n      with:\n        tools: [mcp:missing:list_issues]\n")
-	out, err := captureWorkflowStdout(t, func() error {
-		return Workflow([]string{"validate", "--agent-dir", agentDir, path})
-	})
-	if !errors.Is(err, external.ErrServerNotFound) {
-		t.Fatalf("validate error = %v; want external.ErrServerNotFound for unconfigured server", err)
-	}
-	if out != "" {
-		t.Fatalf("stdout = %q for rejected manifest; want no valid line", out)
+func TestWorkflowValidateNeedsAFile(t *testing.T) {
+	if _, err := validate(t); err == nil || !strings.Contains(err.Error(), "usage") {
+		t.Fatalf("error = %v, want the usage", err)
 	}
 }
 
-func TestWorkflowValidateRejectsMCPToolOutsideServerAllowTools(t *testing.T) {
-	agentDir := t.TempDir()
-	writeManifest(t, agentDir, "mcp.yaml", "mcpServers:\n  github:\n    command: github-mcp\n    allow_tools: [list_issues]\n")
-	path := writeManifest(t, t.TempDir(), "flow.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: mcp-flow\ndo:\n  - work:\n      call: endmin:stage\n      with:\n        tools: [mcp:github:create_issue]\n")
-	out, err := captureWorkflowStdout(t, func() error {
-		return Workflow([]string{"validate", "--agent-dir", agentDir, path})
-	})
-	if !errors.Is(err, external.ErrToolNotAllowed) {
-		t.Fatalf("validate error = %v; want external.ErrToolNotAllowed for tool outside server allow_tools", err)
-	}
-	if out != "" {
-		t.Fatalf("stdout = %q for rejected manifest; want no valid line", out)
-	}
-}
-
-func TestWorkflowValidateAcceptsConfiguredMCPTools(t *testing.T) {
+func TestWorkflowValidateChecksToolsAgainstTheMCPConfig(t *testing.T) {
 	agentDir := t.TempDir()
 	writeManifest(t, agentDir, "mcp.yaml", "mcpServers:\n  github:\n    command: github-mcp\n    allow_tools: [list_issues]\n  docs:\n    command: docs-mcp\n")
-	path := writeManifest(t, t.TempDir(), "flow.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: mcp-flow\ndo:\n  - list:\n      call: endmin:stage\n      with:\n        tools: [mcp:github:list_issues]\n  - search:\n      call: endmin:stage\n      with:\n        tools: [mcp:docs:search]\n")
-	out, err := captureWorkflowStdout(t, func() error {
-		return Workflow([]string{"validate", "--agent-dir", agentDir, path})
-	})
-	if err != nil {
-		t.Fatalf("validate rejected configured MCP tools: %v", err)
-	}
-	if want := "valid: " + path + " (steps needing approval: list, search)\n"; out != want {
-		t.Fatalf("stdout = %q, want %q", out, want)
-	}
-}
-
-func TestWorkflowValidateListsStepsNeedingApproval(t *testing.T) {
-	path := writeManifest(t, t.TempDir(), "approval.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: approval-flow\ndo:\n  - review:\n      call: endmin:stage\n  - ship:\n      call: endmin:stage\n      with:\n        approval: true\n  - check:\n      call: endmin:stage\n      with:\n        tools: [read_file]\n")
-	out, err := captureWorkflowStdout(t, func() error {
-		return Workflow([]string{"validate", path})
-	})
-	if err != nil {
-		t.Fatalf("validate rejected approval manifest: %v", err)
-	}
-	if want := "valid: " + path + " (steps needing approval: ship)\n"; out != want {
-		t.Fatalf("stdout = %q, want %q", out, want)
+	for tool, want := range map[string]error{
+		"mcp:github:list_issues":  nil,
+		"mcp:docs:search":         nil,
+		"mcp:github:create_issue": external.ErrToolNotAllowed,
+		"mcp:missing:list_issues": external.ErrServerNotFound,
+	} {
+		path := writeManifest(t, t.TempDir(), "flow.workflow.yaml", plainWorkflow("mcp-flow", "'"+tool+"'"))
+		if _, err := validate(t, "--agent-dir", agentDir, path); !errors.Is(err, want) {
+			t.Errorf("%s: error = %v, want %v", tool, err, want)
+		}
 	}
 }
 
-func TestWorkflowValidateIgnoresProjectMCPConfigWithoutOptIn(t *testing.T) {
+func TestWorkflowValidateUsesProjectMCPConfigOnlyWhenAllowed(t *testing.T) {
 	project, path := writeProjectMCPManifest(t)
 	t.Chdir(project)
-	t.Setenv("ENDMIN_ALLOW_PROJECT_MCP", "")
-	out, err := captureWorkflowStdout(t, func() error {
-		return Workflow([]string{"validate", "--agent-dir", t.TempDir(), path})
-	})
-	if !errors.Is(err, external.ErrServerNotFound) {
-		t.Fatalf("validate error = %v; want external.ErrServerNotFound without ENDMIN_ALLOW_PROJECT_MCP=1", err)
-	}
-	if out != "" {
-		t.Fatalf("stdout = %q for rejected manifest; want no valid line", out)
-	}
-}
-
-func TestWorkflowValidateUsesProjectMCPConfigWhenAllowed(t *testing.T) {
-	project, path := writeProjectMCPManifest(t)
-	t.Chdir(project)
-	t.Setenv("ENDMIN_ALLOW_PROJECT_MCP", "1")
-	out, err := captureWorkflowStdout(t, func() error {
-		return Workflow([]string{"validate", "--agent-dir", t.TempDir(), path})
-	})
-	if err != nil {
-		t.Fatalf("validate rejected project MCP tool with ENDMIN_ALLOW_PROJECT_MCP=1: %v", err)
-	}
-	if want := "valid: " + path + " (steps needing approval: work)\n"; out != want {
-		t.Fatalf("stdout = %q, want %q", out, want)
+	for allow, want := range map[string]error{"": external.ErrServerNotFound, "1": nil} {
+		t.Setenv("ENDMIN_ALLOW_PROJECT_MCP", allow)
+		if _, err := validate(t, "--agent-dir", t.TempDir(), path); !errors.Is(err, want) {
+			t.Errorf("ENDMIN_ALLOW_PROJECT_MCP=%q: error = %v, want %v", allow, err, want)
+		}
 	}
 }
 

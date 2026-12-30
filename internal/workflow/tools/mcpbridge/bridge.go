@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
@@ -25,6 +26,31 @@ var (
 	ErrToolNotFound    = errors.New("mcpbridge: tool not found on server")
 )
 
+// allowProjectEnv lets a project bring MCP servers of its own.
+const allowProjectEnv = "ENDMIN_ALLOW_PROJECT_MCP"
+
+// Config is the MCP servers of the user, and those of the project where they
+// are allowed.
+func Config(agentDir, workspace string) (external.Config, error) {
+	return external.LoadDefault(agentDir, workspace, os.Getenv(allowProjectEnv) == "1")
+}
+
+// Exposed is the name a model calls each of the tools by.
+func Exposed(allowed []string) map[string]string {
+	names := make(map[string]string, len(allowed))
+	used := make(map[string]bool, len(allowed))
+	for _, name := range allowed {
+		if _, ok := names[name]; ok {
+			continue
+		}
+		if server, tool, ok := external.ParseToolName(name); ok {
+			names[name] = exposedName(name, server, tool, used)
+		}
+	}
+	return names
+}
+
+// Tools connects to the servers of the allowed tools and lists those.
 func Tools(ctx context.Context, mgr *external.Manager, allowed []string) ([]toolkit.Tool, error) {
 	if len(allowed) == 0 {
 		return nil, nil
@@ -34,7 +60,7 @@ func Tools(ctx context.Context, mgr *external.Manager, allowed []string) ([]tool
 	}
 	listed := make(map[string][]mcp.Tool)
 	seen := make(map[string]bool, len(allowed))
-	exposed := make(map[string]bool, len(allowed))
+	exposed := Exposed(allowed)
 	tools := make([]toolkit.Tool, 0, len(allowed))
 	for _, name := range allowed {
 		if seen[name] {
@@ -58,7 +84,7 @@ func Tools(ctx context.Context, mgr *external.Manager, allowed []string) ([]tool
 		if !ok {
 			return nil, fmt.Errorf("%w: server %q has no tool %q", ErrToolNotFound, server, toolName)
 		}
-		tools = append(tools, bridge(mgr, name, exposedName(name, server, toolName, exposed), server, toolName, schema))
+		tools = append(tools, bridge(mgr, name, exposed[name], server, toolName, schema))
 	}
 	return tools, nil
 }

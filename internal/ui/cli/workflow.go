@@ -15,8 +15,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/driver"
-	declspec "github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/mcpbridge"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/declared"
 )
 
 const workflowUsage = `workflow commands:
@@ -304,34 +304,19 @@ func runWorkflowValidate(args []string) error {
 		if err != nil {
 			return external.Config{}, err
 		}
-		return driver.LoadMCPConfig(dir, workspace)
+		return mcpbridge.Config(dir, workspace)
 	}
 	var errs []error
 	for _, path := range flags.Args() {
-		m, err := declspec.LoadFile(path)
+		m, err := declared.Load(path)
+		if err == nil {
+			err = declared.CheckServers(m, loadConfig)
+		}
+		if err == nil {
+			_, err = fmt.Fprintln(os.Stdout, "valid: "+path)
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", path, err))
-			continue
-		}
-		if err := declspec.ValidateCanonicalNames(m); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", path, err))
-			continue
-		}
-		if err := declspec.ValidateMCPTools(m, loadConfig); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", path, err))
-			continue
-		}
-		steps, err := declspec.StepsNeedingApproval(m)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", path, err))
-			continue
-		}
-		line := "valid: " + path
-		if len(steps) > 0 {
-			line += " (steps needing approval: " + strings.Join(steps, ", ") + ")"
-		}
-		if _, err := fmt.Fprintln(os.Stdout, line); err != nil {
-			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
