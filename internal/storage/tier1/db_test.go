@@ -72,6 +72,60 @@ func TestPragmasAppliedOnEveryConnection(t *testing.T) {
 	}
 }
 
+func TestCompactGivesFreePagesBackOnlyWhenTheyAreMany(t *testing.T) {
+	db := openTestDB(t)
+	ctx := t.Context()
+	fill := func(key string, bytes int) {
+		t.Helper()
+		if err := db.Update(ctx, func(tx *sql.Tx) error {
+			_, err := tx.Exec(`INSERT INTO kv_state (bucket, key, value, updated_at) VALUES ('compact', ?, zeroblob(?), 0)`, key, bytes)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := func(key string) {
+		t.Helper()
+		if err := db.Update(ctx, func(tx *sql.Tx) error {
+			_, err := tx.Exec(`DELETE FROM kv_state WHERE bucket = 'compact' AND key = ?`, key)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	size := func(suffix string) int64 {
+		t.Helper()
+		info, err := os.Stat(db.Path() + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Size()
+	}
+
+	fill("kept", 1<<20)
+	fill("small", compactMinBytes/2)
+	remove("small")
+	if freed, err := db.Compact(ctx); err != nil || freed != 0 {
+		t.Fatalf("Compact() = %d, %v below the limit, want nothing done", freed, err)
+	}
+
+	fill("large", compactMinBytes+1<<20)
+	remove("large")
+	freed, err := db.Compact(ctx)
+	if err != nil || freed < compactMinBytes {
+		t.Fatalf("Compact() = %d, %v, want at least %d bytes back", freed, err, compactMinBytes)
+	}
+	if got := size("") + size("-wal"); got > 4<<20 {
+		t.Fatalf("the database holds %d bytes after Compact, want about the 1 MiB kept", got)
+	}
+	var kept int
+	if err := db.View(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRow(`SELECT length(value) FROM kv_state WHERE bucket = 'compact' AND key = 'kept'`).Scan(&kept)
+	}); err != nil || kept != 1<<20 {
+		t.Fatalf("the kept value holds %d bytes, %v", kept, err)
+	}
+}
+
 func checkConnPragmas(conn *sql.Conn) error {
 	var journalMode string
 	var synchronous int
@@ -100,6 +154,13 @@ func checkConnPragmas(conn *sql.Conn) error {
 	}
 	if mmapSize != mmapSizeBytes {
 		return fmt.Errorf("mmap_size = %d, want %d", mmapSize, mmapSizeBytes)
+	}
+	var journalSize int
+	if err := conn.QueryRowContext(context.Background(), `PRAGMA journal_size_limit`).Scan(&journalSize); err != nil {
+		return fmt.Errorf("pragma journal_size_limit: %w", err)
+	}
+	if journalSize != journalSizeBytes {
+		return fmt.Errorf("journal_size_limit = %d, want %d", journalSize, journalSizeBytes)
 	}
 	var busyTimeout int
 	if err := conn.QueryRowContext(context.Background(), `PRAGMA busy_timeout`).Scan(&busyTimeout); err != nil {

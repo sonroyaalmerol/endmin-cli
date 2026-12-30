@@ -199,7 +199,22 @@ func Tidy(ctx context.Context, cfg Config, now time.Time) (storage.Freed, error)
 	freed.Removed += checkouts
 	shed, shedErr := rotate(ctx, cfg, now, sessions, keepLogs)
 	freed.Add(shed)
-	return freed, errors.Join(checkoutsErr, shedErr, err, sessionsErr, runsErr, snapshotsErr, unusedErr, oldErr, stagedErr, backupsErr)
+	compacted, compactErr := compactState(ctx, dir)
+	freed.Bytes += compacted
+	return freed, errors.Join(compactErr, checkoutsErr, shedErr, err, sessionsErr, runsErr, snapshotsErr, unusedErr, oldErr, stagedErr, backupsErr)
+}
+
+// compactState comes last, as what the rest removed leaves free pages.
+func compactState(ctx context.Context, agentDir string) (freed int64, err error) {
+	if there, err := storage.Exists(agentDir); err != nil || !there {
+		return 0, err
+	}
+	db, err := storage.OpenState(ctx, agentDir)
+	if err != nil {
+		return 0, err
+	}
+	defer base.JoinErr(&err, db.Close)
+	return db.Compact(ctx)
 }
 
 // tidyBackups keeps the backups of ops within their limits, also when no

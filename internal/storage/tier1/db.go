@@ -27,6 +27,12 @@ const (
 	cacheSizeKiB  = -2000
 	busyTimeoutMS = 5000
 	mmapSizeBytes = 0
+	// journalSizeBytes is what the write-ahead log keeps on disk once its
+	// pages are in the database; without it the file stays at its largest.
+	journalSizeBytes = 16 << 20
+
+	compactMinBytes   = 64 << 20
+	compactMinPercent = 30
 
 	maxBusyRetries = 8
 	busyRetryStart = 5 * time.Millisecond
@@ -46,6 +52,7 @@ var (
 		fmt.Sprintf("PRAGMA mmap_size=%d", mmapSizeBytes),
 		"PRAGMA synchronous=NORMAL",
 		"PRAGMA journal_mode=WAL",
+		fmt.Sprintf("PRAGMA journal_size_limit=%d", journalSizeBytes),
 	}
 )
 
@@ -232,6 +239,37 @@ func (db *DB) Close() error {
 		return nil
 	}
 	return errors.Join(db.watcher.close(), db.sql.Close())
+}
+
+// Compact rewrites the database without its free pages once they are a large
+// part of it, and returns how many bytes that gave back.
+func (db *DB) Compact(ctx context.Context) (freed int64, err error) {
+	ctx = contextOrRoot(ctx)
+	db.writeMu.Lock()
+	defer db.writeMu.Unlock()
+	pages, free, size, err := db.pages(ctx)
+	if err != nil || free*size < compactMinBytes || free*100 < pages*compactMinPercent {
+		return 0, err
+	}
+	if err := retryBusy(ctx, func() error {
+		_, err := db.sql.ExecContext(ctx, "VACUUM")
+		return err
+	}); err != nil {
+		return 0, fmt.Errorf("tier1: vacuum: %w", err)
+	}
+	if _, err := db.sql.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		return 0, fmt.Errorf("tier1: checkpoint: %w", err)
+	}
+	left, _, _, err := db.pages(ctx)
+	return max(pages-left, 0) * size, err
+}
+
+func (db *DB) pages(ctx context.Context) (pages, free, size int64, err error) {
+	err = db.sql.QueryRowContext(ctx, "SELECT page_count, freelist_count, page_size FROM pragma_page_count, pragma_freelist_count, pragma_page_size").Scan(&pages, &free, &size)
+	if err != nil {
+		err = fmt.Errorf("tier1: count pages: %w", err)
+	}
+	return pages, free, size, err
 }
 
 type txMode int
