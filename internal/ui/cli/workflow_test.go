@@ -308,11 +308,14 @@ func TestWorkflowValidateReportsEveryFailure(t *testing.T) {
 		writeManifest(t, dir, "name.workflow.yaml", plainWorkflow("Bad-Name", "read_file")):   "lowercase",
 		writeManifest(t, dir, "reserved.workflow.yaml", plainWorkflow("coding", "read_file")): "built-in",
 		writeManifest(t, dir, "empty.workflow.yaml", plainWorkflow("empty-flow", "")):         "neither stages nor tools",
-		filepath.Join(dir, "absent.workflow.yaml"):                                            "no such file",
+		filepath.Join(dir, "absent.workflow.yaml"):                                            "absent.workflow.yaml",
 	}
 	out, err := validate(t, append(slices.Collect(maps.Keys(bad)), good)...)
 	if err == nil {
 		t.Fatal("validate accepted invalid manifests")
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("error = %v, want one for the missing file", err)
 	}
 	if want := "valid: " + good + "\n"; out != want {
 		t.Fatalf("stdout = %q, want %q", out, want)
