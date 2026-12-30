@@ -132,7 +132,7 @@ func TestFullRunStageOrder(t *testing.T) {
 		case strings.Contains(text, "Endmin Research ("):
 			f.errs.Add(appendReceipt(host, "discover"))
 			f.errs.Add(handoff(socket, token, "advance"))
-		case strings.Contains(text, "Endmin Design ("), strings.Contains(text, "Endmin Plan ("):
+		case strings.Contains(text, "Endmin Plan ("):
 			f.errs.Add(handoff(socket, token, "advance"))
 		case strings.Contains(text, "Endmin Execute ("):
 			f.errs.Add(appendReceipt(host, "implement"))
@@ -160,7 +160,7 @@ func TestFullRunStageOrder(t *testing.T) {
 			order = append(order, stage)
 		}
 	}
-	want := []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan, workflow.StageExecute}
+	want := []int{workflow.StageResearch, workflow.StagePlan, workflow.StageExecute}
 	if fmt.Sprint(order) != fmt.Sprint(want) {
 		t.Fatalf("stage order = %v, want %v", order, want)
 	}
@@ -234,7 +234,7 @@ func TestStagePolicyMatrix(t *testing.T) {
 		{"research read", workflow.StageResearch, acp.ToolKindRead, "main.go", nil, agent.VerdictAllow},
 		{"research search", workflow.StageResearch, acp.ToolKindSearch, "", nil, agent.VerdictAllow},
 		{"research edit", workflow.StageResearch, acp.ToolKindEdit, "main.go", nil, agent.VerdictReject},
-		{"design execute", workflow.StageDesign, acp.ToolKindExecute, "", nil, agent.VerdictReject},
+		{"design execute", workflow.StagePlan, acp.ToolKindExecute, "", nil, agent.VerdictReject},
 		{"plan delete", workflow.StagePlan, acp.ToolKindDelete, "main.go", nil, agent.VerdictReject},
 		{"execute execute", workflow.StageExecute, acp.ToolKindExecute, "", nil, agent.VerdictDefer},
 		// The primary model orchestrates: workers write the code.
@@ -908,13 +908,13 @@ func TestResumeSavedOutcomeAdvances(t *testing.T) {
 	if err := f.host.Resume(); err != nil {
 		t.Fatal(err)
 	}
-	state := waitState(t, store, func(state workflow.State) bool { return state.Stage == workflow.StageDesign })
+	state := waitState(t, store, func(state workflow.State) bool { return state.Stage == workflow.StagePlan })
 	if state.Outcome != "" {
 		t.Fatalf("outcome after advancing = %q, want empty", state.Outcome)
 	}
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the design kickoff")
 	prompts := testkit.PromptTexts(f.fake.Prompts())
-	if !strings.Contains(prompts[0], "Endmin Design (") {
+	if !strings.Contains(prompts[0], "Endmin Plan (") {
 		t.Fatalf("prompts = %q, want the design kickoff", prompts)
 	}
 }
@@ -934,7 +934,7 @@ func TestResumeSavedOutcomeRebinds(t *testing.T) {
 	if err := f.host.Resume(); err != nil {
 		t.Fatal(err)
 	}
-	state := waitState(t, store, func(state workflow.State) bool { return state.Stage == workflow.StageDesign })
+	state := waitState(t, store, func(state workflow.State) bool { return state.Stage == workflow.StagePlan })
 	if state.SessionID != f.host.SessionID() {
 		t.Fatalf("state session = %q, want %q", state.SessionID, f.host.SessionID())
 	}
@@ -1202,7 +1202,7 @@ func TestResearchReadsOutsideTheWorkspace(t *testing.T) {
 		t.Fatalf("read_file(hidden) = %+v, want a path escape", denied)
 	}
 
-	f.host.setEntries(stageEntries(workflow.StageDesign))
+	f.host.setEntries(stageEntries(workflow.StagePlan))
 	design := decideBare(t, f.host, acp.ToolCallUpdate{
 		ToolCallID: "call-design-notes",
 		Name:       toolloop.ReadFileToolName,

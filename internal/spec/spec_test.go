@@ -146,7 +146,7 @@ func TestInputStringGolden(t *testing.T) {
 		Task: "  rewrite the retry loop  ",
 		Prev: []StageRef{
 			{Stage: StageResearch, Path: "/runs/run-a/01_research/output/research.md"},
-			{Stage: StageDesign, Path: "/runs/run-a/02_design/output/design.md"},
+			{Stage: StagePlan, Path: "/runs/run-a/03_plan/output/plan.md"},
 		},
 		Notes:     []string{" add retry tests ", "", "  "},
 		Overrides: "  no commits  ",
@@ -155,7 +155,7 @@ func TestInputStringGolden(t *testing.T) {
 		"Task: rewrite the retry loop",
 		"Previous outputs:",
 		"- research: /runs/run-a/01_research/output/research.md",
-		"- design: /runs/run-a/02_design/output/design.md",
+		"- plan: /runs/run-a/03_plan/output/plan.md",
 		"Notes:",
 		"- add retry tests",
 		"Overrides:",
@@ -185,8 +185,8 @@ func TestGraphRejectsUnknownVerdictAndOutcome(t *testing.T) {
 	if _, err := graph.Next(StageResearch, Verdict("bogus"), OutcomeAdvance); !errors.Is(err, ErrUnknownVerdict) {
 		t.Fatalf("unknown verdict error = %v, want %v", err, ErrUnknownVerdict)
 	}
-	if _, err := graph.Next(StageDesign, VerdictAccept, OutcomeDone); !errors.Is(err, ErrUnknownOutcome) {
-		t.Fatalf("design/done error = %v, want %v", err, ErrUnknownOutcome)
+	if _, err := graph.Next(StagePlan, VerdictAccept, OutcomeDone); !errors.Is(err, ErrUnknownOutcome) {
+		t.Fatalf("plan/done error = %v, want %v", err, ErrUnknownOutcome)
 	}
 	if _, err := graph.Next(StageExecute, VerdictAccept, OutcomeAdvance); !errors.Is(err, ErrUnknownOutcome) {
 		t.Fatalf("execute/advance error = %v, want %v", err, ErrUnknownOutcome)
@@ -744,11 +744,11 @@ func TestAdvanceRoutesTheOutcomeRoute(t *testing.T) {
 	if next, err := run.Advance(StagePlan, VerdictAccept); err != nil || next != StageResearch {
 		t.Fatalf("plan blocked = %q, %v, want research", next, err)
 	}
-	acceptStage(t, run, StageDesign, OutcomeAdvance)
-	if next, err := run.Advance(StageDesign, VerdictRecover); err != nil || next != StageResearch {
+	acceptStage(t, run, StagePlan, OutcomeAdvance)
+	if next, err := run.Advance(StagePlan, VerdictRecover); err != nil || next != StageResearch {
 		t.Fatalf("recover = %q, %v, want research", next, err)
 	}
-	if next, err := run.Advance(StageDesign, VerdictHalt); err != nil || next != stageEnd {
+	if next, err := run.Advance(StagePlan, VerdictHalt); err != nil || next != stageEnd {
 		t.Fatalf("halt = %q, %v, want the end", next, err)
 	}
 }
@@ -763,8 +763,8 @@ func TestAdvanceReviseStaysInStageUntilAccepted(t *testing.T) {
 		}
 	}
 	next, err := run.Advance(StageResearch, VerdictAccept)
-	if err != nil || next != StageDesign {
-		t.Fatalf("accept = %q, %v, want %q", next, err, StageDesign)
+	if err != nil || next != StagePlan {
+		t.Fatalf("accept = %q, %v, want %q", next, err, StagePlan)
 	}
 }
 
@@ -870,10 +870,10 @@ func TestValidateOutcomeHeadings(t *testing.T) {
 			markdown: base,
 		},
 		{
-			name:     "design fast",
-			schema:   mustLookup(t, StageDesign),
+			name:     "plan fast",
+			schema:   mustLookup(t, StagePlan),
 			outcome:  OutcomeFast,
-			markdown: validMarkdown(mustLookup(t, StageDesign)),
+			markdown: validMarkdown(mustLookup(t, StagePlan)),
 			want:     ViolationOutcome,
 		},
 	}

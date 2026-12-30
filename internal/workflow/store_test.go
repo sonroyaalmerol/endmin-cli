@@ -92,27 +92,31 @@ func TestGuardrails_Kickoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(planning, "blocked on the model") || strings.Contains(planning, "Recovery pass") {
-		t.Fatalf("Plan got the recovery notes, which its design already answers:\n%s", planning)
+	if !strings.Contains(planning, "blocked on the model") {
+		t.Fatalf("Plan was not told what blocked the earlier pass:\n%s", planning)
+	}
+	executing, err := store.Kickoff(id, StageExecute, nil, working.Input{})
+	if err != nil || strings.Contains(executing, "blocked on the model") {
+		t.Fatalf("Execute got the recovery notes, which its plan already answers: %v\n%s", err, executing)
 	}
 
-	if _, err := store.AppendNote(id, RedoNote(StageDesign), "- keep it to one flag\n"); err != nil {
+	if _, err := store.AppendNote(id, RedoNote(StagePlan), "- keep it to one flag\n"); err != nil {
 		t.Fatal(err)
 	}
-	redoing, err := store.Kickoff(id, StageDesign, nil, working.Input{})
+	redoing, err := store.Kickoff(id, StagePlan, nil, working.Input{})
 	if err != nil || !strings.Contains(redoing, KickoffRedoFmt) || !strings.Contains(redoing, "keep it to one flag") {
 		t.Fatalf("the redone stage was not told why: %v\n%s", err, redoing)
 	}
-	if later, _ := store.Kickoff(id, StagePlan, nil, working.Input{}); strings.Contains(later, "keep it to one flag") {
+	if later, _ := store.Kickoff(id, StageExecute, nil, working.Input{}); strings.Contains(later, "keep it to one flag") {
 		t.Fatalf("a later stage got the redo note:\n%s", later)
 	}
-	if err := store.ClearRedo(id, StageDesign); err != nil {
+	if err := store.ClearRedo(id, StagePlan); err != nil {
 		t.Fatal(err)
 	}
-	if again, _ := store.Kickoff(id, StageDesign, nil, working.Input{}); strings.Contains(again, "keep it to one flag") {
+	if again, _ := store.Kickoff(id, StagePlan, nil, working.Input{}); strings.Contains(again, "keep it to one flag") {
 		t.Fatal("the redo note outlived the stage's handoff")
 	}
-	if err := store.ClearRedo(id, StageDesign); err != nil {
+	if err := store.ClearRedo(id, StagePlan); err != nil {
 		t.Fatalf("clearing a missing note = %v, want nil", err)
 	}
 }
@@ -188,10 +192,6 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 		}
 	}
 
-	if got := store.StageReadProblem(project, spec.Marker{ID: id, Stage: 1}, filepath.Join(project, "internal", "workflow.go")); got != "" {
-		t.Fatalf("Design StageReadProblem(project file) = %q, want empty", got)
-	}
-
 	for _, blocked := range []string{
 		".git/config",
 		".git",
@@ -228,7 +228,7 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 	if got := store.StageReadProblem(project, resMarker, store.ContractPath(0)); got != "" {
 		t.Fatalf("Research StageReadProblem(contract) = %q, want empty", got)
 	}
-	for _, marker := range []spec.Marker{resMarker, {ID: id, Stage: StageDesign}, planMarker} {
+	for _, marker := range []spec.Marker{resMarker, planMarker} {
 		if got := store.StageReadProblem(project, marker, filepath.Join(outside, "secret.txt")); got != "" {
 			t.Fatalf("Stage %d StageReadProblem(a file outside the project) = %q, want empty", marker.Stage, got)
 		}
@@ -237,7 +237,7 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 	if err := store.WriteFile(otherRun, []byte("other\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, marker := range []spec.Marker{{ID: id, Stage: StageDesign}, planMarker} {
+	for _, marker := range []spec.Marker{planMarker} {
 		if got := store.StageReadProblem(project, marker, otherRun); got != ErrReadStageBlocked {
 			t.Fatalf("Stage %d StageReadProblem(another run's task) = %q, want %q", marker.Stage, got, ErrReadStageBlocked)
 		}
@@ -385,7 +385,7 @@ func TestGuardrails_StageListProblem(t *testing.T) {
 			}
 		})
 	}
-	for _, stage := range []int{StageDesign, StagePlan, StageExecute} {
+	for _, stage := range []int{StagePlan, StageExecute} {
 		if got := store.StageListProblem(project, spec.Marker{ID: id, Stage: stage}, "ls", outside); got != ErrReadStageBlocked {
 			t.Fatalf("Stage %d StageListProblem(ls outside) = %q, want %q", stage, got, ErrReadStageBlocked)
 		}
@@ -484,7 +484,7 @@ func TestCreateRunAndNotes(t *testing.T) {
 		Cwd:     project,
 		Task:    "Fix retry handling",
 		Context: "  Findings from audit  ",
-		Stage:   StageDesign,
+		Stage:   StagePlan,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1065,34 +1065,64 @@ func TestWorkingContextStaysWithinOnePartHoweverMuchTheRunRecorded(t *testing.T)
 	}
 }
 
-func writeDesign(t *testing.T, store Store, researched, designed time.Time) {
-	t.Helper()
-	saveStanding(t, store, standingRun, State{Stage: StageExecute}, map[string]string{TaskNote: "Speed up the parser\n"})
-	if err := store.FS.WriteTree([]VFSEntry{
-		{Path: store.ArtifactPath(standingRun, StageResearch), Data: []byte("## Findings\nnone\n"), Mode: 0o600, MTime: researched},
-		{Path: store.ArtifactPath(standingRun, StageDesign), Data: []byte("## Decisions\n- stream the tokens\n"), Mode: 0o600, MTime: designed},
-	}); err != nil {
+func TestWorkingContextShowsTheDecisionsOfThePlan(t *testing.T) {
+	store := newStore(t, t.TempDir())
+	t.Cleanup(func() { _ = store.Close() })
+	saveStanding(t, store, standingRun, State{Stage: StageExecute}, map[string]string{
+		TaskNote: "Speed up the parser\n", planNote(t, store, standingRun): "## Decisions\n- stream the tokens\n",
+	})
+	if got := workingContext(t, store, standingRun); !strings.Contains(got, "- stream the tokens\n") {
+		t.Fatalf("working context = %q, want the decisions of the plan", got)
+	}
+}
+
+// Earlier releases saved runs in a Design stage, as stage 1.
+func TestARunSavedInDesignGoesOnInPlan(t *testing.T) {
+	store := newStore(t, t.TempDir())
+	t.Cleanup(func() { _ = store.Close() })
+	saveStanding(t, store, standingRun, State{Stage: stageDesign, Outcome: OutcomeAdvance, Jump: new(stageDesign)}, map[string]string{TaskNote: "Speed up the parser\n"})
+	st, err := store.ReadState(standingRun)
+	if err != nil {
 		t.Fatal(err)
 	}
-}
-
-func TestWorkingContextShowsTheDecisionsOfACurrentDesign(t *testing.T) {
-	store := newStore(t, t.TempDir())
-	t.Cleanup(func() { _ = store.Close() })
-	researched := time.Unix(1000, 0)
-	writeDesign(t, store, researched, researched.Add(time.Minute))
-	if got := workingContext(t, store, standingRun); !strings.Contains(got, "- stream the tokens\n") {
-		t.Fatalf("working context = %q, want the decisions of the design made after the research", got)
+	if st.Stage != StagePlan || st.Outcome != "" || st.Jump == nil || *st.Jump != StagePlan {
+		t.Fatalf("state = %+v, want Plan without the outcome of Design", st)
+	}
+	marker, ok := MarkerOf([]json.RawMessage{json.RawMessage(`{"id":"` + standingRun + `","stage":1}`)})
+	if !ok || marker.Stage != StagePlan {
+		t.Fatalf("marker = %+v %t, want Plan", marker, ok)
+	}
+	if stage, ok := StageIndex("design"); !ok || stage != StagePlan {
+		t.Fatalf("StageIndex(design) = %d %t, want Plan", stage, ok)
 	}
 }
 
-func TestWorkingContextLeavesOutADesignOlderThanItsResearch(t *testing.T) {
+func TestPlanStartsFromTheDesignOfAnOlderRunWhileItStands(t *testing.T) {
 	store := newStore(t, t.TempDir())
 	t.Cleanup(func() { _ = store.Close() })
-	designed := time.Unix(1000, 0)
-	writeDesign(t, store, designed.Add(time.Minute), designed)
-	if got := workingContext(t, store, standingRun); strings.Contains(got, "stream the tokens") {
-		t.Fatalf("working context = %q, want no decisions from before the research was redone", got)
+	saveStanding(t, store, standingRun, State{Stage: StagePlan}, map[string]string{TaskNote: "Speed up the parser\n"})
+	start := time.Unix(1000, 0)
+	for _, tc := range []struct {
+		name       string
+		researched time.Time
+		want, not  string
+	}{
+		{"design after the research", start.Add(-time.Minute), "handoff-design", "handoff-research"},
+		{"research done again", start.Add(time.Minute), "handoff-research", "handoff-design"},
+	} {
+		if err := store.FS.WriteTree([]VFSEntry{
+			{Path: store.ArtifactPath(standingRun, StageResearch), Data: []byte("## Findings\nnone\n"), Mode: 0o600, MTime: tc.researched},
+			{Path: store.ArtifactPath(standingRun, stageDesign), Data: []byte("## Decisions\n- stream the tokens\n"), Mode: 0o600, MTime: start},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		kickoff, err := store.Kickoff(standingRun, StagePlan, nil, working.Input{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(kickoff, "<"+tc.want) || strings.Contains(kickoff, "<"+tc.not) {
+			t.Fatalf("%s: kickoff = %q, want %s and not %s", tc.name, kickoff, tc.want, tc.not)
+		}
 	}
 }
 

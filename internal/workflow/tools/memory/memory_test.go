@@ -317,7 +317,7 @@ func withHandoff(t *testing.T) memorytool.Session {
 	t.Helper()
 	s := session(t)
 	s.Handoffs = s.Store.Artifacts()
-	uri := workflow.HandoffURI("run-abc123", workflow.Stages[workflow.StageDesign])
+	uri := workflow.HandoffURI("run-abc123", workflow.Stages[workflow.StagePlan])
 	if _, err := s.Handoffs.Commit(t.Context(), artifact.Change{URI: uri, Content: []byte("# Chosen approach\n")}); err != nil {
 		t.Fatal(err)
 	}
@@ -370,11 +370,11 @@ func TestAnOccurrenceWithoutAHeadingIsRefused(t *testing.T) {
 
 func TestAHandoffSectionComesWithTheOutlineOfTheWholeHandoff(t *testing.T) {
 	s := withHandoff(t)
-	uri := workflow.HandoffURI("run-abc123", workflow.Stages[workflow.StagePlan])
+	uri := workflow.HandoffURI("run-abc123", workflow.Stages[workflow.StageExecute])
 	if _, err := s.Handoffs.Commit(t.Context(), artifact.Change{URI: uri, Content: []byte("# Steps\none\n# Risks\ntwo\n")}); err != nil {
 		t.Fatal(err)
 	}
-	got := call(t, s, memorytool.HandoffName, `{"run_id":"run-abc123","stage":"plan","heading":"Risks"}`)
+	got := call(t, s, memorytool.HandoffName, `{"run_id":"run-abc123","stage":"execute","heading":"Risks"}`)
 	if !strings.Contains(got, "- # Steps (lines 1-2)") || !strings.HasSuffix(got, "\n\n# Risks\ntwo\n") || strings.Contains(got, "one") {
 		t.Fatalf("handoff = %q, want every heading listed and only the Risks text", got)
 	}

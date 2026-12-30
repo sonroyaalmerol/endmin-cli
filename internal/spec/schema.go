@@ -387,18 +387,11 @@ var defaultSchemas = Schemas{
 			OutcomeFast: {"Plan"},
 		},
 	},
-	StageDesign: {
-		Name:     "design",
-		File:     "design.md",
-		MaxBytes: DefaultOutputMaxBytes,
-		Headings: []string{"Approach", "Decisions", "Alternatives", "Risks", "Acceptance criteria"},
-		Outcomes: []Outcome{OutcomeAdvance, OutcomeBlocked},
-	},
 	StagePlan: {
 		Name:     "plan",
 		File:     "plan.md",
 		MaxBytes: DefaultOutputMaxBytes,
-		Headings: []string{StepsHeading, "Verification", "Risks"},
+		Headings: []string{"Approach", "Decisions", StepsHeading, "Verification", "Risks"},
 		Outcomes: []Outcome{OutcomeAdvance, OutcomeBlocked},
 	},
 	StageExecute: {

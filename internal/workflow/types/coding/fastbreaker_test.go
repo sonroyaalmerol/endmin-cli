@@ -108,12 +108,12 @@ func TestFastBreakerTrippedHandoffRejectedAndControlJumpAccepted(t *testing.T) {
 	id := startFastExecute(t, e)
 	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	reason := "context reached 64000 tokens, the 64000-token red limit"
-	expectFastTrip(t, e, id, reason, workflow.StageDesign)
+	expectFastTrip(t, e, id, reason, workflow.StagePlan)
 	for _, tool := range []string{"run_program", "workflow_handoff"} {
 		expectBlock(t, func() *workflow.Block {
 			block, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: tool})
 			return block
-		}(), fastStoppedReason(e, id, reason, workflow.StageDesign))
+		}(), fastStoppedReason(e, id, reason, workflow.StagePlan))
 	}
 	for _, tool := range []string{"workflow_control"} {
 		if block, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: tool}); block != nil {
@@ -122,7 +122,7 @@ func TestFastBreakerTrippedHandoffRejectedAndControlJumpAccepted(t *testing.T) {
 	}
 	e.receipt(id, "implement", e.store.ArtifactPath(id, workflow.StageExecute))
 	_, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, handoffMarkdown(t, workflow.StageExecute, "# Executed")))
-	expectError(t, err, fmt.Sprintf(workflow.ErrFastTrippedFmt, "Design"))
+	expectError(t, err, fmt.Sprintf(workflow.ErrFastTrippedFmt, "Plan"))
 	res, err := e.execute("workflow_control", `{"action":"jump","stage":"plan","brief":"Keep the retry change, then plan the verification."}`)
 	must(t, err)
 	if res.Text != "Switching to Plan when this turn settles. Stop now." || !res.Terminate {
@@ -146,20 +146,20 @@ func TestFastBreakerNoFastRecoveryRejectsFastResearchHandoff(t *testing.T) {
 	id := startFastExecute(t, e)
 	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	reason := "context reached 64000 tokens, the 64000-token red limit"
-	expectFastTrip(t, e, id, reason, workflow.StageDesign)
+	expectFastTrip(t, e, id, reason, workflow.StagePlan)
 	e.nextAuto()
 	e.beginStage()
-	if st := e.readState(id); st.Stage != workflow.StageDesign || !st.NoFast {
-		t.Fatalf("state after the trip transition = %+v, want Design with NoFast", st)
+	if st := e.readState(id); st.Stage != workflow.StagePlan || !st.NoFast {
+		t.Fatalf("state after the trip transition = %+v, want Plan with NoFast", st)
 	}
 	if res := e.handoff("# Blocked", "blocked"); !res.Terminate {
-		t.Fatalf("design blocked handoff = %+v, want a terminating reply", res)
+		t.Fatalf("plan blocked handoff = %+v, want a terminating reply", res)
 	}
 	e.nextAuto()
 	e.beginStage()
 	st := e.readState(id)
 	if st.Stage != workflow.StageResearch || !st.NoFast || st.Recoveries != 1 {
-		t.Fatalf("state after the blocked design = %+v, want a recovery Research with NoFast", st)
+		t.Fatalf("state after the blocked plan = %+v, want a recovery Research with NoFast", st)
 	}
 	e.receipt(id, "discover", e.store.ArtifactPath(id, workflow.StageResearch))
 	doc := handoffMarkdown(t, workflow.StageResearch, "# Findings")
@@ -169,22 +169,6 @@ func TestFastBreakerNoFastRecoveryRejectsFastResearchHandoff(t *testing.T) {
 	must(t, err)
 	if res.IsError || !res.Terminate {
 		t.Fatalf("advance handoff in the recovery pass = %+v, want a terminating success", res)
-	}
-}
-
-func TestFastBreakerRedStagePlan(t *testing.T) {
-	e := newFastBreakerEnv(t, spec.FastBreaker{RedStage: spec.FastStagePlan})
-	id := startFastExecute(t, e)
-	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
-	reason := "context reached 64000 tokens, the 64000-token red limit"
-	expectFastTrip(t, e, id, reason, workflow.StagePlan)
-	e.expectNotify("warning", fmt.Sprintf(workflow.NotifyFastBreakerFmt, reason, "Plan"))
-	expectFastBreakerEvent(t, e, reason, "plan", 64000, 64000, 0)
-	e.nextAuto()
-	e.beginStage()
-	st := e.readState(id)
-	if st.Stage != workflow.StagePlan || st.Fast || !st.NoFast {
-		t.Fatalf("state after a redStage plan trip = %+v, want Plan with NoFast", st)
 	}
 }
 
@@ -199,8 +183,8 @@ func TestFastBreakerWarnModeNeverTrips(t *testing.T) {
 	}
 	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	red := "context reached 64000 tokens, the 64000-token red limit"
-	e.expectNotify("warning", fmt.Sprintf(workflow.NotifyFastWarnFmt, red, "Design"))
-	expectBlock(t, fastToolCall(e), fmt.Sprintf(workflow.ErrFastWarnFmt, red, "Design"))
+	e.expectNotify("warning", fmt.Sprintf(workflow.NotifyFastWarnFmt, red, "Plan"))
+	expectBlock(t, fastToolCall(e), fmt.Sprintf(workflow.ErrFastWarnFmt, red, "Plan"))
 	if block := fastToolCall(e); block != nil {
 		t.Fatalf("a second red call = %+v, want allowed", block)
 	}
@@ -280,9 +264,9 @@ func TestFastBreakerHonorsTurnOverrides(t *testing.T) {
 		t.Fatalf("turn 3 = %+v, want allowed", block)
 	}
 	red := "4 tool turns, the 4-turn red limit"
-	expectBlock(t, fastToolCall(e), fastStoppedReason(e, id, red, workflow.StageDesign))
+	expectBlock(t, fastToolCall(e), fastStoppedReason(e, id, red, workflow.StagePlan))
 	st := e.readState(id)
-	if !st.FastTripped || st.Jump == nil || *st.Jump != workflow.StageDesign {
+	if !st.FastTripped || st.Jump == nil || *st.Jump != workflow.StagePlan {
 		t.Fatalf("state after the custom turn trip = %+v", st)
 	}
 }
@@ -293,7 +277,7 @@ func TestFastBreakerSettleAfterTripSendsNextAuto(t *testing.T) {
 	_, err := e.store.UpdateState(id, func(st *workflow.State) {
 		st.FastTripped = true
 		st.FastReason = "context reached 64000 tokens, the 64000-token red limit"
-		st.Jump = new(workflow.StageDesign)
+		st.Jump = new(workflow.StagePlan)
 	})
 	must(t, err)
 	e.settle()
@@ -394,7 +378,7 @@ func TestFastStopReportForForcedTrip(t *testing.T) {
 	if strings.Contains(report, "old.txt") {
 		t.Fatalf("fast-stop.md lists a pre-existing untracked file:\n%s", report)
 	}
-	if got := e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.StageDesign))); !strings.Contains(got, fastStopPath(e, id)) {
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.StagePlan))); !strings.Contains(got, fastStopPath(e, id)) {
 		t.Fatalf("redo note = %q, want the report path", got)
 	}
 }
@@ -414,8 +398,7 @@ func TestFastStopReportOnAgentControlJump(t *testing.T) {
 		"called workflow_control and jumped to Plan",
 		"Agent brief: " + brief,
 		"- Return target: Plan",
-		"no design.md",
-		"research.md and this report are the design input",
+		"Plan the remaining work",
 	} {
 		if !strings.Contains(report, want) {
 			t.Fatalf("fast-stop.md missing %q:\n%s", want, report)
@@ -435,7 +418,7 @@ func TestFastStopReportSurvivesGitFailures(t *testing.T) {
 		t.Fatalf("fast-stop.md = %q, want unavailable git details", report)
 	}
 	st := e.readState(id)
-	if !st.FastTripped || st.Jump == nil || *st.Jump != workflow.StageDesign {
+	if !st.FastTripped || st.Jump == nil || *st.Jump != workflow.StagePlan {
 		t.Fatalf("state after a failed git report = %+v, want the trip", st)
 	}
 }
@@ -773,7 +756,7 @@ func TestAPendingJumpSurvivesARestart(t *testing.T) {
 		id := startFastExecute(t, e)
 		_, err := e.store.UpdateState(id, func(st *workflow.State) {
 			st.FastTripped, st.FastSent = true, sent
-			st.Jump = new(workflow.StageDesign)
+			st.Jump = new(workflow.StagePlan)
 		})
 		must(t, err)
 		if e.engine.RestartsOnResume() {
@@ -781,7 +764,7 @@ func TestAPendingJumpSurvivesARestart(t *testing.T) {
 		}
 		e.fake.SetSessionID("replacement")
 		e.engine.OnResume(e.ctx, adapter.ResumeEvent{Interrupted: true})
-		if st := e.readState(id); st.Stage != workflow.StageDesign || st.Jump != nil || st.FastTripped || st.FastSent || !st.NoFast {
+		if st := e.readState(id); st.Stage != workflow.StagePlan || st.Jump != nil || st.FastTripped || st.FastSent || !st.NoFast {
 			t.Fatalf("sent %v: state after the restart = %+v", sent, st)
 		}
 	}

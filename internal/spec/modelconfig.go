@@ -30,9 +30,6 @@ const (
 
 	FastEnforce = "enforce"
 
-	FastStageDesign = "design"
-	FastStagePlan   = "plan"
-
 	ScopeOff     = "off"
 	ScopeWarn    = "warn"
 	ScopeEnforce = "enforce"
@@ -80,7 +77,9 @@ type ShellGuard struct {
 }
 
 type FastBreaker struct {
-	Mode         string `json:"mode,omitempty"`
+	Mode string `json:"mode,omitempty"`
+	// RedStage named the stage a stopped fast run went back to. It is read so
+	// that the configs of earlier releases load; the run goes back to Plan.
 	RedStage     string `json:"redStage,omitempty"`
 	AutoTune     bool   `json:"autoTune,omitempty"`
 	YellowTokens int    `json:"yellowTokens,omitempty"`
@@ -141,16 +140,12 @@ func (c ModelConfig) ShellGuardConfig() ShellGuard {
 func (c ModelConfig) FastBreakerConfig() FastBreaker {
 	out := FastBreaker{
 		Mode:         FastEnforce,
-		RedStage:     FastStageDesign,
 		YellowTokens: defaultFastYellowTokens,
 		RedTokens:    defaultFastRedTokens,
 	}
 	if c.FastBreaker != nil {
 		if c.FastBreaker.Mode != "" {
 			out.Mode = c.FastBreaker.Mode
-		}
-		if c.FastBreaker.RedStage != "" {
-			out.RedStage = c.FastBreaker.RedStage
 		}
 		out.AutoTune = c.FastBreaker.AutoTune
 		if c.FastBreaker.YellowTokens > 0 {
@@ -659,11 +654,6 @@ func (c ModelConfig) Validate() error {
 		default:
 			return fmt.Errorf("fastBreaker: %q is not %q, %q or %q", c.FastBreaker.Mode, FastEnforce, GateWarn, GateOff)
 		}
-		switch c.FastBreaker.RedStage {
-		case "", FastStageDesign, FastStagePlan:
-		default:
-			return fmt.Errorf("fastBreaker: redStage %q is not %q or %q", c.FastBreaker.RedStage, FastStageDesign, FastStagePlan)
-		}
 	}
 	return nil
 }
@@ -835,7 +825,7 @@ type RoleSpec struct {
 var roleSpecs = []RoleSpec{
 	{Role: Home, Antigravity: true, Replaceable: true, Leads: true, Scope: ScopeConversation, Label: "Home", Hint: "Holds the conversation: answers, makes small changes, and hands larger work to a workflow."},
 	{Role: Orchestrator, Antigravity: true, Replaceable: true, Leads: true, Inherits: Home, Scope: ScopeShared, Label: "Workflow orchestrator", Hint: "Leads every workflow's sessions unless the workflow has its own."},
-	{Role: CodingOrchestrator, Antigravity: true, Replaceable: true, Leads: true, Inherits: Orchestrator, Scope: ScopeCoding, Label: "Orchestrator", Hint: "Leads the coding workflow's stages: research, design, plan and execute."},
+	{Role: CodingOrchestrator, Antigravity: true, Replaceable: true, Leads: true, Inherits: Orchestrator, Scope: ScopeCoding, Label: "Orchestrator", Hint: "Leads the coding workflow's stages: research, plan and execute."},
 	{Role: Scout, Stage: StageDiscover, Replaceable: true, Inherits: CodingOrchestrator, Scope: ScopeCoding, Label: "Scout", Hint: "Researches the repo for a coding task."},
 	{Role: Reviewer, Stage: StageReview, Antigravity: true, Replaceable: true, Inherits: CodingOrchestrator, Scope: ScopeCoding, Label: "Reviewer", Hint: "Reviews a code change before it lands."},
 	{Role: Implementer, Stage: StageImplement, Antigravity: true, Inherits: CodingOrchestrator, Scope: ScopeCoding, Label: "Implementer", Hint: "Writes the code for a coding task."},

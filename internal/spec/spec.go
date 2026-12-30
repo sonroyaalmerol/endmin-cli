@@ -73,7 +73,6 @@ type StageID string
 
 const (
 	StageResearch  StageID = "research"
-	StageDesign    StageID = "design"
 	StagePlan      StageID = "plan"
 	StageExecute   StageID = "execute"
 	StageDiscover  StageID = "discover"
@@ -183,12 +182,10 @@ const stageEnd = StageID("")
 func MainStageGraph() StageGraph {
 	return StageGraph{
 		Edges: []StageEdge{
-			{From: StageResearch, On: OutcomeAdvance, To: StageDesign},
+			{From: StageResearch, On: OutcomeAdvance, To: StagePlan},
 			{From: StageResearch, On: OutcomeFast, To: StageExecute},
 			{From: StageResearch, On: OutcomeDone, To: stageEnd},
 			{From: StageResearch, On: OutcomeBlocked, To: StageResearch},
-			{From: StageDesign, On: OutcomeAdvance, To: StagePlan},
-			{From: StageDesign, On: OutcomeBlocked, To: StageResearch},
 			{From: StagePlan, On: OutcomeAdvance, To: StageExecute},
 			{From: StagePlan, On: OutcomeBlocked, To: StageResearch},
 			{From: StageExecute, On: OutcomeDone, To: stageEnd},

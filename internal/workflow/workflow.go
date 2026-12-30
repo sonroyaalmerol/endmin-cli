@@ -26,7 +26,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/design"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/execute"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/plan"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/research"
@@ -42,9 +41,12 @@ const (
 	HandoffBytes = 16384
 
 	StageResearch = 0
-	StageDesign   = 1
 	StagePlan     = 2
 	StageExecute  = 3
+
+	// stageDesign is a former stage whose work Plan does now. Saved runs hold
+	// stages by number, so its number is not used again.
+	stageDesign = 1
 )
 
 // StageSpec is one stage as a run uses it: the reusable stage package's
@@ -60,15 +62,16 @@ type StageSpec struct {
 // Stages is the stage sequence the run store, run state and stage indices
 // (StageResearch through StageExecute) are built for. Each entry comes from
 // its own package under internal/workflow/stages, so a workflow type that
-// needs a stage reuses the package instead of copying its contract.
+// needs a stage reuses the package instead of copying its contract. Design has
+// no contract: no run enters it, and its entry keeps old handoffs readable.
 var Stages = [4]StageSpec{
 	numbered(1, research.Name, research.Label, research.Artifact, research.Contract),
-	numbered(2, design.Name, design.Label, design.Artifact, design.Contract),
+	numbered(2, "design", "Design", "design.md", nil),
 	numbered(3, plan.Name, plan.Label, plan.Artifact, plan.Contract),
 	numbered(4, execute.Name, execute.Label, execute.Artifact, execute.Contract),
 }
 
-var StageNames = []string{research.Name, design.Name, plan.Name, execute.Name}
+var StageNames = []string{research.Name, plan.Name, execute.Name}
 
 // numbered places a stage at position n of a sequence: its folder is the
 // two-digit position and the stage name, such as 01_research.
@@ -88,6 +91,9 @@ func numbered(n int, name, label, artifact string, contract *prompt.Source) Stag
 func ContractFS(stages []StageSpec, workers map[string]*prompt.Source) (fs.FS, error) {
 	tree := fstest.MapFS{}
 	for _, stage := range stages {
+		if stage.Contract == nil {
+			continue
+		}
 		text, err := stage.Contract.Render()
 		if err != nil {
 			return nil, err
@@ -162,12 +168,28 @@ type Block struct {
 }
 
 func ValidStage(stage int) bool {
-	return stage >= 0 && stage < len(Stages)
+	return stage >= 0 && stage < len(Stages) && stage != stageDesign
 }
 
 func StageIndex(name string) (int, bool) {
-	idx := slices.Index(StageNames, name)
-	return idx, idx >= 0
+	idx := slices.IndexFunc(Stages[:], func(stage StageSpec) bool { return stage.Name == name })
+	return current(idx), idx >= 0
+}
+
+// current is the stage that does the work of a saved or named stage now.
+func current(stage int) int {
+	if stage == stageDesign {
+		return StagePlan
+	}
+	return stage
+}
+
+// priorStage is the stage whose handoff the given one starts from.
+func priorStage(stage int) int {
+	if stage == StagePlan {
+		return StageResearch
+	}
+	return stage - 1
 }
 
 func ValidRunID(id string) bool {
@@ -184,10 +206,11 @@ func PlanTransition(stage int, outcome Outcome, progressed, override bool) Trans
 	if outcome == OutcomeFast && stage == StageResearch {
 		return Transition{Kind: TransitionAdvance, Stage: StageExecute}
 	}
-	if outcome == OutcomeDone || stage+1 < 0 || stage+1 >= len(Stages) {
+	next := current(stage + 1)
+	if outcome == OutcomeDone || !ValidStage(next) {
 		return Transition{Kind: TransitionFinish}
 	}
-	return Transition{Kind: TransitionAdvance, Stage: stage + 1}
+	return Transition{Kind: TransitionAdvance, Stage: next}
 }
 
 // HandoffProblem is what keeps a handoff from being saved. implemented says
@@ -200,7 +223,7 @@ func HandoffProblem(stage int, outcome Outcome, implemented bool) string {
 	if stage == StageExecute && outcome != OutcomeBlocked && !implemented {
 		return ErrExecuteNeedsImplement
 	}
-	if (stage == StageDesign || stage == StagePlan) && outcome == OutcomeDone {
+	if stage == StagePlan && outcome == OutcomeDone {
 		return ErrMidStageCannotEnd
 	}
 	return ""
@@ -388,8 +411,8 @@ func (s Store) Kickoff(id string, stage int, extra []string, input working.Input
 		switch {
 		case strings.HasPrefix(base, "recovery-"):
 			// What blocked earlier passes shapes the findings and the
-			// approach; Plan and Execute build on the design that answers it.
-			if stage <= StageDesign {
+			// approach; Execute builds on the plan that answers it.
+			if stage < StageExecute {
 				recoveries = append(recoveries, p)
 			}
 		case base == RedoNote(stage):
@@ -436,7 +459,11 @@ func (s Store) Kickoff(id string, stage int, extra []string, input working.Input
 	text := strings.Join(parts, " ")
 	files := []struct{ tag, path string }{{"stage-contract", s.ContractPath(stage)}, {"task", filepath.Join(s.RunDir(id), TaskNote)}}
 	if stage > 0 {
-		files = append(files, struct{ tag, path string }{"handoff-" + Stages[stage-1].Name, s.ArtifactPath(id, stage-1)})
+		before, err := s.stageBefore(id, stage)
+		if err != nil {
+			return "", err
+		}
+		files = append(files, struct{ tag, path string }{"handoff-" + Stages[before].Name, s.ArtifactPath(id, before)})
 	}
 	if earlier != "" {
 		files = append(files, struct{ tag, path string }{"earlier-run", earlier})
@@ -532,16 +559,16 @@ const ContextInspectTool = "context_inspect"
 // read_more, with room left for what is said around it under agy's 10 KiB.
 const ReadMorePartBytes = 9000
 
-// designQuestions is how many questions the Design stage may ask the user in
-// one pass: enough for the choices that shape a design, too few to make the
-// user decide what the model can.
-const designQuestions = 8
+// planQuestions is how many questions the Plan stage may ask the user in one
+// pass: enough for the choices that shape a change, too few to make the user
+// decide what the model can.
+const planQuestions = 8
 
 // QuestionBudget is how many questions a stage may ask the user in one pass;
 // 0 is no limit.
 func QuestionBudget(stage int) int {
-	if stage == StageDesign {
-		return designQuestions
+	if stage == StagePlan {
+		return planQuestions
 	}
 	return 0
 }
@@ -563,11 +590,8 @@ func NextStep(tool string, stage int, allowed []string) string {
 	if slices.Contains(mutatingTools, tool) {
 		return NextExecuteWrites
 	}
-	switch stage {
-	case StageResearch:
+	if stage == StageResearch {
 		return NextUseAllowed
-	case StageDesign, StagePlan:
-		return NextResearchHandoff
 	}
 	return NextResearchHandoff
 }
@@ -622,8 +646,6 @@ func allocateContext(sections []working.Section, stage int, remaining int64) {
 	switch stage {
 	case StageExecute:
 		priorities = append(priorities, WorkingUnresolved, WorkingVerification, WorkingPending)
-	case StagePlan:
-		priorities = append(priorities, WorkingDecisions, WorkingRedo)
 	default:
 		priorities = append(priorities, WorkingBlocked, WorkingRedo)
 	}
@@ -635,19 +657,10 @@ func (s Store) workingSections(id string, stage int, st State, input working.Inp
 	taskPath, overridesPath := filepath.Join(run, TaskNote), filepath.Join(run, OverridesNote)
 	redoPath, recoveryPath := filepath.Join(run, RedoNote(stage)), filepath.Join(run, recoveryNote(st.Recoveries))
 	touchedPath := filepath.Join(run, TouchedNote)
-	designPath, planPath := s.ArtifactPath(id, StageDesign), s.ArtifactPath(id, StagePlan)
+	planPath := s.ArtifactPath(id, StagePlan)
 	records := map[string]string{taskPath: "", overridesPath: "", redoPath: "", touchedPath: ""}
-	if stage <= StageDesign && st.Recoveries > 0 {
+	if stage < StageExecute && st.Recoveries > 0 {
 		records[recoveryPath] = ""
-	}
-	if stage > StageDesign && !st.Fast {
-		stands, err := s.designStands(id, st)
-		if err != nil {
-			return nil, err
-		}
-		if stands {
-			records[designPath] = ""
-		}
 	}
 	if stage == StageExecute {
 		records[planPath] = ""
@@ -667,7 +680,7 @@ func (s Store) workingSections(id string, stage int, st State, input working.Inp
 	if err != nil {
 		return nil, err
 	}
-	decisions, _ := spec.Section(records[designPath], "Decisions")
+	decisions, _ := spec.Section(records[planPath], "Decisions")
 	var objective []string
 	if task := strings.TrimSpace(records[taskPath]); task != "" {
 		objective = []string{task}
@@ -680,7 +693,7 @@ func (s Store) workingSections(id string, stage int, st State, input working.Inp
 		{Title: WorkingCorrections, Items: working.Corrections(records[overridesPath], input.Steered), Limit: workingCorrectionBytes, LatestFirst: true, InKickoff: true},
 		{Title: WorkingRedo, Items: working.Entries(records[redoPath]), Source: redoPath, Limit: workingBlockedBytes, LatestFirst: true, InKickoff: true},
 		{Title: WorkingBlocked, Items: working.Blockers(records[recoveryPath]), Source: recoveryPath, Limit: workingBlockedBytes, InKickoff: true},
-		{Title: WorkingDecisions, Items: working.Entries(decisions), Source: designPath, Limit: workingDecisionBytes, InKickoff: stage == StagePlan},
+		{Title: WorkingDecisions, Items: working.Entries(decisions), Source: planPath, Limit: workingDecisionBytes, InKickoff: true},
 		{Title: WorkingPending, Items: pending, Source: planPath, Limit: workingPendingBytes, InKickoff: len(pending) == len(steps)},
 		{Title: WorkingChanged, Items: strings.FieldsFunc(records[touchedPath], func(r rune) bool { return r == '\n' }), Limit: workingChangedBytes},
 		{Title: WorkingVerification, Items: checks, Source: checkPath, Limit: workingVerificationBytes},
@@ -689,33 +702,29 @@ func (s Store) workingSections(id string, stage int, st State, input working.Inp
 	}, nil
 }
 
-func (s Store) designStands(id string, st State) (bool, error) {
-	design, err := s.Stat(s.ArtifactPath(id, StageDesign))
+// stageBefore is the stage whose handoff a stage starts from. A run that went
+// through Design before Plan took over its work goes on from its design, as
+// long as Research has not been done again since.
+func (s Store) stageBefore(id string, stage int) (int, error) {
+	before := priorStage(stage)
+	if stage != StagePlan {
+		return before, nil
+	}
+	designed, err := s.Stat(s.ArtifactPath(id, stageDesign))
 	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+		return before, nil
 	}
 	if err != nil {
-		return false, err
+		return 0, err
 	}
-	run := s.RunDir(id)
-	for _, path := range []string{
-		s.ArtifactPath(id, StageResearch),
-		filepath.Join(run, RedoNote(StageResearch)),
-		filepath.Join(run, RedoNote(StageDesign)),
-		filepath.Join(run, recoveryNote(st.Recoveries)),
-	} {
-		later, err := s.Stat(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return false, err
-		}
-		if later.ModTime().After(design.ModTime()) {
-			return false, nil
-		}
+	researched, err := s.Stat(s.ArtifactPath(id, before))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return 0, err
 	}
-	return true, nil
+	if err == nil && researched.ModTime().After(designed.ModTime()) {
+		return before, nil
+	}
+	return stageDesign, nil
 }
 
 func (s Store) latestChecks(id string, summarize func([]byte) []string) ([]string, string, error) {
@@ -762,7 +771,11 @@ func (s Store) latestChecks(id string, summarize func([]byte) []string) ([]strin
 func (s Store) workingRecords(id string, stage int) ([]string, error) {
 	paths := []string{s.ContractPath(stage)}
 	if stage > StageResearch {
-		paths = append(paths, s.ArtifactPath(id, stage-1))
+		before, err := s.stageBefore(id, stage)
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, s.ArtifactPath(id, before))
 	}
 	notes, err := s.stageNotes(id)
 	if err != nil {

@@ -45,7 +45,7 @@ func TestRepeatedReviewFindingsStopAFastExecute(t *testing.T) {
 	})
 	must(t, err)
 	reason := "reviews with findings: 3, at the red limit of 3"
-	expectBlock(t, fastToolCall(e), fastStoppedReason(e, id, reason, workflow.StageDesign))
+	expectBlock(t, fastToolCall(e), fastStoppedReason(e, id, reason, workflow.StagePlan))
 }
 
 func TestANewCheckFailureWarnsAFastExecute(t *testing.T) {

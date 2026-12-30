@@ -25,7 +25,6 @@ var (
 
 var stageFolders = map[StageID]string{
 	StageResearch:  "01_research",
-	StageDesign:    "02_design",
 	StagePlan:      "03_plan",
 	StageExecute:   "04_execute",
 	StageDiscover:  "01_research",

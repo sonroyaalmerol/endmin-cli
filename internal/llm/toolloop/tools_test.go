@@ -439,11 +439,11 @@ func TestLoopRepairsAnInvalidSubmission(t *testing.T) {
 func TestLoopRejectsADisallowedOutcome(t *testing.T) {
 	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
-			return submitReply("## Approach\nA\n\n## Decisions\nNone open.\n\n## Alternatives\nB\n\n## Risks\nC\n\n## Acceptance criteria\nD\n", "done")
+			return submitReply("## Approach\nA\n\n## Decisions\nNone open.\n\n## Steps\n1. B\n\n## Verification\nD\n\n## Risks\nC\n", "done")
 		}
-		return submitReply("## Approach\nA\n\n## Decisions\nNone open.\n\n## Alternatives\nB\n\n## Risks\nC\n\n## Acceptance criteria\nD\n", "advance")
+		return submitReply("## Approach\nA\n\n## Decisions\nNone open.\n\n## Steps\n1. B\n\n## Verification\nD\n\n## Risks\nC\n", "advance")
 	})
-	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDesign, nil)
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StagePlan, nil)
 	output, err := loop.Run(context.Background())
 	if err != nil {
 		t.Fatal(err)

@@ -184,7 +184,7 @@ func TestLoadAndRunRefuseADisabledTool(t *testing.T) {
 
 func TestLoadAndRunRefuseAToolTheStageDoesNotOffer(t *testing.T) {
 	p := newProbeHost(t)
-	design := p.host.bridge.ForStage(workflow.StageDesign)
+	design := p.host.bridge.ForStage(workflow.StagePlan)
 	load := p.call(t, design, mcp.LoadToolName, `{"name":"deploy_probe"}`)
 	run := p.call(t, design, mcp.RunToolName, runDeploy)
 	if !load.IsError || !run.IsError || len(p.driver.ran) != 0 {

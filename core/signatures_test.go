@@ -108,7 +108,7 @@ func TestBridgeDiscoveryFollowsIncomingStageAcrossProviders(t *testing.T) {
 	h := f.host
 	h.setEntries(stageEntries(workflow.StageExecute))
 	h.SetActive(coding.StageTools(workflow.StageExecute))
-	for _, stage := range []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan, workflow.StageExecute} {
+	for _, stage := range []int{workflow.StageResearch, workflow.StagePlan, workflow.StageExecute} {
 		t.Run(workflow.StageName(stage), func(t *testing.T) {
 			opts := agent.SessionOptions{McpServers: []acp.McpServer{h.bridge.StageServer(stage)}, SystemPrompt: bridgeGuidance.Text()}
 			agy := h.sessionAttempt(opts, nil, "antigravity/gemini-4-hydrogen-low", "gemini-4-hydrogen-low", stage)

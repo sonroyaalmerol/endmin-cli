@@ -97,7 +97,7 @@ func TestNewSessionGivesExecuteALongPromptCacheRetention(t *testing.T) {
 }
 
 func TestNewSessionKeepsShortPromptCacheRetentionOutsideExecute(t *testing.T) {
-	for _, stage := range []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan} {
+	for _, stage := range []int{workflow.StageResearch, workflow.StagePlan} {
 		t.Run(workflow.StageName(stage), func(t *testing.T) {
 			f := newFixture(t, nil)
 			f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
@@ -270,7 +270,7 @@ func TestUnpinRestoresThePrimaryList(t *testing.T) {
 	}
 	expectModel(t, f.host, "antigravity/gemini-4-carbon", "pinned stage")
 	f.host.UnpinModel()
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageDesign)); err != nil {
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StagePlan)); err != nil {
 		t.Fatal(err)
 	}
 	expectModel(t, f.host, "antigravity/gemini-4-neon-high", "unpinned stage")

@@ -624,8 +624,8 @@ func TestOpsDoesNotOfferToolsItRefuses(t *testing.T) {
 	}
 }
 
-// Design asks what shapes it, at most its budget, and never twice.
-func TestDesignAsksEachQuestionOnceAndNotTooMany(t *testing.T) {
+// Plan asks what shapes it, at most its budget, and never twice.
+func TestPlanAsksEachQuestionOnceAndNotTooMany(t *testing.T) {
 	log := &uiLog{}
 	f := newFixture(t, func(opts *Options) {
 		opts.HasUI = true
@@ -633,7 +633,7 @@ func TestDesignAsksEachQuestionOnceAndNotTooMany(t *testing.T) {
 		opts.Events = log.sink
 	})
 	log.host = f.host
-	f.host.setEntries(stageEntries(workflow.StageDesign))
+	f.host.setEntries(stageEntries(workflow.StagePlan))
 	ask := func(question string) string {
 		t.Helper()
 		result, err := callBridgeTool(t, f.host, AskUserToolName, map[string]any{"question": question, "options": []string{"A (recommended)", "B"}})
@@ -648,7 +648,7 @@ func TestDesignAsksEachQuestionOnceAndNotTooMany(t *testing.T) {
 	if got := ask("  which store keeps the sessions "); !strings.Contains(got, "earlier in this run: B") {
 		t.Fatalf("asked again: %q", got)
 	}
-	budget := workflow.QuestionBudget(workflow.StageDesign)
+	budget := workflow.QuestionBudget(workflow.StagePlan)
 	for i := 1; i < budget; i++ {
 		ask(fmt.Sprintf("Question %d?", i))
 	}
@@ -659,12 +659,12 @@ func TestDesignAsksEachQuestionOnceAndNotTooMany(t *testing.T) {
 		t.Fatalf("the user was asked %d times, want %d", n, budget)
 	}
 	// Another stage of the run has its own, and keeps what was answered.
-	f.host.setEntries(stageEntries(workflow.StagePlan))
+	f.host.setEntries(stageEntries(workflow.StageExecute))
 	if got := ask("Question 1?"); !strings.Contains(got, "earlier in this run") {
-		t.Fatalf("plan asked again: %q", got)
+		t.Fatalf("execute asked again: %q", got)
 	}
 	if got := ask("Something new?"); got != "B" {
-		t.Fatalf("plan: %q", got)
+		t.Fatalf("execute: %q", got)
 	}
 }
 
@@ -831,7 +831,7 @@ func specBytes(tools []mcp.Tool) int {
 
 func TestToolSpecBytes(t *testing.T) {
 	codingHost := newFixture(t, nil).host
-	for _, stage := range []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan, workflow.StageExecute} {
+	for _, stage := range []int{workflow.StageResearch, workflow.StagePlan, workflow.StageExecute} {
 		tools := codingHost.bridge.ForStage(stage).Tools()
 		size := specBytes(tools)
 		if len(tools) == 0 || size == 0 {
@@ -975,10 +975,6 @@ func TestOfferedToolPromptsFollowTheStage(t *testing.T) {
 		}
 		return lastSystemPrompt(f)
 	}
-	design := compose(workflow.StageDesign)
-	if strings.Contains(design, guidance) {
-		t.Fatalf("the design prompt carries the discover_worker guidance, but design does not offer discover_worker")
-	}
 	plan := compose(workflow.StagePlan)
 	if strings.Contains(plan, guidance) {
 		t.Fatalf("the plan prompt carries the discover_worker guidance, but plan does not offer discover_worker")
@@ -1031,7 +1027,7 @@ func TestBorrowedToolPromptReachesAStage(t *testing.T) {
 	if err := f.host.driver.Swap(typ, typ.Prompt, driver, nil, nil).Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageDesign)); err != nil {
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StagePlan)); err != nil {
 		t.Fatal(err)
 	}
 	if got := lastSystemPrompt(f); strings.Count(got, lentPrompt) != 1 {
@@ -1046,7 +1042,7 @@ func TestPromptBytes(t *testing.T) {
 	if got, err := os.UserHomeDir(); err != nil || got != home {
 		t.Fatalf("home directory = %q (error %v), want the test home %q, so the prompt bytes do not depend on the machine", got, err, home)
 	}
-	for _, stage := range []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan, workflow.StageExecute} {
+	for _, stage := range []int{workflow.StageResearch, workflow.StagePlan, workflow.StageExecute} {
 		f := newFixture(t, nil)
 		if _, err := f.host.NewSession(t.Context(), stageSpec(t, stage)); err != nil {
 			t.Fatal(err)

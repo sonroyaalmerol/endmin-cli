@@ -170,7 +170,7 @@ func TestMemoryInjectionLandsInTheSystemPrompt(t *testing.T) {
 // small ops task come up in any stage.
 func TestNoStageTurnsMemoryOrBorrowedToolsOff(t *testing.T) {
 	f := memoryFixture(t)
-	for _, stage := range []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan, workflow.StageExecute} {
+	for _, stage := range []int{workflow.StageResearch, workflow.StagePlan, workflow.StageExecute} {
 		f.host.setEntries(stageEntries(stage))
 		f.host.SetActive(coding.StageTools(stage))
 		for _, tool := range []string{memorytool.StateName, memorytool.RecallName, rfc.Name, history.Name, ops.TaskName} {
@@ -360,7 +360,7 @@ func TestWorkingContextLeavesOutWhatWasSaidElsewhere(t *testing.T) {
 	if !ok {
 		t.Fatal("no stage marker after the kickoff")
 	}
-	f.host.stack.log.Add(transcript.Item{Kind: transcript.Steered, RunID: marker.ID, Stage: stageLabel(workflow.StageDesign, true), Text: "said in another stage"})
+	f.host.stack.log.Add(transcript.Item{Kind: transcript.Steered, RunID: marker.ID, Stage: stageLabel(workflow.StagePlan, true), Text: "said in another stage"})
 	f.host.stack.log.Add(transcript.Item{Kind: transcript.Steered, RunID: "run-other1", Stage: stageLabel(marker.Stage, true), Text: "said to another run"})
 	compact(t, f, 1)
 	after := read()

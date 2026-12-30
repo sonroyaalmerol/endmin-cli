@@ -16,7 +16,7 @@ const (
 	ErrFastResearchOnly      = "Only Research can use outcome fast. Use advance, done, or blocked as the stage allows."
 	ErrFastDisabled          = "Fast is not allowed in a recovery pass that follows a tripped fast path; use advance."
 	ErrFastTrippedFmt        = "The fast Execute path was stopped; the workflow is returning to %s, so this handoff is not accepted. End the turn, or use workflow_control jump with a brief that lists what was changed and what remains."
-	ErrFastBreakerFmt        = "The fast path was stopped (%s) and the workflow is returning to %s; stop now and end your turn. A stop report at %s records the reason, the working-tree changes and what remains; if you call workflow_control jump to design or plan, only add your own judgment on the partial edits."
+	ErrFastBreakerFmt        = "The fast path was stopped (%s) and the workflow is returning to %s; stop now and end your turn. A stop report at %s records the reason, the working-tree changes and what remains; if you call workflow_control jump to plan, only add your own judgment on the partial edits."
 	ErrFastWarnFmt           = "The fast path is in the red zone (%s). Call workflow_control jump to %s with a brief that lists what was changed and what remains, then end the turn."
 	ErrFastYellowFmt         = "The fast path is in the yellow zone (%s). Summarize completed steps, verified facts, modified paths and blockers in execution.md, use only targeted slices from now on, and finish or hand off before red."
 	FastStopBriefFmt         = "The fast Execute path was stopped (%s). Read %s first: it records why, what already changed in the working tree and what remains; the seeded plan.md from the fast Research handoff is a starting point, not a decision."
@@ -25,7 +25,7 @@ const (
 	NotifyFastYellowFmt      = "The fast Execute path is in the yellow zone (%s); it must summarize its state in execution.md and finish or hand off before red."
 	ErrScopeDriftFmt         = "You have left the %s stage contract: %s Return to the work this stage allows, or hand off with a valid outcome."
 	NotifyScopeDriftFmt      = "Scope drift in %s: %s"
-	ErrMidStageCannotEnd     = "Design and Plan cannot end the run. Use outcome advance, or blocked with the evidence for a recovery pass."
+	ErrMidStageCannotEnd     = "Plan cannot end the run. Use outcome advance, or blocked with the evidence for a recovery pass."
 	ErrHandoffBudget         = "The same handoff problem was refused again on the same tree. Stop retrying; record the blocking evidence in the handoff and use outcome blocked."
 
 	HandoffRejectedHead    = "The handoff was not saved; fix every problem below:"
@@ -76,7 +76,7 @@ const (
 
 var (
 	ToolWorkflowControlDesc = prompt.New("workflow/tools/control", "Act on the operator's natural-language request to change the workflow: jump to a stage (skip ahead or go back/redo), pause after this stage, resume, or stop the workflow entirely. Only call this when the operator asked for it.")
-	ToolWorkflowHandoffDesc = prompt.New("workflow/tools/handoff", "Save the Markdown handoff for the active workflow stage and choose its outcome. endmin continues automatically: advance opens the next stage, fast (Research only) skips Design and Plan and opens Execute with the handoff's ## Plan, done ends the run (Research audit-only or finished Execute), blocked sends the evidence back to a recovery Research pass.")
+	ToolWorkflowHandoffDesc = prompt.New("workflow/tools/handoff", "Save the Markdown handoff for the active workflow stage and choose its outcome. endmin continues automatically: advance opens the next stage, fast (Research only) skips Plan and opens Execute with the handoff's ## Plan, done ends the run (Research audit-only or finished Execute), blocked sends the evidence back to a recovery Research pass.")
 )
 
 func JumpNeedsBriefText(stage int) string {
@@ -163,7 +163,7 @@ const (
 	WorkingCorrections  = "Corrections and overrides of the contract, oldest first; the latest wins"
 	WorkingRedo         = "Why this stage is done again"
 	WorkingBlocked      = "What blocked the pass before this recovery"
-	WorkingDecisions    = "Decisions of the design"
+	WorkingDecisions    = "Decisions of the plan"
 	WorkingPending      = "Plan steps no plan run has approved yet; compare them with the changed files and the reports"
 	WorkingChanged      = "Files the run changed"
 	WorkingVerification = "Latest recorded checks; edits made since then are not covered"

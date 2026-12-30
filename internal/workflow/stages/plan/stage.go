@@ -1,4 +1,5 @@
-// Package plan is the Plan stage. It turns the design into concrete, ordered changes and checks.
+// Package plan is the Plan stage. It turns the research into a chosen
+// approach and ordered changes with their checks.
 //
 // A stage is a reusable building block: any workflow type can include it in
 // its sequence. The package holds what the stage is, not how a workflow runs

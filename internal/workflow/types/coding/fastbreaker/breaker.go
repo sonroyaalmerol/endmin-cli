@@ -193,7 +193,7 @@ func (b *Breaker) step(ctx context.Context, marker spec.Marker, cfg spec.FastBre
 		if !st.Fast {
 			return
 		}
-		target := fastReturnStage(*st, cfg)
+		target := fastReturnStage(*st)
 		label := workflow.Stages[target].Label
 		if st.FastTripped {
 			if steer {
@@ -262,7 +262,7 @@ func (b *Breaker) step(ctx context.Context, marker spec.Marker, cfg spec.FastBre
 		return out
 	}
 	b.recordHistory(marker.ID, workflow.FastOutcomeTripped, st)
-	target, _ := fastTarget(cfg)
+	target := workflow.StagePlan
 	reportPath := b.WriteStopReport(ctx, marker, st, target, "", false)
 	if reportPath == "" {
 		reportPath = b.stopPath(marker.ID)
@@ -415,7 +415,7 @@ func (b *Breaker) Block(ctx context.Context, marker spec.Marker, tool string, in
 		return nil
 	}
 	if current.FastTripped {
-		target := fastReturnStage(current, cfg)
+		target := fastReturnStage(current)
 		return fastStoppedBlock(current, workflow.Stages[target].Label, b.stopPath(marker.ID))
 	}
 	if b.cfg.Allowed(tool) {
@@ -425,23 +425,14 @@ func (b *Breaker) Block(ctx context.Context, marker spec.Marker, tool string, in
 }
 
 func (b *Breaker) ReturnLabel(st workflow.State) string {
-	return workflow.Stages[fastReturnStage(st, b.breakerConfig(st))].Label
+	return workflow.Stages[fastReturnStage(st)].Label
 }
 
-func fastReturnStage(st workflow.State, cfg spec.FastBreaker) int {
+func fastReturnStage(st workflow.State) int {
 	if st.Jump != nil && workflow.ValidStage(*st.Jump) {
 		return *st.Jump
 	}
-	target, _ := fastTarget(cfg)
-	return target
-}
-
-func fastTarget(cfg spec.FastBreaker) (int, string) {
-	target := workflow.StageDesign
-	if cfg.RedStage == spec.FastStagePlan {
-		target = workflow.StagePlan
-	}
-	return target, workflow.Stages[target].Label
+	return workflow.StagePlan
 }
 
 func fastStoppedBlock(st workflow.State, label, reportPath string) *workflow.Block {
@@ -948,13 +939,7 @@ func (b *Breaker) stopSection(ctx context.Context, marker spec.Marker, st workfl
 	out.Add("- For every changed file decide whether to keep it, finish it, or revert it before extending the work.\n")
 	out.Add("- Confirm every file marked mixed or unattributed before reverting it; it may be an operator edit.\n")
 	out.Add("- Do not assume the fast plan is correct; verify it against the code and the checks it names.\n")
-	out.Add("- Design and plan the remaining work instead of continuing the fast pass.\n")
-	if target == workflow.StagePlan {
-		designPath := b.cfg.Store.ArtifactPath(marker.ID, workflow.StageDesign)
-		if _, err := b.cfg.Store.Stat(designPath); err != nil {
-			out.Addf("- There is no design.md at %s because the fast path skipped Design; research.md and this report are the design input.\n", designPath)
-		}
-	}
+	out.Add("- Plan the remaining work instead of continuing the fast pass.\n")
 	return clipFastText(out.String(), fastReportBytes)
 }
 

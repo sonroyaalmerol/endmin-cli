@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/design"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/execute"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/plan"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/research"
@@ -29,7 +28,6 @@ func TestContractsServeTheStagePackagesAndWorkerBriefs(t *testing.T) {
 	tree := coding.Type().Contracts
 	want := map[string]string{
 		"stages/01_research/CONTEXT.md": render(t, research.Contract),
-		"stages/02_design/CONTEXT.md":   render(t, design.Contract),
 		"stages/03_plan/CONTEXT.md":     render(t, plan.Contract),
 		"stages/04_execute/CONTEXT.md":  render(t, execute.Contract),
 	}

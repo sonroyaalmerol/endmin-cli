@@ -290,7 +290,7 @@ func TestTheConfigOfARemovedFeatureStillLoads(t *testing.T) {
 }
 
 func TestFastBreakerConfigDefaultsOverridesAndClamping(t *testing.T) {
-	defaults := spec.FastBreaker{Mode: spec.FastEnforce, RedStage: spec.FastStageDesign, YellowTokens: 32000, RedTokens: 64000}
+	defaults := spec.FastBreaker{Mode: spec.FastEnforce, YellowTokens: 32000, RedTokens: 64000}
 	got := (spec.ModelConfig{}).FastBreakerConfig()
 	if got != defaults {
 		t.Fatalf("FastBreakerConfig defaults = %+v, want %+v", got, defaults)
@@ -299,11 +299,11 @@ func TestFastBreakerConfigDefaultsOverridesAndClamping(t *testing.T) {
 		body string
 		want spec.FastBreaker
 	}{
-		{`{"fastBreaker":{"mode":"warn","yellowTokens":1000,"redTokens":2000,"yellowTurns":5,"redTurns":8,"spendBudget":9000}}`, spec.FastBreaker{Mode: spec.GateWarn, RedStage: spec.FastStageDesign, YellowTokens: 1000, RedTokens: 2000, YellowTurns: 5, RedTurns: 8, SpendBudget: 9000}},
-		{`{"fastBreaker":{"mode":"off"}}`, spec.FastBreaker{Mode: spec.GateOff, RedStage: spec.FastStageDesign, YellowTokens: 32000, RedTokens: 64000}},
-		{`{"fastBreaker":{"yellowTokens":5000,"redTokens":1000,"yellowTurns":10,"redTurns":4}}`, spec.FastBreaker{Mode: spec.FastEnforce, RedStage: spec.FastStageDesign, YellowTokens: 5000, RedTokens: 5000, YellowTurns: 10, RedTurns: 10}},
-		{`{"fastBreaker":{"yellowTurns":5}}`, spec.FastBreaker{Mode: spec.FastEnforce, RedStage: spec.FastStageDesign, YellowTokens: 32000, RedTokens: 64000, YellowTurns: 5, RedTurns: 10}},
-		{`{"fastBreaker":{"redStage":"plan"}}`, spec.FastBreaker{Mode: spec.FastEnforce, RedStage: spec.FastStagePlan, YellowTokens: 32000, RedTokens: 64000}},
+		{`{"fastBreaker":{"mode":"warn","yellowTokens":1000,"redTokens":2000,"yellowTurns":5,"redTurns":8,"spendBudget":9000}}`, spec.FastBreaker{Mode: spec.GateWarn, YellowTokens: 1000, RedTokens: 2000, YellowTurns: 5, RedTurns: 8, SpendBudget: 9000}},
+		{`{"fastBreaker":{"mode":"off"}}`, spec.FastBreaker{Mode: spec.GateOff, YellowTokens: 32000, RedTokens: 64000}},
+		{`{"fastBreaker":{"yellowTokens":5000,"redTokens":1000,"yellowTurns":10,"redTurns":4}}`, spec.FastBreaker{Mode: spec.FastEnforce, YellowTokens: 5000, RedTokens: 5000, YellowTurns: 10, RedTurns: 10}},
+		{`{"fastBreaker":{"yellowTurns":5}}`, spec.FastBreaker{Mode: spec.FastEnforce, YellowTokens: 32000, RedTokens: 64000, YellowTurns: 5, RedTurns: 10}},
+		{`{"fastBreaker":{"redStage":"plan"}}`, spec.FastBreaker{Mode: spec.FastEnforce, YellowTokens: 32000, RedTokens: 64000}},
 		{`{"fastBreaker":{"yellowTokens":0,"redTokens":-1,"yellowTurns":0,"redTurns":-2,"spendBudget":-3}}`, defaults},
 	}
 	for _, tc := range cases {
@@ -319,7 +319,6 @@ func TestFastBreakerConfigDefaultsOverridesAndClamping(t *testing.T) {
 	}
 	for _, raw := range []string{
 		`{"fastBreaker":{"mode":"sometimes"}}`,
-		`{"fastBreaker":{"redStage":"execute"}}`,
 		`{"fastBreaker":{"unknown":true}}`,
 	} {
 		if _, err := spec.LoadModelConfig(t.TempDir(), json.RawMessage(raw)); err == nil {

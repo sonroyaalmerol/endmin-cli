@@ -363,7 +363,7 @@ func TestAStageDoesNotEndBeforeItHeardWhatTheUserWrote(t *testing.T) {
 	f.host.queue.Push(conversation.Item{Text: "keep it to one flag", Steer: true, User: true})
 	f.host.queue.Push(conversation.Item{Text: "and document it", Steer: true, User: true})
 	f.host.queue.Push(conversation.Item{Text: "then add a /wine command", User: true})
-	held, err := handler.Call(t.Context(), "workflow_handoff", json.RawMessage(`{"markdown":"# Design","outcome":"advance"}`), nil)
+	held, err := handler.Call(t.Context(), "workflow_handoff", json.RawMessage(`{"markdown":"# Plan","outcome":"advance"}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -287,7 +287,7 @@ func TestDescribeNarrowsHandoffOutcomes(t *testing.T) {
 	if got := handoffEnum(t, e.engine.Describe()); !equalStrings(got, []string{"advance", "fast", "done", "blocked"}) {
 		t.Fatalf("research outcome enum = %v", got)
 	}
-	e.advanceTo(workflow.StageDesign)
+	e.advanceTo(workflow.StagePlan)
 	if got := handoffEnum(t, e.engine.Describe()); !equalStrings(got, []string{"advance", "blocked"}) {
 		t.Fatalf("design outcome enum = %v", got)
 	}
@@ -374,8 +374,8 @@ func TestWorkflowHandoffReadResolvesStagesByName(t *testing.T) {
 	}
 	e.advanceTo(workflow.StagePlan)
 	latest, err := e.execute(memorytool.HandoffName, `{}`)
-	if err != nil || !strings.Contains(latest.Text, "Handoff design") {
-		t.Fatalf("default = %+v, %v; want the design handoff", latest, err)
+	if err != nil || !strings.Contains(latest.Text, "Handoff research") {
+		t.Fatalf("default = %+v, %v; want the research handoff", latest, err)
 	}
 	research, err := e.execute(memorytool.HandoffName, `{"stage":"research"}`)
 	if err != nil || !strings.Contains(research.Text, "Handoff research") {

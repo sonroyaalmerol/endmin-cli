@@ -5,7 +5,7 @@ description: Coding workflow routing
 
 # Coding workflow
 
-The endmin plugin runs the coding workflow (Research → Design → Plan → Execute) in this
+The endmin plugin runs the coding workflow (Research → Plan → Execute) in this
 conversation. Use the workflow tools available in this session. A stage refuses the
 tools it does not allow and says why: change course instead of retrying.
 
@@ -24,15 +24,15 @@ tools it does not allow and says why: change course instead of retrying.
 - End the stage with {{tool "workflow_handoff"}} ({{arg "workflow_handoff" "markdown"}}, {{arg "workflow_handoff" "outcome"}}), then end your turn: the
   harness opens the next stage. A refused handoff names every problem; fix them and call
   it again.
-- Outcomes: Research {{outcomes "research"}}, where {{val "workflow_handoff" "outcome" "done"}} means nothing to change; Design
-  {{outcomes "design"}}; Plan {{outcomes "plan"}}; Execute {{outcomes "execute"}}. {{val "workflow_handoff" "outcome" "blocked"}} means the approach
+- Outcomes: Research {{outcomes "research"}}, where {{val "workflow_handoff" "outcome" "done"}} means nothing to change; Plan
+  {{outcomes "plan"}}; Execute {{outcomes "execute"}}. {{val "workflow_handoff" "outcome" "blocked"}} means the approach
   cannot work: record the evidence, and a recovery pass looks for another one.
-- {{val "workflow_handoff" "outcome" "fast"}} (Research only) skips Design and Plan. Use it whenever the change is small and
+- {{val "workflow_handoff" "outcome" "fast"}} (Research only) skips Plan. Use it whenever the change is small and
   concrete: root cause and change known, at most about {{.FastFiles}} files, no new interfaces, schemas or
   dependencies, no competing designs, a clear existing check. The handoff then adds a
   `## Plan` with files, exact changes and checks. A fast Execute runs under a circuit breaker
   on context and tool turns: at yellow, summarize the run into `execution.md` and finish; at
-  red, every tool but {{tool "workflow_control"}} stops and the run goes back to Design.
+  red, every tool but {{tool "workflow_control"}} stops and the run goes back to Plan.
 - When the user writes while you work, the handoff waits until you have read it. If it
   changes what an earlier stage settled, call {{tool "workflow_control"}} with {{arg "workflow_control" "action" "jump"}}, that {{arg "workflow_control" "stage"}} and
   a {{arg "workflow_control" "brief"}} of the change. Otherwise take it into the current stage.

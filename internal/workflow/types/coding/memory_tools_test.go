@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
@@ -108,7 +109,7 @@ func TestMemoryToolsRejectBadArguments(t *testing.T) {
 }
 
 func TestEveryStageReadsAndWritesMemory(t *testing.T) {
-	for _, stage := range []int{0, 1, 2, 3} {
+	for _, stage := range []int{workflow.StageResearch, workflow.StagePlan, workflow.StageExecute} {
 		tools := coding.StageTools(stage)
 		for _, spec := range memorytool.Specs() {
 			if !slices.Contains(tools, spec.Name) {

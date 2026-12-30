@@ -329,7 +329,7 @@ func (s Store) CreateRun(opts CreateRunOpts) (string, string, error) {
 			if strings.TrimSpace(seed) == "" {
 				seed = opts.Task
 			}
-			inputPath := s.ArtifactPath(id, opts.Stage-1)
+			inputPath := s.ArtifactPath(id, priorStage(opts.Stage))
 			if err := s.writeFileMode(inputPath, []byte(strings.TrimSpace(seed)+"\n"), 0o600); err != nil {
 				return "", "", err
 			}
@@ -535,8 +535,20 @@ func (s Store) ReadState(id string) (State, error) {
 	if err := base.Unmarshal(data, &st); err != nil {
 		return State{}, err
 	}
+	st.leaveDesign()
 	s.handle.states.put(id, runState{version: version, state: st})
 	return st, nil
+}
+
+// leaveDesign takes a run that an earlier release left in Design, or about to
+// enter it, to Plan. What Design handed on is Plan's input, not its outcome.
+func (st *State) leaveDesign() {
+	if st.Stage == stageDesign {
+		st.Stage, st.Outcome = StagePlan, ""
+	}
+	if st.Jump != nil {
+		st.Jump = new(current(*st.Jump))
+	}
 }
 
 func (s Store) SaveState(id string, next State) error {

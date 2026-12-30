@@ -50,7 +50,7 @@ func TestStagePolicyBridgeCallsAreAllowed(t *testing.T) {
 func TestStagePolicyDesignAllowsReadOnlyWorkspaceTools(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	inRun(t, host, workflow.StageDesign)
+	inRun(t, host, workflow.StagePlan)
 	host.SetActive([]string{"read", "read_file", "grep_search", "glob_files", "ls", "edit", "write"})
 	if err := os.WriteFile(filepath.Join(host.Cwd(), "main.go"), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)

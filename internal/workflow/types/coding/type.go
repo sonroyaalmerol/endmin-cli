@@ -1,4 +1,4 @@
-// Package coding is the coding workflow: Research, Design, Plan and Execute
+// Package coding is the coding workflow: Research, Plan and Execute
 // over a Git repository.
 //
 // Type is its entry point for the host. The stages come from the reusable
@@ -382,6 +382,9 @@ func promptScopes(tempDir string) ([]adapter.PromptScope, error) {
 		scopes = append(scopes, scope)
 	}
 	for number, stage := range workflow.Stages {
+		if stage.Contract == nil {
+			continue
+		}
 		scope := adapter.PromptScope{Name: stage.Name + " stage", Prompt: stage.Contract.Text(), Offered: StageTools(number), FromSession: true}
 		if handoff, ok := HandoffSchema(number); ok {
 			scope.Tools = []llm.ToolSpec{{Name: ToolWorkflowHandoff, Parameters: handoff}}
@@ -391,7 +394,7 @@ func promptScopes(tempDir string) ([]adapter.PromptScope, error) {
 	return scopes, nil
 }
 
-// Type is the coding workflow as the host sees it: Research, Design, Plan and
+// Type is the coding workflow as the host sees it: Research, Plan and
 // Execute over a Git repository, run by the Engine.
 func Type() adapter.Type {
 	return adapter.Type{
@@ -440,8 +443,7 @@ var _ adapter.Driver = (*Engine)(nil)
 // Entries are the stages a coding run can start at.
 var Entries = []adapter.Entry{
 	{Name: workflow.Stages[workflow.StageResearch].Name, Description: "facts are missing: find out what the code does and where the change goes"},
-	{Name: workflow.Stages[workflow.StageDesign].Name, Description: "the findings exist and an approach must be chosen"},
-	{Name: workflow.Stages[workflow.StagePlan].Name, Description: "the approach is decided and the steps must be laid out"},
+	{Name: workflow.Stages[workflow.StagePlan].Name, Description: "the findings exist: the approach must be chosen or the steps laid out"},
 	{Name: workflow.Stages[workflow.StageExecute].Name, Description: "the change is concrete enough to make now"},
 }
 

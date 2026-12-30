@@ -228,7 +228,7 @@ func askUserTool(h *Host) toolloop.Tool {
 				if answer.byModel {
 					value += answeredAway
 				}
-				if stage == workflow.StageDesign {
+				if stage == workflow.StagePlan {
 					return value + recordDecision, nil
 				}
 				return value, nil

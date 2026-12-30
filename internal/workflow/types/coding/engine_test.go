@@ -144,12 +144,10 @@ func TestGuidanceRefusalsNameActiveTools(t *testing.T) {
 	expectGuidance(t, call("run_program", map[string]any{"argv": []string{"ls"}}), workflow.ErrPreExecuteToolBlocked, workflow.NextExecuteWrites, e.activeTools())
 	expectGuidance(t, call("write", map[string]any{"path": "new.go", "content": "x"}), workflow.ErrPreExecuteToolBlocked, workflow.NextExecuteWrites, e.activeTools())
 
-	e.advanceTo(workflow.StageDesign)
+	e.advanceTo(workflow.StagePlan)
 	expectRefusal(t, e.pathCall("read", ".git/config"), workflow.ErrReadStageBlocked)
 	expectRefusal(t, e.pathCall("ls", ".git"), workflow.ErrReadStageBlocked)
 	expectGuidance(t, call("run_program", map[string]any{"argv": []string{"ls"}}), workflow.ErrPreExecuteToolBlocked, workflow.NextExecuteWrites, e.activeTools())
-
-	e.advanceTo(workflow.StagePlan)
 	expectRefusal(t, e.pathCall("glob_files", e.store.Workspace()), workflow.ErrReadStageBlocked)
 }
 
@@ -165,13 +163,13 @@ func TestGuidanceMissingWorkspaceFile(t *testing.T) {
 		t.Fatalf("missing workspace read = %q, want %q and what the closest directory holds", blk.Reason, want)
 	}
 	missing := "also-missing.go"
-	e.advanceTo(workflow.StageDesign)
+	e.advanceTo(workflow.StagePlan)
 	blk, _ = e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": missing}})
 	if blk == nil || !blk.Block {
-		t.Fatal("want a block for a missing design file")
+		t.Fatal("want a block for a missing plan file")
 	}
 	if strings.Contains(blk.Reason, "discover_worker") {
-		t.Fatalf("the design refusal must not send the model to discover_worker: %q", blk.Reason)
+		t.Fatalf("the plan refusal must not send the model to discover_worker: %q", blk.Reason)
 	}
 	if !strings.HasPrefix(blk.Reason, workflow.ErrRunNotExistFmt) && !strings.Contains(blk.Reason, "No such file: "+missing) {
 		t.Fatalf("design missing read = %q", blk.Reason)
@@ -239,9 +237,9 @@ func TestDesignGrepSearchReadsProjectAndExternalPaths(t *testing.T) {
 		}
 	}
 	must(t, e.store.WriteFile(filepath.Join(e.store.RunDir(id), "task.md"), []byte(startPrompt+"\n"), 0o600))
-	e.advanceTo(workflow.StageDesign)
-	if marker := e.marker(); marker.Stage != workflow.StageDesign {
-		t.Fatalf("marker = %+v, want Design", marker)
+	e.advanceTo(workflow.StagePlan)
+	if marker := e.marker(); marker.Stage != workflow.StagePlan {
+		t.Fatalf("marker = %+v, want Plan", marker)
 	}
 	cases := []struct {
 		name string
@@ -1095,7 +1093,7 @@ func TestStagePreset(t *testing.T) {
 			_, err = e.execute("workflow_handoff", `{"markdown":"result","outcome":"bogus"}`)
 			expectError(t, err, workflow.ErrOutcomeInvalid)
 			e.engine.OnInput(e.ctx, adapter.InputEvent{Text: "continue", Source: coding.SourceInteractive})
-			_, err = e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"Blocked "}`, handoffMarkdown(t, workflow.StageDesign, "result")))
+			_, err = e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"Blocked "}`, handoffMarkdown(t, workflow.StagePlan, "result")))
 			if provider == "anthropic" {
 				expectError(t, err, workflow.ErrOutcomeInvalid)
 			} else {

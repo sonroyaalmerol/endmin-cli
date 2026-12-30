@@ -30,7 +30,7 @@ func TestEveryStageToolIsKnown(t *testing.T) {
 }
 
 func TestRunScriptIsOfferedInEveryStage(t *testing.T) {
-	for _, stage := range []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan, workflow.StageExecute} {
+	for _, stage := range []int{workflow.StageResearch, workflow.StagePlan, workflow.StageExecute} {
 		if !slices.Contains(coding.StageTools(stage), toolloop.RunScriptToolName) {
 			t.Errorf("stage %d offers %v, want %s", stage, coding.StageTools(stage), toolloop.RunScriptToolName)
 		}
@@ -38,7 +38,7 @@ func TestRunScriptIsOfferedInEveryStage(t *testing.T) {
 }
 
 func TestWaitUntilIsOfferedInEveryStage(t *testing.T) {
-	for _, stage := range []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan, workflow.StageExecute} {
+	for _, stage := range []int{workflow.StageResearch, workflow.StagePlan, workflow.StageExecute} {
 		if !slices.Contains(coding.StageTools(stage), toolloop.WaitUntilToolName) {
 			t.Errorf("stage %d offers %v, want %s", stage, coding.StageTools(stage), toolloop.WaitUntilToolName)
 		}
@@ -63,7 +63,7 @@ func editFileCall(t *testing.T, path string) adapter.ToolCallEvent {
 }
 
 func TestEditFileIsOfferedOnlyInExecute(t *testing.T) {
-	for _, stage := range []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan} {
+	for _, stage := range []int{workflow.StageResearch, workflow.StagePlan} {
 		if slices.Contains(coding.StageTools(stage), toolloop.EditFileToolName) {
 			t.Fatalf("stage %d offers %v, must not offer %s before Execute", stage, coding.StageTools(stage), toolloop.EditFileToolName)
 		}
@@ -85,8 +85,6 @@ func TestEditFileIsBlockedBeforeExecute(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
 	path := filepath.Join(e.store.RunDir(id), "task.md")
-	expectEditFileBlocked(t, e, path)
-	e.advanceTo(workflow.StageDesign)
 	expectEditFileBlocked(t, e, path)
 	e.advanceTo(workflow.StagePlan)
 	expectEditFileBlocked(t, e, path)
@@ -185,8 +183,6 @@ func TestRunScriptReadOnlyIsAllowedBeforeExecute(t *testing.T) {
 	e := newEnv(t)
 	e.startResearch(startPrompt)
 	expectRunScriptReadOnlyAllowed(t, e)
-	e.advanceTo(workflow.StageDesign)
-	expectRunScriptReadOnlyAllowed(t, e)
 	e.advanceTo(workflow.StagePlan)
 	expectRunScriptReadOnlyAllowed(t, e)
 }
@@ -202,8 +198,6 @@ func expectRunScriptWriteRefused(t *testing.T, e *env) {
 func TestRunScriptWriteIsRefusedBeforeExecute(t *testing.T) {
 	e := newEnv(t)
 	e.startResearch(startPrompt)
-	expectRunScriptWriteRefused(t, e)
-	e.advanceTo(workflow.StageDesign)
 	expectRunScriptWriteRefused(t, e)
 	e.advanceTo(workflow.StagePlan)
 	expectRunScriptWriteRefused(t, e)

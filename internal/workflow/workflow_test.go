@@ -42,13 +42,13 @@ func TestPresetBehavior(t *testing.T) {
 }
 
 func TestGuardrails_StagesAndJumpProblem(t *testing.T) {
-	wantStages := []string{"research", "design", "plan", "execute"}
+	wantStages := []string{"research", "plan", "execute"}
 	if !slices.Equal(StageNames, wantStages) {
 		t.Fatalf("StageNames = %v, want %v", StageNames, wantStages)
 	}
 
-	if got := JumpProblem(1, 1, new("x")); !strings.Contains(got, "current stage") || got != ErrJumpCurrentStage {
-		t.Fatalf("JumpProblem(1, 1, x) = %q, want %q", got, ErrJumpCurrentStage)
+	if got := JumpProblem(2, 2, new("x")); !strings.Contains(got, "current stage") || got != ErrJumpCurrentStage {
+		t.Fatalf("JumpProblem(2, 2, x) = %q, want %q", got, ErrJumpCurrentStage)
 	}
 	wantSkip := "Skipping ahead needs a brief: write what Execute should rely on (findings, decisions, the plan) so it replaces the skipped handoffs."
 	if got := JumpProblem(0, 3, nil); !strings.Contains(got, "needs a brief") || got != wantSkip {
@@ -60,8 +60,8 @@ func TestGuardrails_StagesAndJumpProblem(t *testing.T) {
 	if got := JumpProblem(0, 3, new("Change retry to 45")); got != "" {
 		t.Fatalf("JumpProblem(0, 3, brief) = %q, want empty", got)
 	}
-	if got := JumpProblem(3, 1, nil); got != "" {
-		t.Fatalf("JumpProblem(3, 1, nil) = %q, want empty", got)
+	if got := JumpProblem(3, 2, nil); got != "" {
+		t.Fatalf("JumpProblem(3, 2, nil) = %q, want empty", got)
 	}
 	if got := JumpProblem(2, 0, new("redo with ownership focus")); got != "" {
 		t.Fatalf("JumpProblem(2, 0, brief) = %q, want empty", got)
@@ -76,7 +76,7 @@ func TestGuardrails_PlanTransition(t *testing.T) {
 		override   bool
 		want       Transition
 	}{
-		{0, OutcomeAdvance, false, false, Transition{Kind: TransitionAdvance, Stage: 1}},
+		{0, OutcomeAdvance, false, false, Transition{Kind: TransitionAdvance, Stage: 2}},
 		{0, OutcomeFast, false, false, Transition{Kind: TransitionAdvance, Stage: 3}},
 		{2, OutcomeAdvance, false, false, Transition{Kind: TransitionAdvance, Stage: 3}},
 		{0, OutcomeDone, false, false, Transition{Kind: TransitionFinish}},
@@ -99,12 +99,12 @@ func TestGuardrails_HandoffProblem(t *testing.T) {
 			t.Fatalf("HandoffProblem(research, %s) = %q, want empty: Research needs no worker", outcome, got)
 		}
 	}
-	for _, stage := range []int{StageDesign, StagePlan, StageExecute} {
+	for _, stage := range []int{StagePlan, StageExecute} {
 		if got := HandoffProblem(stage, OutcomeFast, true); got != ErrFastResearchOnly {
 			t.Fatalf("HandoffProblem(%d, fast) = %q, want %q", stage, got, ErrFastResearchOnly)
 		}
 	}
-	for _, stage := range []int{StageDesign, StagePlan} {
+	for _, stage := range []int{StagePlan} {
 		if got := HandoffProblem(stage, OutcomeDone, true); got != ErrMidStageCannotEnd {
 			t.Fatalf("HandoffProblem(%d, done) = %q, want %q", stage, got, ErrMidStageCannotEnd)
 		}
@@ -122,7 +122,7 @@ func TestGuardrails_HandoffProblem(t *testing.T) {
 
 func TestGuardrails_FastProblem(t *testing.T) {
 	tripped := State{Fast: true, FastTripped: true}
-	stopped := fmt.Sprintf(ErrFastTrippedFmt, Stages[StageDesign].Label)
+	stopped := fmt.Sprintf(ErrFastTrippedFmt, Stages[StagePlan].Label)
 	cases := []struct {
 		name    string
 		stage   int
@@ -139,7 +139,7 @@ func TestGuardrails_FastProblem(t *testing.T) {
 		{"no fast ignored", StageResearch, OutcomeAdvance, State{NoFast: true}, ""},
 	}
 	for _, tc := range cases {
-		if got := FastProblem(tc.stage, tc.outcome, tc.state, Stages[StageDesign].Label); got != tc.want {
+		if got := FastProblem(tc.stage, tc.outcome, tc.state, Stages[StagePlan].Label); got != tc.want {
 			t.Errorf("%s: FastProblem(%d, %q, %+v) = %q, want %q", tc.name, tc.stage, tc.outcome, tc.state, got, tc.want)
 		}
 	}
@@ -207,8 +207,8 @@ func TestGuardrails_BindStageWorker(t *testing.T) {
 		t.Fatalf("expected review stage block in Research, got %+v", blk)
 	}
 
-	if blk := BindStageWorker(spec.Marker{ID: "run-abc123", Stage: 1}, &WorkerParams{Prompt: "Check source"}); blk == nil || !blk.Block || blk.Reason != ErrWorkerResearchOnly {
-		t.Fatalf("expected Design stage block, got %+v", blk)
+	if blk := BindStageWorker(spec.Marker{ID: "run-abc123", Stage: 2}, &WorkerParams{Prompt: "Check source"}); blk == nil || !blk.Block || blk.Reason != ErrWorkerResearchOnly {
+		t.Fatalf("expected Plan stage block, got %+v", blk)
 	}
 }
 
@@ -647,6 +647,9 @@ var testWorkers = prompt.NewFS("test/workers", fstest.MapFS{
 func init() {
 	named := regexp.MustCompile(`\{\{tool "([^"]+)"\}\}`)
 	for _, stage := range Stages {
+		if stage.Contract == nil {
+			continue
+		}
 		raw, err := os.ReadFile(filepath.Join("stages", stage.Name, "CONTEXT.md"))
 		if err != nil {
 			panic(err)
@@ -1023,10 +1026,10 @@ func TestReadStateSeesEveryWrite(t *testing.T) {
 	if _, err := a.ReadState(id); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("before = %v", err)
 	}
-	if err := b.SaveState(id, State{Stage: 1, SessionID: "s"}); err != nil {
+	if err := b.SaveState(id, State{Stage: 3, SessionID: "s"}); err != nil {
 		t.Fatal(err)
 	}
-	if st, err := a.ReadState(id); err != nil || st.Stage != 1 {
+	if st, err := a.ReadState(id); err != nil || st.Stage != 3 {
 		t.Fatalf("after another handle saved = %+v, %v", st, err)
 	}
 	jump := 3

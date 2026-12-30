@@ -55,7 +55,7 @@ func TestGuardrails_WorkflowHandoffAdvance(t *testing.T) {
 
 	e.nextAuto()
 	design := e.readState(id)
-	if design.SessionID != e.fake.SessionID() || design.SessionID == researchSession || design.Stage != workflow.StageDesign || design.Outcome != "" || design.Recoveries != 0 {
+	if design.SessionID != e.fake.SessionID() || design.SessionID == researchSession || design.Stage != workflow.StagePlan || design.Outcome != "" || design.Recoveries != 0 {
 		t.Fatalf("state after advance = %+v", design)
 	}
 	release, err := e.store.AcquireAdvanceLock(id)
@@ -65,14 +65,6 @@ func TestGuardrails_WorkflowHandoffAdvance(t *testing.T) {
 	if err := release(); err != nil {
 		t.Fatal(err)
 	}
-	e.beginStage()
-	e.expectStatus("Endmin " + id + ": Design")
-	e.expectActive("read", "workflow_handoff", "workflow_control")
-
-	_, err = e.execute("workflow_handoff", `{"markdown":"# Design","outcome":"done"}`)
-	expectError(t, err, workflow.ErrMidStageCannotEnd)
-	e.advanceWithReceipt("advance")
-	e.nextAuto()
 	e.beginStage()
 	if marker := e.marker(); marker.Stage != workflow.StagePlan {
 		t.Fatalf("marker = %+v, want Plan", marker)
@@ -312,11 +304,11 @@ func TestGuardrails_TheNextMessageEndsAPause(t *testing.T) {
 	e.expectMessage("/workflow-next --auto", true)
 	must(t, e.engine.RunCommand(e.ctx, "workflow-next", "--auto"))
 	st := e.readState(id)
-	if st.Paused || st.Stage != workflow.StageDesign {
+	if st.Paused || st.Stage != workflow.StagePlan {
 		t.Fatalf("the message must apply the saved outcome: %+v", st)
 	}
 	e.beginStage()
-	e.expectStatus("Endmin " + id + ": Design")
+	e.expectStatus("Endmin " + id + ": Plan")
 }
 
 func TestGuardrails_AdvanceLockContention(t *testing.T) {
@@ -339,8 +331,8 @@ func TestGuardrails_AdvanceLockContention(t *testing.T) {
 	must(t, release())
 	must(t, e.engine.RunCommand(e.ctx, "workflow-next", "--auto"))
 	e.beginStage()
-	if marker := e.marker(); marker.Stage != workflow.StageDesign {
-		t.Fatalf("marker = %+v, want Design after the lock is released", marker)
+	if marker := e.marker(); marker.Stage != workflow.StagePlan {
+		t.Fatalf("marker = %+v, want Plan after the lock is released", marker)
 	}
 }
 
@@ -391,8 +383,8 @@ func TestGuardrails_WorkflowControl(t *testing.T) {
 	}
 	e.nextAuto()
 	e.beginStage()
-	if marker := e.marker(); marker.Stage != workflow.StageDesign {
-		t.Fatalf("marker = %+v, want Design", marker)
+	if marker := e.marker(); marker.Stage != workflow.StagePlan {
+		t.Fatalf("marker = %+v, want Plan", marker)
 	}
 
 	res, err = e.execute("workflow_control", `{"action":"jump","stage":"research","brief":"Redo with focus"}`)
@@ -517,9 +509,6 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	expectBlock("implement_worker", map[string]any{"prompt": "x"}, workflow.ErrImplementWorkerStage)
 	expectPass("workflow_handoff", map[string]any{"markdown": "x"})
 
-	e.advanceWithReceipt("advance")
-	e.nextAuto()
-	e.beginStage()
 	e.advanceWithReceipt("advance")
 	e.nextAuto()
 	e.beginStage()
@@ -969,12 +958,12 @@ func TestGuardrails_ScoutStopResetsOnNewResearchPass(t *testing.T) {
 	if blk, _ := call("Map three"); blk == nil || !blk.Block {
 		t.Fatalf("scout call after a repeated failure = %+v", blk)
 	}
-	_, err := e.execute("workflow_control", `{"action":"jump","stage":"design","brief":"Use approach B"}`)
+	_, err := e.execute("workflow_control", `{"action":"jump","stage":"plan","brief":"Use approach B"}`)
 	must(t, err)
 	e.nextAuto()
 	e.beginStage()
-	if marker := e.marker(); marker.Stage != workflow.StageDesign {
-		t.Fatalf("marker = %+v, want Design", marker)
+	if marker := e.marker(); marker.Stage != workflow.StagePlan {
+		t.Fatalf("marker = %+v, want Plan", marker)
 	}
 	_, err = e.execute("workflow_control", `{"action":"jump","stage":"research","brief":"Redo with focus"}`)
 	must(t, err)
@@ -1374,12 +1363,12 @@ func TestGuardrails_TheSameApprovedCallRepeatedStalls(t *testing.T) {
 	}
 }
 
-// What a stage offers, its gate lets through: in Design, skills, questions,
+// What a stage offers, its gate lets through: in Plan, skills, questions,
 // steps, Git and searches of the whole project.
 func TestWhatAStageOffersItsGateAllows(t *testing.T) {
 	e := newEnv(t)
 	e.startResearch(startPrompt)
-	e.advanceTo(workflow.StageDesign)
+	e.advanceTo(workflow.StagePlan)
 	for _, call := range []struct {
 		tool  string
 		input map[string]any
@@ -1391,11 +1380,11 @@ func TestWhatAStageOffersItsGateAllows(t *testing.T) {
 		{"read", map[string]any{"pattern": "stableHash"}},
 		{"grep_search", map[string]any{"pattern": "stableHash"}},
 	} {
-		if !slices.Contains(coding.StageTools(workflow.StageDesign), call.tool) && call.tool != "read" {
-			t.Errorf("Design does not offer %s", call.tool)
+		if !slices.Contains(coding.StageTools(workflow.StagePlan), call.tool) && call.tool != "read" {
+			t.Errorf("Plan does not offer %s", call.tool)
 		}
 		if block, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: call.tool, Input: call.input}); block != nil {
-			t.Errorf("Design refuses %s: %s", call.tool, block.Reason)
+			t.Errorf("Plan refuses %s: %s", call.tool, block.Reason)
 		}
 	}
 }
@@ -1416,9 +1405,6 @@ func TestAnExecuteThatChangedNoFileEndsWithoutTheImplementer(t *testing.T) {
 	e.advanceWithReceipt("advance")
 	e.nextAuto()
 	e.beginStage()
-	e.advanceWithReceipt("advance")
-	e.nextAuto()
-	e.beginStage()
 	if marker := e.marker(); marker.Stage != workflow.StageExecute {
 		t.Fatalf("marker = %+v, want Execute", marker)
 	}
@@ -1431,7 +1417,7 @@ func TestASmallChangeIsNotRefined(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
 	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
-	for range 3 {
+	for range 2 {
 		e.advanceWithReceipt("advance")
 		e.nextAuto()
 		e.beginStage()
@@ -1468,7 +1454,7 @@ func TestGoingBackFromExecuteTellsTheStageWhatExecuteLeft(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
 	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
-	for range 3 {
+	for range 2 {
 		e.advanceWithReceipt("advance")
 		e.nextAuto()
 		e.beginStage()
@@ -1476,9 +1462,9 @@ func TestGoingBackFromExecuteTellsTheStageWhatExecuteLeft(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(e.project, "backoff.go"), []byte("package retry\n"), 0o600))
 	output := e.store.StageOutput(id, workflow.StageExecute)
 	must(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("## Changes\n- backoff.go: added the backoff.\n\n## Checks\n- pass\n"), 0o600))
-	_, err := e.execute("workflow_control", `{"action":"jump","stage":"design","brief":"The backoff needs a cap the design never chose"}`)
+	_, err := e.execute("workflow_control", `{"action":"jump","stage":"plan","brief":"The backoff needs a cap the plan never chose"}`)
 	must(t, err)
-	note := e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.StageDesign)))
+	note := e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.StagePlan)))
 	for _, want := range []string{"The backoff needs a cap", "Files the run changed so far: backoff.go.", "backoff.go: added the backoff."} {
 		if !strings.Contains(note, want) {
 			t.Fatalf("redo note lacks %q:\n%s", want, note)
@@ -1492,7 +1478,7 @@ func TestGoingBackFromExecuteTellsTheStageWhatExecuteLeft(t *testing.T) {
 func TestGuardrails_AModelErrorHoldsTheStageForTheNextMessage(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
-	e.advanceTo(workflow.StageDesign)
+	e.advanceTo(workflow.StagePlan)
 	base := len(e.messages())
 
 	e.fake.SetLastAssistantStop("error")
@@ -1502,18 +1488,18 @@ func TestGuardrails_AModelErrorHoldsTheStageForTheNextMessage(t *testing.T) {
 	if got := e.messages()[base:]; len(got) != 0 {
 		t.Fatalf("a failed model must not be nudged: %+v", got)
 	}
-	e.expectNotify("warning", "The model stopped Design with an error. Your next message continues the stage.")
+	e.expectNotify("warning", "The model stopped Plan with an error. Your next message continues the stage.")
 	st := e.readState(id)
-	if st.Stage != workflow.StageDesign || st.Outcome != "" || st.Recoveries != 0 || st.Escalated {
-		t.Fatalf("a model error must leave Design as it was: %+v", st)
+	if st.Stage != workflow.StagePlan || st.Outcome != "" || st.Recoveries != 0 || st.Escalated {
+		t.Fatalf("a model error must leave Plan as it was: %+v", st)
 	}
 
 	e.fake.SetLastAssistantStop("stop")
 	e.engine.OnInput(e.ctx, adapter.InputEvent{Text: "switched to gemini, go on", Source: coding.SourceInteractive})
-	e.handoff("# Design", "advance")
+	e.handoff("# Plan", "advance")
 	e.nextAuto()
-	if st := e.readState(id); st.Stage != workflow.StagePlan {
-		t.Fatalf("the next message must carry Design on: %+v", st)
+	if st := e.readState(id); st.Stage != workflow.StageExecute {
+		t.Fatalf("the next message must carry Plan on: %+v", st)
 	}
 }
 
@@ -2159,7 +2145,7 @@ func TestGuardrails_StartFromABrief(t *testing.T) {
 	}{
 		{entry: "", stage: workflow.StageResearch},
 		{entry: "research", stage: workflow.StageResearch, prior: prior, wantEarly: true},
-		{entry: "design", stage: workflow.StageDesign, prior: prior, context: "Keep the public API.", wantSeed: "## Findings\nSplit the scheduler.\n\nKeep the public API."},
+		{entry: "design", stage: workflow.StagePlan, prior: prior, context: "Keep the public API.", wantSeed: "## Findings\nSplit the scheduler.\n\nKeep the public API."},
 		{entry: "Plan", stage: workflow.StagePlan, context: "Use a clock interface.", wantSeed: "Use a clock interface."},
 		{entry: "design", wantErrFmt: coding.NeedsContextFmt},
 	} {
@@ -2168,7 +2154,7 @@ func TestGuardrails_StartFromABrief(t *testing.T) {
 			e.fake.SetIdle(true)
 			err := e.engine.Start(e.ctx, adapter.Brief{Task: startPrompt, Entry: tc.entry, Context: tc.context, Prior: tc.prior})
 			if tc.wantErrFmt != "" {
-				expectError(t, err, fmt.Sprintf(tc.wantErrFmt, "Design"))
+				expectError(t, err, fmt.Sprintf(tc.wantErrFmt, "Plan"))
 				return
 			}
 			must(t, err)
@@ -2177,7 +2163,7 @@ func TestGuardrails_StartFromABrief(t *testing.T) {
 				t.Fatalf("marker = %+v, want stage %d", marker, tc.stage)
 			}
 			if tc.wantSeed != "" {
-				if got := e.readFile(e.store.ArtifactPath(id, tc.stage-1)); got != tc.wantSeed+"\n" {
+				if got := e.readFile(e.store.ArtifactPath(id, workflow.StageResearch)); got != tc.wantSeed+"\n" {
 					t.Fatalf("previous handoff = %q, want %q", got, tc.wantSeed)
 				}
 			}
@@ -2240,7 +2226,7 @@ func TestGuardrails_RunHandsBackWhenItEnds(t *testing.T) {
 	t.Run("advancing is not the end", func(t *testing.T) {
 		e := newEnv(t)
 		e.startResearch(startPrompt)
-		e.advanceTo(workflow.StageDesign)
+		e.advanceTo(workflow.StagePlan)
 		if len(e.finished) != 0 {
 			t.Fatalf("a run that goes on must not hand back: %+v", e.finished)
 		}

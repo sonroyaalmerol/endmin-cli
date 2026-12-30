@@ -23,6 +23,9 @@ func TestEveryStageNamesOnlyToolsTheHostServes(t *testing.T) {
 		served = append(served, tool.Name)
 	}
 	for number, stage := range workflow.Stages {
+		if stage.Contract == nil {
+			continue
+		}
 		for _, name := range stage.Contract.Tools() {
 			if !slices.Contains(served, name) {
 				t.Errorf("stage %d names %s, which the host does not serve", number, name)
@@ -48,6 +51,9 @@ func TestScriptGuidanceReachesCodingRolesWithScripts(t *testing.T) {
 		}
 	}
 	for stage := range workflow.Stages {
+		if !workflow.ValidStage(stage) {
+			continue
+		}
 		for _, name := range implement.ScriptGuidance.Tools() {
 			if !slices.Contains(StageTools(stage), name) {
 				t.Errorf("stage %d lacks %s named in script guidance", stage, name)

@@ -919,8 +919,6 @@ func stageLabel(stage int, live bool) string {
 	switch stage {
 	case workflow.StageResearch:
 		return "research"
-	case workflow.StageDesign:
-		return "design"
 	case workflow.StagePlan:
 		return "plan"
 	case workflow.StageExecute:
