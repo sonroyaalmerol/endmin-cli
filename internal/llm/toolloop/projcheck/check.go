@@ -219,16 +219,17 @@ func (w Workspace) runProjectCheck(ctx context.Context, args projectcheck.Reques
 		w.Focus.Remember(dir, args.Run, argv[0])
 	}
 	note := scopeNote(checked) + failureNote(checked)
+	capped := tooldef.CappedNote(args.TimeoutMS, maxCheckTimeout, result.ContextErr)
 	if slot, ok := ctx.Value(SlotKey{}).(*Slot); ok {
 		slot.Result = &checked
 	}
 	switch {
 	case args.Kind == projectcheck.KindTest && result.Dropped, checked.Status == projectcheck.StatusPassed && !checked.Complete:
-		return note + command + ": incomplete output, narrow the selection\n" + verify.CommandReport(result), nil
+		return note + command + ": incomplete output, narrow the selection\n" + verify.CommandReport(result) + capped, nil
 	case checked.Status == projectcheck.StatusEmpty:
 		return note + command + ": " + NoTestsRanReport, nil
 	}
-	return note + verify.CheckReport(command, result), nil
+	return note + verify.CheckReport(command, result) + capped, nil
 }
 
 func scopeNote(checked projectcheck.Result) string {

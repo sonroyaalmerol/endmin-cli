@@ -420,7 +420,7 @@ func runScriptTool(w workspace) Tool {
 			if err != nil {
 				return "", err
 			}
-			report := verify.CommandReport(result)
+			report := verify.CommandReport(result) + tooldef.CappedNote(parsed.TimeoutMS, maxCommandTimeout, result.ContextErr)
 			if result.Code != 0 || result.ContextErr != nil {
 				if strings.Contains(result.Stderr, `import "os/exec" is not allowed`) {
 					report += "\nCall a read tool with tool(name, argsJSON) instead."
@@ -597,7 +597,7 @@ func (w workspace) execute(ctx context.Context, run execution) (string, error) {
 		return ran.record(ctx, result), nil
 	}
 	report := verify.CommandReport(result)
-	report += missingPrograms(ctx, result)
+	report += missingPrograms(ctx, result) + tooldef.CappedNote(run.timeoutMS, maxCommandTimeout, result.ContextErr)
 	if run.measure {
 		return "wall time (including startup): " + time.Since(start).String() + "\n" + report, nil
 	}

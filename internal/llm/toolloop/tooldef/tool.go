@@ -87,4 +87,15 @@ const (
 	MaxCommandTimeout     = 10 * time.Minute
 )
 
+const cappedNote = "\n[The longest limit here is %s, less than the timeoutMs asked for, so the same command will end the same way. Narrow it, or start it as a background job if you have that tool.]"
+
+// CappedNote tells a model whose command ran out of time that it had less
+// than it asked for; it is empty for every other end.
+func CappedNote(askedMS int, limit time.Duration, ended error) string {
+	if !errors.Is(ended, context.DeadlineExceeded) || time.Duration(askedMS)*time.Millisecond <= limit {
+		return ""
+	}
+	return fmt.Sprintf(cappedNote, limit)
+}
+
 var ErrMountReadOnly = errors.New("toolloop: the workflow store is read-only for this tool")
