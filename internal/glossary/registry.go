@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
@@ -212,25 +214,12 @@ func InScope(globs []string, file string) bool {
 // matchPath matches a path to a glob in which ** is any number of folders. A
 // folder holds for all in it.
 func matchPath(glob, file string) bool {
-	glob = strings.Trim(strings.TrimPrefix(glob, "./"), "/")
-	var match func(pattern, parts []string) bool
-	match = func(pattern, parts []string) bool {
-		if len(pattern) == 0 {
-			return true // a folder, or the file itself
+	pattern := strings.Split(strings.Trim(strings.TrimPrefix(glob, "./"), "/"), "/")
+	parts := strings.Split(file, "/")
+	for n := range len(parts) + 1 {
+		if base.MatchGlob(pattern, parts[:n]) {
+			return true
 		}
-		if pattern[0] == "**" {
-			for i := 0; i <= len(parts); i++ {
-				if match(pattern[1:], parts[i:]) {
-					return true
-				}
-			}
-			return false
-		}
-		if len(parts) == 0 {
-			return false
-		}
-		ok, err := path.Match(pattern[0], parts[0])
-		return err == nil && ok && match(pattern[1:], parts[1:])
 	}
-	return match(strings.Split(glob, "/"), strings.Split(file, "/"))
+	return false
 }

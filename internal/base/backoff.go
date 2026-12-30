@@ -1,6 +1,9 @@
 package base
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 const (
 	maxBackoffShift = 62
@@ -27,4 +30,19 @@ func Backoff(start, limit time.Duration, doublings int) time.Duration {
 		return limit
 	}
 	return delay
+}
+
+// Sleep waits for delay, or until ctx ends.
+func Sleep(ctx context.Context, delay time.Duration) error {
+	if delay <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }

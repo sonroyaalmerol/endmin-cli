@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 type rule struct {
@@ -263,34 +265,11 @@ func (r rule) matches(rel string, isDir bool) bool {
 }
 
 func matchGlob(pattern, rel string) bool {
-	patternParts := strings.Split(pattern, "/")
-	relParts := strings.Split(rel, "/")
-	var walk func(int, int) bool
-	walk = func(pi, ri int) bool {
-		if pi == len(patternParts) {
-			return ri == len(relParts)
-		}
-		part := patternParts[pi]
-		if part == "**" {
-			if pi == len(patternParts)-1 {
-				return ri < len(relParts)
-			}
-			for i := ri; i <= len(relParts); i++ {
-				if walk(pi+1, i) {
-					return true
-				}
-			}
-			return false
-		}
-		if ri >= len(relParts) {
-			return false
-		}
-		if !matchSegment(part, relParts[ri]) {
-			return false
-		}
-		return walk(pi+1, ri+1)
+	pattern = strings.ReplaceAll(pattern, "[!", "[^")
+	if pattern == "**" || strings.HasSuffix(pattern, "/**") {
+		pattern += "/*" // all in a folder, not the folder itself
 	}
-	return walk(0, 0)
+	return base.MatchGlob(strings.Split(pattern, "/"), strings.Split(rel, "/"))
 }
 
 func matchSegment(pattern, segment string) bool {

@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
@@ -142,7 +143,7 @@ func NewInstallManager() *InstallManager {
 		ProbeTimeout:         DefaultProbeTimeout,
 		UpdateLockRetries:    DefaultUpdateLockRetries,
 		UpdateLockRetryDelay: DefaultUpdateLockRetryDelay,
-		Sleep:                defaultSleep,
+		Sleep:                base.Sleep,
 		RemoveQuarantine:     removeQuarantine,
 	}
 }
@@ -205,7 +206,7 @@ func (m *InstallManager) withDefaults() *InstallManager {
 		out.UpdateLockRetryDelay = DefaultUpdateLockRetryDelay
 	}
 	if out.Sleep == nil {
-		out.Sleep = defaultSleep
+		out.Sleep = base.Sleep
 	}
 	return &out
 }
@@ -218,23 +219,6 @@ func (m *InstallManager) online(ctx context.Context) error {
 		return m.CheckOnline(ctx)
 	}
 	return probeOnline(ctx, m.HTTPClient, m.InstallBaseURL, m.ProbeTimeout)
-}
-
-// defaultSleep waits for d or until ctx is cancelled, whichever comes first. A
-// timer with an explicit Stop keeps the wait interruptible without leaking the
-// timer into the runtime.
-func defaultSleep(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
-		return ctx.Err()
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
 }
 
 // probeOnline reports whether the network can reach base. Any HTTP response

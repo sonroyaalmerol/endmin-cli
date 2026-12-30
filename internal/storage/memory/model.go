@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 type Completer interface {
@@ -56,7 +58,7 @@ func (c *ModelConsolidator) Consolidate(ctx context.Context, req ConsolidateRequ
 }
 
 func ParseConsolidateReply(body string) (ConsolidatePlan, error) {
-	object, ok := firstJSONObject(body)
+	object, ok := base.FirstJSONObject(body)
 	if !ok {
 		return ConsolidatePlan{}, errors.New("memory: the consolidation reply holds no JSON object")
 	}
@@ -70,26 +72,6 @@ func ParseConsolidateReply(body string) (ConsolidatePlan, error) {
 		return ConsolidatePlan{}, errors.New("memory: the consolidation reply holds no topics")
 	}
 	return plan, nil
-}
-
-func firstJSONObject(text string) (string, bool) {
-	start := strings.IndexByte(text, '{')
-	if start < 0 {
-		return "", false
-	}
-	depth := 0
-	for i := start; i < len(text); i++ {
-		switch text[i] {
-		case '{':
-			depth++
-		case '}':
-			depth--
-			if depth == 0 {
-				return text[start : i+1], true
-			}
-		}
-	}
-	return "", false
 }
 
 var ConsolidateSystem = prompt.New("memory/ConsolidateSystem", "You maintain what is remembered of one project between sessions, from the reports of finished runs. Merge them into a small set of topics, at most {{.MaxLearnedTopics}}, each on one area and named after it. Keep what helps the next session work and is hard to find again: why something is the way it is, what was tried and failed, traps, how to check the work. Leave out what was done, which Git tells, lists of changed files, general knowledge, and what no longer holds. An empty set is a good answer when nothing is worth keeping. Reply with the JSON object {\"topics\":[{\"slug\":\"...\",\"title\":\"...\",\"content\":\"...\"}]} and nothing else. A slug is lowercase words joined by dashes.")

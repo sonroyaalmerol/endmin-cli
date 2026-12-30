@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -228,7 +229,7 @@ func keysOf(q llm.DecideQuestion) [][2]string {
 
 func readAnswers(body string, one Case) ([]llm.DecideAnswer, error) {
 	questions := one.Questions
-	object, ok := firstJSONObject(body)
+	object, ok := base.FirstJSONObject(body)
 	if !ok {
 		return nil, errors.New("the reply holds no JSON object")
 	}

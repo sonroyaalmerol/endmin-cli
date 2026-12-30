@@ -290,26 +290,6 @@ func replyBody(res spec.CompleteResponse, choice *spec.ToolChoice) (string, bool
 	return "", false
 }
 
-func firstJSONObject(text string) (string, bool) {
-	start := strings.IndexByte(text, '{')
-	if start < 0 {
-		return "", false
-	}
-	depth := 0
-	for i := start; i < len(text); i++ {
-		switch text[i] {
-		case '{':
-			depth++
-		case '}':
-			depth--
-			if depth == 0 {
-				return text[start : i+1], true
-			}
-		}
-	}
-	return "", false
-}
-
 func (c *ScopeChecker) millis() int64 {
 	if c.Now != nil {
 		return c.Now().UnixMilli()

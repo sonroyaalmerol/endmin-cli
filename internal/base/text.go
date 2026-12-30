@@ -64,6 +64,27 @@ func FirstLine(text string) string {
 	return line
 }
 
+// FirstJSONObject is the first {…} of text with its braces balanced.
+func FirstJSONObject(text string) (string, bool) {
+	start := strings.IndexByte(text, '{')
+	if start < 0 {
+		return "", false
+	}
+	depth := 0
+	for i := start; i < len(text); i++ {
+		switch text[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return text[start : i+1], true
+			}
+		}
+	}
+	return "", false
+}
+
 // OneLine is text with all runs of white space, newlines included, as one
 // space.
 func OneLine(text string) string {

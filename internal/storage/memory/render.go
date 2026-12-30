@@ -1,10 +1,11 @@
 package memory
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
@@ -275,49 +276,15 @@ func normalizePath(p string) string {
 }
 
 func MatchGlob(pattern, name string) bool {
-	pattern = normalizePath(pattern)
-	name = normalizePath(name)
+	pattern, name = normalizePath(pattern), normalizePath(name)
 	if pattern == "" || name == "" {
 		return false
 	}
-	segments := strings.Split(pattern, "/")
-	if matchSegments(segments, strings.Split(name, "/")) {
-		return true
-	}
-	for dir := path.Dir(name); dir != "." && dir != "/"; dir = path.Dir(dir) {
-		if matchSegments(segments, strings.Split(dir, "/")) {
+	segments, parts := strings.Split(pattern, "/"), strings.Split(name, "/")
+	for n := len(parts); n > 0; n-- {
+		if base.MatchGlob(segments, parts[:n]) {
 			return true
 		}
 	}
 	return false
-}
-
-func matchSegments(segments, parts []string) bool {
-	for len(segments) > 0 {
-		if segments[0] == "**" {
-			rest := segments[1:]
-			if len(rest) == 0 {
-				return true
-			}
-			for i := 0; i <= len(parts); i++ {
-				if matchSegments(rest, parts[i:]) {
-					return true
-				}
-			}
-			return false
-		}
-		if len(parts) == 0 {
-			return false
-		}
-		if parts[0] == "." {
-			parts = parts[1:]
-			continue
-		}
-		ok, err := path.Match(segments[0], parts[0])
-		if err != nil || !ok {
-			return false
-		}
-		segments, parts = segments[1:], parts[1:]
-	}
-	return len(parts) == 0
 }

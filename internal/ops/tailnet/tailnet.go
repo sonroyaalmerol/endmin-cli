@@ -14,11 +14,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 // ipnWatcher is what watching the IPN bus gives: the notifications of the
@@ -127,7 +128,7 @@ const (
 func (n *Node) wait(ctx context.Context) {
 	pause := n.pause
 	if pause == nil {
-		pause = waitFor
+		pause = base.Sleep
 	}
 	failures := 0
 	for ctx.Err() == nil {
@@ -143,17 +144,6 @@ func (n *Node) wait(ctx context.Context) {
 			return
 		}
 		failures++
-	}
-}
-
-func waitFor(ctx context.Context, delay time.Duration) error {
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
 	}
 }
 
