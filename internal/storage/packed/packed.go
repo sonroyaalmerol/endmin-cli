@@ -25,7 +25,7 @@ var (
 )
 
 var encoder = sync.OnceValues(func() (*zstd.Encoder, error) {
-	return zstd.NewWriter(nil, zstd.WithWindowSize(windowBytes), zstd.WithLowerEncoderMem(true))
+	return zstd.NewWriter(nil, zstd.WithWindowSize(windowBytes), zstd.WithLowerEncoderMem(true), zstd.WithEncoderConcurrency(1))
 })
 
 var decoder = sync.OnceValues(func() (*zstd.Decoder, error) {
