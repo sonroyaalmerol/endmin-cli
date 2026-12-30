@@ -116,8 +116,6 @@ func (l *Log) Close() error {
 	return errors.Join(l.segments.Close(), l.db.Close())
 }
 
-func (l *Log) DB() *tier1.DB { return l.db }
-
 func (l *Log) Meta(id ID) (value []byte, err error) {
 	err = l.db.View(tier1.RootContext{}, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(tier1.RootContext{}, selectMeta, id.bucket(), id.Key).Scan(&value)

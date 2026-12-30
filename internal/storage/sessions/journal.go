@@ -198,7 +198,7 @@ func readLog(streams *stream.Log, id string) (Log, error) {
 	if err != nil {
 		return Log{}, err
 	}
-	log, _ := parseLog(data)
+	log := parseLog(data)
 	if log.Header.ID == "" {
 		return log, ErrInvalid
 	}
@@ -312,7 +312,7 @@ func encode(value any) ([]byte, error) {
 	return append(line, '\n'), nil
 }
 
-func parseLog(data []byte) (Log, int) {
+func parseLog(data []byte) Log {
 	var log Log
 	offset := 0
 	for offset < len(data) {
@@ -338,7 +338,7 @@ func parseLog(data []byte) (Log, int) {
 		applyRecord(&log, envelope.Type, line)
 		offset = next
 	}
-	return log, offset
+	return log
 }
 
 func applyRecord(log *Log, kind string, line []byte) {

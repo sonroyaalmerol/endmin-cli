@@ -91,14 +91,7 @@ func (s *Store) open() (*stream.Log, error) {
 	if strings.TrimSpace(s.Dir) == "" {
 		return nil, ErrNoDir
 	}
-	log, err := stream.Open(filepath.Dir(filepath.Clean(s.Dir)))
-	if err != nil {
-		return nil, err
-	}
-	if err := importJournals(log, s.Dir); err != nil {
-		return nil, errors.Join(err, log.Close())
-	}
-	return log, nil
+	return stream.Open(filepath.Dir(filepath.Clean(s.Dir)))
 }
 
 // SameFolder matches a saved working directory even when a different

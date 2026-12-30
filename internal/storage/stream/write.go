@@ -30,7 +30,6 @@ const (
 	dropStream = `DELETE FROM stream_meta WHERE stream = ?`
 	putMeta    = `INSERT OR REPLACE INTO kv_state (bucket, key, value, updated_at) VALUES (?, ?, ?, unixepoch())`
 	dropMeta   = `DELETE FROM kv_state WHERE bucket = ? AND key = ?`
-	countMeta  = `SELECT COUNT(*) FROM kv_state WHERE bucket = ?`
 )
 
 type Writer struct {
@@ -86,11 +85,6 @@ func (w Writer) exec(query string, args ...any) error {
 
 func (w Writer) SetMeta(id ID, value []byte) error {
 	return w.exec(putMeta, id.bucket(), id.Key, value)
-}
-
-func (w Writer) Count(family string) (count int, err error) {
-	err = w.tx.QueryRowContext(tier1.RootContext{}, countMeta, ID{Family: family}.bucket()).Scan(&count)
-	return count, err
 }
 
 func (w Writer) Append(id ID, payload []byte, at time.Time) (size int64, err error) {

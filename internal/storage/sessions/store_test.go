@@ -3,15 +3,15 @@ package sessions_test
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/stream"
 )
 
 func newStore(t *testing.T) *sessions.Store {
@@ -23,70 +23,26 @@ func raw(value string) json.RawMessage {
 	return json.RawMessage(value)
 }
 
-func writeLegacy(t *testing.T, store *sessions.Store, name, content string) string {
+func addSessions(t *testing.T, store *sessions.Store, ids ...string) {
 	t.Helper()
-	path := filepath.Join(store.Dir, "--work--", name)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	log, err := stream.Open(filepath.Dir(store.Dir))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
-const legacyHeader = `{"type":"header","t":"2026-01-01T00:00:00Z","v":1,"id":"abc","created":"2026-01-01T00:00:00Z","cwd":"/work","title":"old"}` + "\n" +
-	`{"type":"block","t":"2026-01-02T00:00:00Z","block":{"kind":"user","text":"first"}}` + "\n"
-
-func TestAnImportedJournalKeepsItsTimeAndGoesOnPastATornTail(t *testing.T) {
-	tails := map[string]string{
-		"without a newline": `{"type":"block","t":"2026-01-01T00`,
-		"invalid json":      `{"type":oops}` + "\n",
-	}
-	for name, tail := range tails {
-		t.Run(name, func(t *testing.T) {
-			store := newStore(t)
-			legacy := writeLegacy(t, store, "20260101T000000Z_abc.jsonl", legacyHeader+tail)
-			infos, err := store.List("/work", false)
-			if err != nil || len(infos) != 1 {
-				t.Fatalf("list = %+v, %v; want the imported session", infos, err)
-			}
-			if want := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC); infos[0].ID != "abc" || infos[0].Title != "old" || !infos[0].Modified.Equal(want) {
-				t.Fatalf("listed %+v; want abc, old, modified at its last record %v", infos[0], want)
-			}
-			if _, err := os.Stat(legacy); !errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("legacy journal stat = %v; want it removed after the import", err)
-			}
-			journal, _, err := sessions.Open(infos[0].Path)
+	err = log.Update(func(w stream.Writer) error {
+		for _, id := range ids {
+			header, err := json.Marshal(sessions.Header{ID: id, Cwd: "/work"})
 			if err != nil {
-				t.Fatal(err)
+				return err
 			}
-			if err := journal.AppendBlock(raw(`{"kind":"user","text":"second"}`)); err != nil {
-				t.Fatal(err)
+			if err := w.SetMeta(stream.ID{Family: "sessions", Key: id}, header); err != nil {
+				return err
 			}
-			if err := journal.Close(true); err != nil {
-				t.Fatal(err)
-			}
-			log, err := sessions.Read(infos[0].Path)
-			if err != nil || len(log.Blocks) != 2 || !log.Clean {
-				t.Fatalf("read = %+v, %v; want both blocks and a clean close", log, err)
-			}
-		})
-	}
-}
-
-func TestAJournalWithoutAHeaderIsImportedButNotListed(t *testing.T) {
-	store := newStore(t)
-	legacy := writeLegacy(t, store, "1_broken.jsonl", "not a header\n")
-	infos, err := store.List("/work", true)
-	if err != nil || len(infos) != 0 {
-		t.Fatalf("list = %+v, %v; want nothing listed", infos, err)
-	}
-	if _, err := os.Stat(legacy); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("legacy journal stat = %v; want it imported", err)
-	}
-	if _, err := sessions.Read(filepath.Join(store.Dir, "broken")); !errors.Is(err, sessions.ErrInvalid) {
-		t.Fatalf("read = %v, want ErrInvalid: its bytes are kept", err)
+		}
+		return nil
+	})
+	if err := errors.Join(err, log.Close()); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -171,21 +127,9 @@ func TestListFiltersSortsAndReportsInUse(t *testing.T) {
 	}
 }
 
-func TestAnImportedJournalIsPackedIntoASegment(t *testing.T) {
-	store := newStore(t)
-	writeLegacy(t, store, "1_abc.jsonl", legacyHeader)
-	if _, err := store.List("/work", false); err != nil {
-		t.Fatal(err)
-	}
-	packed, err := filepath.Glob(filepath.Join(filepath.Dir(store.Dir), "storage", "streams", "segments", "*.zst"))
-	if err != nil || len(packed) == 0 {
-		t.Fatalf("segments = %v, %v; want the imported journal compressed", packed, err)
-	}
-}
-
 func TestListDoesNotCreateLockFiles(t *testing.T) {
 	store := newStore(t)
-	writeLegacy(t, store, "1_abc.jsonl", legacyHeader)
+	addSessions(t, store, "abc")
 	infos, err := store.List("/work", false)
 	if err != nil || len(infos) != 1 || infos[0].InUse {
 		t.Fatalf("infos = %+v, %v; want the one idle session, so that its lock is probed", infos, err)
@@ -198,10 +142,11 @@ func TestListDoesNotCreateLockFiles(t *testing.T) {
 
 func TestListCapsAt500(t *testing.T) {
 	store := newStore(t)
-	for i := range 501 {
-		writeLegacy(t, store, fmt.Sprintf("1_%d.jsonl", i),
-			strings.Replace(legacyHeader, `"id":"abc"`, fmt.Sprintf(`"id":"%d"`, i), 1))
+	ids := make([]string, 501)
+	for i := range ids {
+		ids[i] = strconv.Itoa(i)
 	}
+	addSessions(t, store, ids...)
 	infos, err := store.List("/work", false)
 	if err != nil {
 		t.Fatal(err)

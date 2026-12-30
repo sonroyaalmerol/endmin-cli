@@ -3,33 +3,10 @@ package sessions
 import (
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
-
-func TestAJournalWithoutAHeaderKeepsItsBytesOnImport(t *testing.T) {
-	store := &Store{Dir: filepath.Join(t.TempDir(), "sessions")}
-	if err := os.MkdirAll(store.Dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	const content = "not a header\n"
-	if err := os.WriteFile(filepath.Join(store.Dir, "1_broken.jsonl"), []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	log, err := store.open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	size, err := log.Size(streamID("broken"))
-	if err := errors.Join(err, log.Close()); err != nil {
-		t.Fatal(err)
-	}
-	if size != int64(len(content)) {
-		t.Fatalf("kept %d bytes, want all %d: an unreadable journal is not data to drop", size, len(content))
-	}
-}
 
 func TestJournalStopsAfterWriteError(t *testing.T) {
 	store := &Store{Dir: filepath.Join(t.TempDir(), "sessions")}
