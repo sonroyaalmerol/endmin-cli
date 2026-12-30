@@ -67,7 +67,6 @@ type FakePorts struct {
 	SelectFn     func(ctx context.Context, title string, options []string) (string, bool)
 	EditorFn     func(ctx context.Context, title, content string)
 	CompleteFn   func(ctx context.Context, req specpkg.CompleteRequest) (specpkg.CompleteResponse, error)
-	ClassifyFn   func(ctx context.Context, req specpkg.ClassifyRequest) (specpkg.ClassifyResult, error)
 	FindFn       func(provider, id string) (specpkg.ModelRef, bool)
 	InfoFn       func(provider, id string) (specpkg.ModelInfo, bool)
 	SetModelFn   func(model specpkg.ModelRef) bool
@@ -401,16 +400,6 @@ func (f *FakePorts) Complete(ctx context.Context, req specpkg.CompleteRequest) (
 		return fn(ctx, req)
 	}
 	return specpkg.CompleteResponse{}, fmt.Errorf("complete not scripted")
-}
-
-func (f *FakePorts) Classify(ctx context.Context, req specpkg.ClassifyRequest) (specpkg.ClassifyResult, error) {
-	f.mu.Lock()
-	fn := f.ClassifyFn
-	f.mu.Unlock()
-	if fn != nil {
-		return fn(ctx, req)
-	}
-	return specpkg.ClassifyResult{}, fmt.Errorf("classify not scripted")
 }
 
 func (f *FakePorts) All() []string {

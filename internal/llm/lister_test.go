@@ -97,21 +97,6 @@ func TestProviderListerSignsInTheOAuthWay(t *testing.T) {
 	}
 }
 
-func TestProviderListerInvalidateRefetches(t *testing.T) {
-	state, srv := newListerServer(t, func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(openAIModels("m1"))
-	})
-	lister := llm.NewProviderLister()
-	cfg := listerConfig(srv.URL)
-	keys := testkit.Keys{"fake": "fake-key"}
-	_ = lister.Models(context.Background(), srv.Client(), cfg, keys)
-	lister.Invalidate()
-	_ = lister.Models(context.Background(), srv.Client(), cfg, keys)
-	if got := state.requests.Load(); got != 2 {
-		t.Fatalf("requests = %d, want a refetch after Invalidate", got)
-	}
-}
-
 func TestProviderListerSkipsExcludedProviders(t *testing.T) {
 	state, srv := newListerServer(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(openAIModels("m1"))

@@ -291,7 +291,3 @@ func (db *DB) schemaName() string {
 		return ""
 	}
 }
-
-func (db *DB) SchemaName() string {
-	return db.schemaName()
-}

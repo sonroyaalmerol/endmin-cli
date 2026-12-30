@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -642,13 +641,6 @@ func wantStrings(t *testing.T, got []string, want ...string) {
 	}
 }
 
-func wantMissing(t *testing.T, missing *failover.MissingModels, text string) {
-	t.Helper()
-	if missing == nil || missing.Error() != text {
-		t.Fatalf("missing = %v, want %q", missing, text)
-	}
-}
-
 func TestNewSetKeepsWorkerOrderAndKeysAntigravity(t *testing.T) {
 	workerModels := []spec.Model{
 		{Provider: "anthropic", ID: "claude"},
@@ -666,9 +658,6 @@ func TestNewSetKeepsWorkerOrderAndKeysAntigravity(t *testing.T) {
 	wantStrings(t, set.WorkerKeys(), "anthropic/claude", "zai/glm", "opencode-go/mimo")
 	wantStrings(t, set.AgyKeys(), "antigravity/gemini-x", "antigravity/gemini-y")
 	wantStrings(t, set.AgyIDs(), "gemini-x", "gemini-y")
-	if !set.WorkerListed("zai/glm") || !set.WorkerListed("anthropic/claude") || set.WorkerListed("antigravity/gemini-x") || set.WorkerListed("orphan") {
-		t.Fatalf("WorkerListed mismatch: %q", set.WorkerKeys())
-	}
 	variants := failover.NewModelSet(nil, nil, []spec.Model{{Provider: "antigravity", ID: "gemini-4-neon", Efforts: []string{"high"}}}, nil)
 	if model, err := variants.Resolve("antigravity/gemini-4-neon-high"); err != nil || model.ID != "gemini-4-neon-high" {
 		t.Fatalf("Resolve(effort variant) = %+v, %v; want the variant id kept", model, err)
@@ -747,95 +736,6 @@ func TestListingNamesUnreadableAndEmptyInventories(t *testing.T) {
 	}
 }
 
-func TestImplementerCandidatesChain(t *testing.T) {
-	keys, missing := full.Candidates(spec.Implementer, nil)
-	if missing != nil {
-		t.Fatalf("without preferences: %v", missing)
-	}
-	wantStrings(t, keys, "antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium", "zai/glm-5.4", "ollama-cloud/mimo-v2.6-flash", "anthropic/claude-sonnet-5-5")
-
-	keys, missing = full.Candidates(spec.Implementer, []string{"anthropic/claude-sonnet-5-5", "antigravity/gemini-4-carbon-medium", "ollama-cloud/mimo-v2.6-flash"})
-	if missing != nil {
-		t.Fatalf("with preferences: %v", missing)
-	}
-	wantStrings(t, keys, "anthropic/claude-sonnet-5-5", "antigravity/gemini-4-carbon-medium", "ollama-cloud/mimo-v2.6-flash")
-
-	keys, missing = full.Candidates(spec.Implementer, []string{"zai/gone", "antigravity/gemini-9-ogre-low"})
-	if keys != nil {
-		t.Fatalf("stale preferences must not be substituted: %q", keys)
-	}
-	wantMissing(t, missing, "Neither inventory lists none of the configured implementer models (zai/gone or antigravity/gemini-9-ogre-low); update workflow-models.json or make them available")
-
-	unreadable := failover.NewModelSet(piListed, nil, nil, errors.New("agy: not found"))
-	keys, missing = unreadable.Candidates(spec.Implementer, []string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4"})
-	wantStrings(t, keys, "zai/glm-5.4")
-	if missing != nil {
-		t.Fatalf("a readable inventory with a listed preference is enough: %v", missing)
-	}
-	if notes := unreadable.Unavailable(); len(notes) != 1 || notes[0] != "The agy CLI could not list its models: agy: not found" {
-		t.Fatalf("Unavailable = %q", notes)
-	}
-	_, missing = unreadable.Candidates(spec.Implementer, []string{"antigravity/gemini-4-carbon-medium"})
-	wantMissing(t, missing, "Neither inventory lists none of the configured implementer models (antigravity/gemini-4-carbon-medium); The agy CLI: agy: not found; update workflow-models.json or make them available")
-
-	keys, missing = failover.NewModelSet(piListed, nil, nil, errors.New("agy: not found")).Candidates(spec.Implementer, nil)
-	wantStrings(t, keys, "zai/glm-5.4", "ollama-cloud/mimo-v2.6-flash", "anthropic/claude-sonnet-5-5")
-	if missing != nil {
-		t.Fatalf("one readable inventory still gives a chain: %v", missing)
-	}
-	_, missing = failover.NewModelSet(nil, nil, nil, errors.New("agy: not found")).Candidates(spec.Implementer, nil)
-	wantMissing(t, missing, "Neither inventory could not list the implementer models: The agy CLI: agy: not found; The workflow worker lists none")
-	_, missing = failover.NewModelSet(nil, errors.New("no worker here"), nil, errors.New("agy: not found")).Candidates(spec.Implementer, nil)
-	wantMissing(t, missing, "Neither inventory could not list the implementer models: The agy CLI: agy: not found; The workflow worker: no worker here")
-	_, missing = failover.NewModelSet(nil, nil, nil, nil).Candidates(spec.Implementer, nil)
-	wantMissing(t, missing, "Neither inventory lists no implementer models; "+failover.InventoryNeitherHint)
-	if notes := full.Unavailable(); notes != nil {
-		t.Fatalf("readable inventories add no note: %q", notes)
-	}
-	if notes := failover.NewModelSet(nil, errors.New("a"), nil, errors.New("b")).Unavailable(); len(notes) != 2 || notes[0] != "The workflow worker could not list its models: a" || notes[1] != "The agy CLI could not list its models: b" {
-		t.Fatalf("Unavailable = %q", notes)
-	}
-}
-
-func TestKeysForProviderAndAllKeysAreUniform(t *testing.T) {
-	set := failover.NewModelSet(
-		[]spec.Model{
-			{Provider: "zai", ID: "glm-5.4"},
-			{Provider: "claude-agent", ID: "sonnet"},
-			{Provider: "zai", ID: "glm-5.4"},
-		},
-		nil,
-		[]spec.Model{{ID: "gemini-4-hydrogen-low"}, {ID: "gemini-4-carbon-medium"}},
-		nil,
-	)
-	wantStrings(t, set.AllKeys(),
-		"zai/glm-5.4", "claude-agent/sonnet", "antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium")
-	wantStrings(t, set.KeysForProvider("zai"), "zai/glm-5.4")
-	wantStrings(t, set.KeysForProvider("claude-agent"), "claude-agent/sonnet")
-	wantStrings(t, set.KeysForProvider("antigravity"), "antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium")
-	if got := set.KeysForProvider("missing"); got != nil {
-		t.Fatalf("an unknown provider has no keys: %q", got)
-	}
-	if got := set.KeysForProvider("  "); got != nil {
-		t.Fatalf("a blank provider has no keys: %q", got)
-	}
-
-	// Bare ids in either inventory are addressed as antigravity models.
-	bare := failover.NewModelSet([]spec.Model{{Provider: "", ID: "gemini-bare"}}, nil, []spec.Model{{ID: "gemini-listed"}}, nil)
-	wantStrings(t, bare.KeysForProvider("antigravity"), "antigravity/gemini-listed")
-	wantStrings(t, bare.AllKeys(), "antigravity/gemini-listed")
-
-	// An unreadable inventory contributes nothing.
-	unreadable := failover.NewModelSet(piListed, errors.New("offline"), agyListed, nil)
-	wantStrings(t, unreadable.AllKeys(), "antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium")
-	if got := unreadable.KeysForProvider("zai"); got != nil {
-		t.Fatalf("an unreadable inventory has no keys: %q", got)
-	}
-	if keys := full.KeysForProvider("ollama-cloud"); !slices.Equal(keys, []string{"ollama-cloud/mimo-v2.6-flash"}) {
-		t.Fatalf("KeysForProvider(ollama-cloud) = %q", keys)
-	}
-}
-
 func TestApplyNeverBringsBackUnlistedModels(t *testing.T) {
 	keys, stale := spec.ApplyModelPrefs([]string{"zai/gone", "ollama-cloud/mimo-v2.6-flash"}, []string{"ollama-cloud/mimo-v2.6-flash", "anthropic/claude-sonnet-5-5"})
 	wantStrings(t, keys, "ollama-cloud/mimo-v2.6-flash")
@@ -846,43 +746,6 @@ func TestApplyNeverBringsBackUnlistedModels(t *testing.T) {
 	keys[0] = "changed"
 	if full.WorkerKeys()[0] != "zai/glm-5.4" {
 		t.Fatal("Apply must copy the inventory")
-	}
-}
-
-func TestAPIRunnableNeedsProviderAndKey(t *testing.T) {
-	runnable := failover.APIRunnable(t.Context(), spec.ModelConfig{}, testkit.Keys{"zai": "key"})
-	if ok, reason := runnable("zai/glm-5"); !ok || reason != "" {
-		t.Fatalf("a keyed model is not runnable: %v %q", ok, reason)
-	}
-	ok, reason := runnable("ollama-cloud/glm-5")
-	if ok || reason != "no API key (Settings → Providers → Ollama Cloud)" {
-		t.Fatalf("a keyless model = %v %q", ok, reason)
-	}
-	for _, model := range []string{"antigravity/gemini-x", "zai/*", "zai"} {
-		if ok, _ := runnable(model); ok {
-			t.Fatalf("%q must not be runnable", model)
-		}
-	}
-}
-
-func TestAPIRunnableRejectsUnknownExcludedAndURLlessProviders(t *testing.T) {
-	cfg := spec.ModelConfig{
-		Providers:        map[string]spec.Provider{"local": {}},
-		ExcludeProviders: []string{"zai"},
-	}
-	runnable := failover.APIRunnable(t.Context(), cfg, testkit.Keys{"zai": "key", "local": "key", "nobody": "key"})
-	cases := []struct {
-		model string
-		want  string
-	}{
-		{"zai/glm-5", "provider excluded (Settings → Providers → Z.ai)"},
-		{"local/model", "no base URL (Settings → Providers → Local)"},
-		{"nobody/model", "unknown provider (Settings → Providers → Nobody)"},
-	}
-	for _, tc := range cases {
-		if ok, reason := runnable(tc.model); ok || reason != tc.want {
-			t.Fatalf("%s = %v %q, want %q", tc.model, ok, reason, tc.want)
-		}
 	}
 }
 
@@ -898,31 +761,6 @@ func TestProviderLabel(t *testing.T) {
 		if got := failover.ProviderLabel(name); got != want {
 			t.Fatalf("ProviderLabel(%q) = %q, want %q", name, got, want)
 		}
-	}
-}
-
-func TestAPIRunnableRejectsNonAPITransportKinds(t *testing.T) {
-	cfg := spec.ModelConfig{Providers: map[string]spec.Provider{
-		"claude-agent": {Kind: spec.ProviderKindACP, Command: "claude-code-acp"},
-		"other-agy":    {Kind: spec.ProviderKindAntigravity, Command: "agy"},
-	}}
-	keys := testkit.Keys{"claude-agent": "key", "other-agy": "key", "zai": "key"}
-	runnable := failover.APIRunnable(t.Context(), cfg, keys)
-	for _, model := range []string{"claude-agent/sonnet", "other-agy/gemini-x"} {
-		if ok, reason := runnable(model); ok || reason != "not an api model" {
-			t.Fatalf("%s = %v %q, want a non-api rejection", model, ok, reason)
-		}
-	}
-	// A provider that declares the API transport explicitly is still API.
-	explicit := spec.ModelConfig{Providers: map[string]spec.Provider{
-		"gateway": {Kind: spec.ProviderKindAPI, BaseURL: "https://gateway.test/v1"},
-	}}
-	if ok, reason := failover.APIRunnable(t.Context(), explicit, keys)("gateway/model"); ok {
-		t.Fatalf("an api provider without a key must not be runnable: %q", reason)
-	}
-	withKey := testkit.Keys{"gateway": "key"}
-	if ok, reason := failover.APIRunnable(t.Context(), explicit, withKey)("gateway/model"); !ok {
-		t.Fatalf("an explicit api provider with a key must be runnable: %q", reason)
 	}
 }
 

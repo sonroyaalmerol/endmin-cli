@@ -127,18 +127,6 @@ func (r *StageRun) Schema(stage StageID) (Schema, error) {
 	return Schema{}, fmt.Errorf("%w: %q", ErrUnknownStage, stage)
 }
 
-func (r *StageRun) OutputPath(stage StageID) (string, error) {
-	schema, err := r.Schema(stage)
-	if err != nil {
-		return "", err
-	}
-	dir, err := r.outputDir(stage)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, schema.File), nil
-}
-
 func (r *StageRun) outputDir(stage StageID) (string, error) {
 	if strings.TrimSpace(r.Dir) == "" {
 		return "", ErrNoDir

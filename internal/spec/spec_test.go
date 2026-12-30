@@ -123,10 +123,11 @@ func TestInjectedFilesMissingOutput(t *testing.T) {
 	if _, err := run.Load(StageResearch); !errors.Is(err, ErrMissingOutput) {
 		t.Fatalf("error = %v, want %v", err, ErrMissingOutput)
 	}
-	path, err := run.OutputPath(StageResearch)
+	dir, err := run.outputDir(StageResearch)
 	if err != nil {
 		t.Fatal(err)
 	}
+	path := filepath.Join(dir, "research.md")
 	if err := files.WriteFile(path, []byte("## Evidence\n\nProse.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -138,45 +139,6 @@ func TestInjectedFilesMissingOutput(t *testing.T) {
 	}
 	if _, err := run.Load(StageResearch); !errors.Is(err, ErrInvalidOutput) {
 		t.Fatalf("missing headings: error = %v, want %v", err, ErrInvalidOutput)
-	}
-}
-
-func TestInputStringGolden(t *testing.T) {
-	in := StageInput{
-		Task: "  rewrite the retry loop  ",
-		Prev: []StageRef{
-			{Stage: StageResearch, Path: "/runs/run-a/01_research/output/research.md"},
-			{Stage: StagePlan, Path: "/runs/run-a/03_plan/output/plan.md"},
-		},
-		Notes:     []string{" add retry tests ", "", "  "},
-		Overrides: "  no commits  ",
-	}
-	want := strings.Join([]string{
-		"Task: rewrite the retry loop",
-		"Previous outputs:",
-		"- research: /runs/run-a/01_research/output/research.md",
-		"- plan: /runs/run-a/03_plan/output/plan.md",
-		"Notes:",
-		"- add retry tests",
-		"Overrides:",
-		"no commits",
-	}, "\n")
-	if got := in.String(); got != want {
-		t.Fatalf("String() mismatch\ngot:  %q\nwant: %q", got, want)
-	}
-	if again := in.String(); again != want {
-		t.Fatalf("String() is not deterministic: %q", again)
-	}
-}
-
-func TestInputStringOmitsEmptySections(t *testing.T) {
-	want := "Task: audit the scheduler"
-	if got := (StageInput{Task: " audit the scheduler "}).String(); got != want {
-		t.Fatalf("String() = %q, want %q", got, want)
-	}
-	in := StageInput{Task: "x", Notes: []string{"  ", ""}, Overrides: " \t\n"}
-	if got := in.String(); got != "Task: x" {
-		t.Fatalf("String() = %q, want %q", got, "Task: x")
 	}
 }
 
@@ -701,10 +663,11 @@ func acceptStage(t *testing.T, run *StageRun, stage StageID, outcome Outcome) st
 
 func TestAdvanceRejectsCorruptStoredOutput(t *testing.T) {
 	run := newRun(t, mainStageGraph())
-	path, err := run.OutputPath(StageResearch)
+	dir, err := run.outputDir(StageResearch)
 	if err != nil {
 		t.Fatal(err)
 	}
+	path := filepath.Join(dir, "research.md")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -779,9 +742,6 @@ func TestRunRejectsUnknownStagesAndMissingDir(t *testing.T) {
 	run := newRun(t, mainStageGraph())
 	if _, err := run.Load(StageID("nope")); !errors.Is(err, ErrUnknownStage) {
 		t.Fatalf("Load error = %v, want %v", err, ErrUnknownStage)
-	}
-	if _, err := run.OutputPath(StageID("nope")); !errors.Is(err, ErrUnknownStage) {
-		t.Fatalf("OutputPath error = %v, want %v", err, ErrUnknownStage)
 	}
 	if _, _, err := run.Accept(StageOutput{Stage: StageID("nope"), Outcome: OutcomeAdvance, Markdown: "x"}); !errors.Is(err, ErrUnknownStage) {
 		t.Fatalf("Accept error = %v, want %v", err, ErrUnknownStage)

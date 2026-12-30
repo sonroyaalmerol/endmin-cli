@@ -72,7 +72,6 @@ func ratio(part, whole int64) float64 {
 
 func (t Tally) CallFailRate() float64  { return ratio(t.FailedCalls, t.Calls) }
 func (t Tally) ToolErrorRate() float64 { return ratio(t.ToolErrors, t.ToolCalls) }
-func (t Tally) ToolDenyRate() float64  { return ratio(t.ToolDenied+t.PolicyBlocks, t.ToolCalls) }
 func (t Tally) CheckPassRate() float64 { return ratio(t.ChecksPassed, t.ChecksPassed+t.ChecksFailed) }
 func (t Tally) LengthStopRate() float64 {
 	return ratio(t.LengthStops, t.Turns)

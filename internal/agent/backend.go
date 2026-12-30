@@ -85,6 +85,19 @@ func (p BackendPolicy) IsAllowed(provider string, kind BackendKind) (bool, strin
 	return true, ""
 }
 
+// allows is IsAllowed for a backend of cfg, which may exclude it too. Every
+// method of a backend asks it, so one that is off cannot list, run, prepare a
+// runtime or execute a worker.
+func (p BackendPolicy) allows(cfg spec.ModelConfig, provider string, kind BackendKind) (bool, string) {
+	if ok, why := p.IsAllowed(provider, kind); !ok {
+		return false, why
+	}
+	if cfg.Excluded(provider) {
+		return false, "provider " + provider + " is excluded"
+	}
+	return true, ""
+}
+
 // CommandRunner runs one command and returns its captured output. It is
 // deliberately narrower than worker.Runner and agycatalog.CommandRunner so
 // either can adapt to it without this package importing them, which would

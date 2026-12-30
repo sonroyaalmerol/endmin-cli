@@ -751,7 +751,7 @@ func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {
 	_, err = e.execute("discover_worker", params)
 	expectError(t, err, "Wait for the user before trying this worker again.")
 
-	if res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: workflow.EndedWithoutHandoffText(workflow.StageName(0)), Source: "extension"}); res.Action != "" {
+	if res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: "The stage ended without a handoff.", Source: "extension"}); res.Action != "" {
 		t.Fatalf("extension input = %+v", res)
 	}
 	_, err = e.execute("discover_worker", params)

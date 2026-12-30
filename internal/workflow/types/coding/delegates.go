@@ -37,13 +37,6 @@ const (
 	ToolCodeDiagnostics     = codegraphtools.CodeDiagnosticsTool
 	ToolCodeRename          = codegraphtools.CodeRenameTool
 
-	ToolGetSymbolsLabel     = codegraphtools.GetSymbolsLabel
-	ToolCodeSymbolsLabel    = codegraphtools.CodeSymbolsLabel
-	ToolCodeDefinitionLabel = codegraphtools.CodeDefinitionLabel
-	ToolCodeCallersLabel    = codegraphtools.CodeCallersLabel
-	ToolCodeCalleesLabel    = codegraphtools.CodeCalleesLabel
-	ToolCodeImpactLabel     = codegraphtools.CodeImpactLabel
-
 	ErrCodeNoStage = codegraphtools.ErrCodeNoStage
 	ErrCodeQuery   = codegraphtools.ErrCodeQuery
 	ErrCodeSymbol  = codegraphtools.ErrCodeSymbol

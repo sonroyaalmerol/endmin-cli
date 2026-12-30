@@ -38,10 +38,6 @@ type Animatable interface {
 	Advance(now time.Time)
 }
 
-type Expandable interface {
-	SetExpanded(bool)
-}
-
 type listCell struct {
 	width   int
 	version uint64
@@ -59,21 +55,6 @@ func NewList() *List {
 	return &List{index: map[string]int{}, memo: map[ListItem]listCell{}, gap: BlockGap}
 }
 
-func (l *List) SetGap(n int) {
-	if n < 0 {
-		n = 0
-	}
-	l.gap = n
-}
-
-func (l *List) Prepend(item ListItem) {
-	if item == nil {
-		return
-	}
-	l.items = append([]ListItem{item}, l.items...)
-	l.rebuildIndex()
-}
-
 func (l *List) Append(item ListItem) {
 	if item == nil {
 		return
@@ -82,22 +63,6 @@ func (l *List) Append(item ListItem) {
 	if id, ok := item.(Identifiable); ok && id.ID() != "" {
 		l.ensureIndex()[id.ID()] = len(l.items) - 1
 	}
-}
-
-func (l *List) Upsert(id string, build func() ListItem) ListItem {
-	if id != "" {
-		if existing, ok := l.Get(id); ok {
-			position := l.index[id]
-			l.dropMemo(existing)
-			item := build()
-			l.items[position] = item
-			l.index[id] = position
-			return item
-		}
-	}
-	item := build()
-	l.Append(item)
-	return item
 }
 
 func (l *List) Get(id string) (ListItem, bool) {
@@ -124,22 +89,6 @@ func (l *List) Last() ListItem {
 		return nil
 	}
 	return l.items[len(l.items)-1]
-}
-
-func (l *List) DropPrefix(n int) []ListItem {
-	if n <= 0 {
-		return nil
-	}
-	if n > len(l.items) {
-		n = len(l.items)
-	}
-	dropped := append([]ListItem(nil), l.items[:n]...)
-	for _, item := range dropped {
-		l.dropMemo(item)
-	}
-	l.items = append([]ListItem(nil), l.items[n:]...)
-	l.rebuildIndex()
-	return dropped
 }
 
 func (l *List) DropRange(start, n int) []ListItem {

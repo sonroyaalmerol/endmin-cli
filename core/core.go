@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/harness"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/history"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/leases"
@@ -40,7 +42,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/home"
-	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -1056,9 +1057,8 @@ var ErrUnknownType = errors.New("workflow: unknown workflow type")
 var builtinTypes = discoverBuiltins()
 
 const (
-	ModeDefault     = "default"
-	ModePlan        = "plan"
-	ModeAcceptEdits = "accept-edits"
+	ModeDefault = "default"
+	ModePlan    = "plan"
 )
 
 var bridgeGuidance = prompt.New("core/bridgeGuidance", `Batch independent reads. When a call comes back as a job still running, end your turn with one short line: its result comes back to you as the next message. Use {{tool "worker_wait"}} only for a job you expect to finish within moments. Ask via {{tool "ask_user"}}. If nobody can answer, proceed on the safest assumption and record it.`)

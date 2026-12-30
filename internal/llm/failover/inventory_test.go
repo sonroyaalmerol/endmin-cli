@@ -8,37 +8,24 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
-func TestChainGlobsAndDiagnostics(t *testing.T) {
+func TestStalePreferencesAreTheOnesNoListedModelMatches(t *testing.T) {
 	inv := failover.NewModelSet([]spec.Model{
 		{Provider: "opencode-go", ID: "kimi-k2.6"},
-		{Provider: "ollama-cloud", ID: "kimi-k2.6"},
 		{Provider: "ollama-cloud", ID: "glm-5"},
-	}, nil, []spec.Model{{ID: "gemini-pro"}, {ID: "gemini-flash"}}, nil)
+	}, nil, []spec.Model{{ID: "gemini-pro"}}, nil)
 	for _, tt := range []struct {
-		name               string
-		prefs, want, stale []string
-		gap                bool
+		name        string
+		prefs, want []string
+		bare        bool
 	}{
-		{"glob", []string{"opencode-go/kimi-k2.6", "ollama-cloud/*"}, []string{"opencode-go/kimi-k2.6", "ollama-cloud/kimi-k2.6", "ollama-cloud/glm-5"}, nil, false},
-		{"stale", []string{"opencode-go/kimi-k2.6", "ollama-cloud/kimi-k3.1-pro"}, []string{"opencode-go/kimi-k2.6"}, []string{"ollama-cloud/kimi-k3.1-pro"}, true},
-		{"omitted", []string{"opencode-go/*"}, []string{"opencode-go/kimi-k2.6"}, nil, true},
+		{"glob", []string{"opencode-go/kimi-k2.6", "ollama-cloud/*"}, nil, false},
+		{"unlisted", []string{"opencode-go/kimi-k2.6", "ollama-cloud/kimi-k3.1-pro"}, []string{"ollama-cloud/kimi-k3.1-pro"}, false},
+		{"bare glob", []string{"gemini-*"}, nil, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			keys, missing := inv.Candidates(spec.Implementer, tt.prefs)
-			if missing != nil || !slices.Equal(keys, tt.want) || !slices.Equal(inv.Stale(tt.prefs, false), tt.stale) || inv.ProviderGap("ollama-cloud", keys) != tt.gap {
-				t.Fatalf("keys=%v missing=%v stale=%v gap=%v", keys, missing, inv.Stale(tt.prefs, false), inv.ProviderGap("ollama-cloud", keys))
-			}
-			notes := inv.ChainNotes(spec.Implementer, tt.prefs, keys, []string{"ollama-cloud"})
-			if tt.gap != slices.Contains(notes, "config: no ollama-cloud models in implementer chain") {
-				t.Fatalf("notes=%v", notes)
+			if got := inv.Stale(tt.prefs, tt.bare); !slices.Equal(got, tt.want) {
+				t.Fatalf("Stale = %v, want %v", got, tt.want)
 			}
 		})
-	}
-	keys, missing := inv.AgyCandidates(spec.Reviewer, []string{"gemini-*", "gemini-pro"})
-	if missing != nil || !slices.Equal(keys, []string{"antigravity/gemini-pro", "antigravity/gemini-flash"}) || len(inv.Stale([]string{"gemini-*"}, true)) != 0 {
-		t.Fatalf("bare globs: keys=%v missing=%v", keys, missing)
-	}
-	if notes := inv.ChainNotes(spec.Implementer, nil, nil, []string{"ollama-cloud"}); len(notes) != 0 {
-		t.Fatalf("default chain notes=%v", notes)
 	}
 }

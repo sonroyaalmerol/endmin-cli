@@ -727,7 +727,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	if discover.IsError || !strings.HasPrefix(discover.Text, fmt.Sprintf("Endmin discover complete. Run ID: %s\nSaved as: %s\n\n", runID, scoutPath)) {
 		t.Fatalf("managed discover = %+v", discover)
 	}
-	if !store.HasWorkerReceipt(e.fake, runID, "discover") || !slices.Equal(store.ResearchInputs(e.fake, runID), []string{scoutPath}) {
+	if !store.HasWorkerReceipt(e.fake, runID, "discover") {
 		t.Fatalf("discover receipt missing")
 	}
 	if prompt := e.lastLLMPrompt(); !strings.Contains(prompt, "Stage contract (follow the worker instructions only; endmin handles approvals and saves your response):\nDISCOVER CONTRACT.") || strings.Contains(prompt, "Implementation handoff") {

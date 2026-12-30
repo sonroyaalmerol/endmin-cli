@@ -98,6 +98,3 @@ func MayUseCLI() bool {
 }
 
 func mode() string { return strings.ToLower(strings.TrimSpace(os.Getenv(ModeEnv))) }
-
-// CLI says whether this Git runs the git program.
-func (g *Git) CLI() bool { return g.cli }

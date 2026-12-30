@@ -196,8 +196,8 @@ func TestExcludeProvidersAllowsExcludedRolesAndDecider(t *testing.T) {
 			t.Fatalf("Excluded(%q) = false", provider)
 		}
 	}
-	if cfg.Excluded("cloudflare") || !cfg.ExcludedKey("cloudflare-workers-ai/@cf/cloudflare/clef-flash") || !cfg.ExcludedKey(spec.AntigravityKey("gemini-x")) || cfg.ExcludedKey("zai/glm-5.4") {
-		t.Fatalf("ExcludedKey returned unexpected results")
+	if cfg.Excluded("cloudflare") || cfg.Excluded("zai") {
+		t.Fatal("a provider that is not listed is excluded")
 	}
 }
 
@@ -498,7 +498,7 @@ func TestPresetLayers(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := cfg.PresetFor("relay", "deepseek-v3")
-	if p.LenientArgs || p.Nudges() != 0 || p.NudgeText("Plan") != "retry Plan" {
+	if p.LenientArgs || p.Nudges() != 0 {
 		t.Fatal(p)
 	}
 	cfg, err = spec.LoadModelConfig(dir, []byte(`{"presets":[{"name":"first","match":["*"]},{"name":"claude","match":["*"]}]}`))
@@ -508,9 +508,6 @@ func TestPresetLayers(t *testing.T) {
 	p = cfg.PresetFor("deepseek", "r1")
 	if len(cfg.Presets) != 2 || p.Name != "first" || p.Nudges() != 0 || cfg.PresetFor("", "").Name != "claude" {
 		t.Fatal(cfg, p)
-	}
-	if got := p.NudgeText("Plan"); got != "The Plan stage is not finished. Continue autonomously; do not wait for the operator. When done, call workflow_handoff with outcome advance, done, or blocked as the stage contract defines." {
-		t.Fatal(got)
 	}
 }
 

@@ -291,57 +291,6 @@ func (s *ConfigService) StoredProviders() ([]string, error) {
 	return out, nil
 }
 
-// SaveACPProvider stores an acp provider: a local agent subprocess that lists
-// and runs models exactly like an api or antigravity provider. It is validated
-// with the same modelconfig rules a workflow-models.json file goes through.
-func (s *ConfigService) SaveACPProvider(name, command string, args, env, models []string) error {
-	if err := s.requireStore(); err != nil {
-		return err
-	}
-	if err := spec.CheckProviderName(name); err != nil {
-		return fmt.Errorf("configops: provider %q: %w", name, err)
-	}
-	provider := spec.Provider{
-		Kind:    spec.ProviderKindACP,
-		Command: strings.TrimSpace(command),
-		Args:    cleanList(args),
-		Env:     cleanList(env),
-		Models:  cleanList(models),
-	}
-	if provider.Command == "" {
-		return fmt.Errorf("configops: provider %q: the acp command must not be empty", name)
-	}
-	return s.saveProvider(name, provider)
-}
-
-// DeleteProvider removes a configured provider from the model config. Builtin
-// providers cannot be deleted, but deleting a configured provider that shadows
-// a builtin restores the builtin definition.
-func (s *ConfigService) DeleteProvider(name string) error {
-	if err := s.requireStore(); err != nil {
-		return err
-	}
-	if strings.TrimSpace(name) == "" {
-		return fmt.Errorf("configops: the provider name must not be empty")
-	}
-	top, err := s.providerDoc()
-	if err != nil {
-		return err
-	}
-	providers, err := decodeProviders(top["providers"])
-	if err != nil {
-		return err
-	}
-	if _, ok := providers[name]; !ok {
-		return fmt.Errorf("configops: unknown configured provider %q", name)
-	}
-	delete(providers, name)
-	if err := setValue(top, "providers", providers); err != nil {
-		return err
-	}
-	return s.saveDoc(top)
-}
-
 // providerDoc loads the stored model config as a mutable JSON object so a
 // provider edit leaves every other key untouched.
 func (s *ConfigService) providerDoc() (map[string]json.RawMessage, error) {
@@ -387,31 +336,6 @@ func (s *ConfigService) saveProvider(name string, provider spec.Provider) error 
 		return err
 	}
 	return s.saveDoc(top)
-}
-
-func (s *ConfigService) requireStore() error {
-	if s.Store == nil {
-		return fmt.Errorf(errStoreRequired)
-	}
-	return nil
-}
-
-func cleanList(values []string) []string {
-	if len(values) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(values))
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			continue
-		}
-		out = append(out, value)
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }
 
 func (s *ConfigService) knownProvider(name string) bool {

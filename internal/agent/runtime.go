@@ -820,27 +820,19 @@ func (r *Runtime) scratchTarget(session *Session, raw string) (string, bool, err
 
 func (s *Session) withinWorkspace(path string) bool {
 	resolved, err := fspath.ResolveExisting(path)
-	if err != nil {
-		return false
-	}
-	for i := -1; i < len(s.addDirs); i++ {
-		root := s.cwd
-		if i >= 0 {
-			root = s.addDirs[i]
-		}
-		rootAbsolute, err := filepath.Abs(root)
+	return err == nil && s.holds(resolved)
+}
+
+// holds says whether a resolved path is in a directory of the session.
+func (s *Session) holds(resolved string) bool {
+	return slices.ContainsFunc(append([]string{s.cwd}, s.addDirs...), func(root string) bool {
+		root, err := filepath.Abs(root)
 		if err != nil {
-			continue
+			return false
 		}
-		rootResolved, err := fspath.ResolveExisting(rootAbsolute)
-		if err != nil {
-			continue
-		}
-		if fspath.Within(rootResolved, resolved) {
-			return true
-		}
-	}
-	return false
+		root, err = fspath.ResolveExisting(root)
+		return err == nil && fspath.Within(root, resolved)
+	})
 }
 
 func (s *Session) resolvePath(path string) (string, error) {
@@ -858,22 +850,8 @@ func (s *Session) resolvePath(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for i := -1; i < len(s.addDirs); i++ {
-		root := s.cwd
-		if i >= 0 {
-			root = s.addDirs[i]
-		}
-		rootAbsolute, err := filepath.Abs(root)
-		if err != nil {
-			continue
-		}
-		rootResolved, err := fspath.ResolveExisting(rootAbsolute)
-		if err != nil {
-			continue
-		}
-		if fspath.Within(rootResolved, resolved) {
-			return resolved, nil
-		}
+	if s.holds(resolved) {
+		return resolved, nil
 	}
 	return "", fmt.Errorf("%w: %s", ErrPathDenied, path)
 }

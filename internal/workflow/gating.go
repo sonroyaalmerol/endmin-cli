@@ -17,7 +17,6 @@ import (
 var (
 	runFilePattern       = regexp.MustCompile(`^(?:\d\d_[a-z0-9_-]+/output/[^/]+\.md|task\.md|overrides\.md|earlier-run\.md|fast-stop\.md|recovery-\d+\.md)$`)
 	implementFilePattern = regexp.MustCompile(`^implement(?:-[0-9a-f-]{36})?\.md$`)
-	scoutFilePattern     = regexp.MustCompile(`^scout(?:-[0-9a-f-]{36})?\.md$`)
 )
 
 // researching says whether the stage is coding's Research, which reads more
@@ -345,21 +344,13 @@ func (s Store) HasWorkerReceipt(sess EntryReader, id, stage string) bool {
 	return HasWorkerReceipt(sess, id, stage)
 }
 
-func (s Store) ResearchInputs(sess EntryReader, id string) []string {
-	return s.workerInputs(sess, id, StageResearch, spec.StageDiscover, scoutFilePattern)
-}
-
 func (s Store) ReviewInputs(sess EntryReader, id string) []string {
-	return s.workerInputs(sess, id, StageExecute, spec.StageImplement, implementFilePattern)
-}
-
-func (s Store) workerInputs(sess EntryReader, id string, stage int, role spec.StageID, pattern *regexp.Regexp) []string {
-	output := s.StageOutput(id, stage)
+	output := s.StageOutput(id, StageExecute)
 	seen := make(map[string]bool)
 	out := []string{}
-	for _, p := range workerArtifacts(sess, id, string(role)) {
+	for _, p := range workerArtifacts(sess, id, string(spec.StageImplement)) {
 		file := filepath.Base(p)
-		if !pattern.MatchString(file) || p != filepath.Join(output, file) || seen[p] {
+		if !implementFilePattern.MatchString(file) || p != filepath.Join(output, file) || seen[p] {
 			continue
 		}
 		seen[p] = true

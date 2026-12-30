@@ -510,10 +510,6 @@ func (h *Host) AvailableModels(ctx context.Context) ([]HostModel, error) {
 	return out, nil
 }
 
-func (h *Host) SetModelID(model string) bool {
-	return h.SetModel(spec.ModelRef{Provider: spec.DriverProvider, ID: model})
-}
-
 func (h *Host) SetEffortLevel(level string) {
 	h.SetThinking(level)
 }

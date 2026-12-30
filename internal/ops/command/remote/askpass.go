@@ -7,9 +7,6 @@ import (
 )
 
 const (
-	// AskpassSubcommand is the endmin subcommand ssh runs as its askpass
-	// program.
-	AskpassSubcommand = "askpass"
 	// AskpassEnv carries the password from the executor to the askpass
 	// program through ssh's environment, never its arguments.
 	AskpassEnv = "ENDMIN_ASKPASS"

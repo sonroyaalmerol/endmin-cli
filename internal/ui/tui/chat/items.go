@@ -9,6 +9,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	stylepkg "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui/style"
 )
@@ -102,14 +103,6 @@ type streamItem struct {
 
 func (s *streamItem) Text() string { return s.text }
 func (s *streamItem) Shown() int   { return s.shown }
-
-func (s *streamItem) SetShown(shown int) {
-	if s.shown == shown {
-		return
-	}
-	s.shown = shown
-	s.Bump()
-}
 
 func (s *streamItem) Append(text string) {
 	if text == "" {
@@ -350,11 +343,9 @@ func (i *NoticeItem) body(width int) string {
 }
 
 const (
-	IndentCols        = 2
 	BlockGap          = 1
 	DefaultHeight     = 24
 	LiveMinRows       = 3
 	EditorMaxRows     = 10
-	CompleterMaxRows  = 8
 	EditorPromptWidth = 2
 )

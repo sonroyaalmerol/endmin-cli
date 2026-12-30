@@ -1,7 +1,6 @@
 package spec
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -119,12 +118,6 @@ type ProviderCompat struct {
 // false in a tri-state provider field.
 func BoolPtr(value bool) *bool {
 	return &value
-}
-
-// SupportsJSONSchema reports whether the provider honours a JSON-schema
-// response format.
-func (p Provider) SupportsJSONSchema() bool {
-	return p.JSONSchema != nil && *p.JSONSchema
 }
 
 // SupportsTools reports whether the provider accepts a tool list.
@@ -464,7 +457,6 @@ const (
 	maxPresetNudges    = 5
 	presetLineBytes    = 1000
 	presetKickoffBytes = 4096
-	defaultNudgeFmt    = "The {stage} stage is not finished. Continue autonomously; do not wait for the operator. When done, call workflow_handoff with outcome advance, done, or blocked as the stage contract defines."
 	strictNudge        = "The {stage} stage is not finished and no handoff was saved. Do not reply with text only: call the next tool now, and finish by calling workflow_handoff with outcome advance, done, or blocked."
 )
 
@@ -556,9 +548,6 @@ func (p Preset) Nudges() int {
 		return *p.MaxNudges
 	}
 	return 0
-}
-func (p Preset) NudgeText(stage string) string {
-	return strings.ReplaceAll(cmp.Or(p.Nudge, defaultNudgeFmt), "{stage}", stage)
 }
 
 var intentVerbRE = regexp.MustCompile(`^[a-z][a-z-]{1,30}$`)

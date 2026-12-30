@@ -122,18 +122,7 @@ func (b *acpBackend) WireModel(id string) string {
 // command is the agent executable this backend runs.
 func (b *acpBackend) command() string { return strings.TrimSpace(b.provider.Command) }
 
-// allowed applies the run policy and the config exclusion list. It is the one
-// gate every method consults, so a disabled or excluded provider cannot list,
-// run, prepare a runtime or execute a worker.
-func (b *acpBackend) allowed() (bool, string) {
-	if ok, why := b.policy.IsAllowed(b.name, KindACP); !ok {
-		return false, why
-	}
-	if b.cfg.Excluded(b.name) {
-		return false, "provider " + b.name + " is excluded"
-	}
-	return true, ""
-}
+func (b *acpBackend) allowed() (bool, string) { return b.policy.allows(b.cfg, b.name, b.Kind()) }
 
 // lookup answers whether the agent command can be found, using the injected
 // lookPath when there is one. An injected starter makes the lookup unnecessary

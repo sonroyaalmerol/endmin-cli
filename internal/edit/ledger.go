@@ -22,13 +22,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 )
 
 const (
@@ -122,20 +120,6 @@ func (l *Ledger) Knows(path string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return len(l.files[path]) != 0
-}
-
-// NoteFile is Note with the file as it is on disk.
-func (l *Ledger) NoteFile(path string) {
-	if l == nil {
-		return
-	}
-	info, err := os.Stat(path)
-	if err != nil || info.Size() > MaxVersionBytes {
-		return
-	}
-	if data, err := os.ReadFile(path); err == nil {
-		l.Note(path, borrow.View(data))
-	}
 }
 
 func lf(text string) string { return strings.ReplaceAll(text, "\r\n", "\n") }

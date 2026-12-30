@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/jsonrpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph/lsp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph/lsp/fake"
@@ -289,7 +290,7 @@ func TestAServerErrorIsNotUnavailability(t *testing.T) {
 	served.Errors = map[string]string{"textDocument/rename": "cannot rename a builtin"}
 	asked, _ := service(t, served, lsp.Config{})
 	_, err := asked.Rename(t.Context(), command, at, "New")
-	var refused *lsp.ResponseError
+	var refused *jsonrpc.Error
 	if !errors.As(err, &refused) || errors.Is(err, lsp.ErrUnavailable) {
 		t.Fatalf("Rename = %v, want the server's refusal", err)
 	}

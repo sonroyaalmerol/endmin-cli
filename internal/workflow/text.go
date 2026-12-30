@@ -3,8 +3,9 @@ package workflow
 import (
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 const (
@@ -45,15 +46,12 @@ const (
 	ErrImplementWorkerStage  = "The implementation worker runs only in Execute."
 	ErrExecuteDirectWrite    = "In Execute you orchestrate: send code changes to implement_worker with precise instructions, then verify. You may write only the run's notes such as execution.md."
 	ErrPreExecuteToolBlocked = "That tool is not available before Execute"
-	ErrRunUnderWay           = "A run is under way: finish or close it before you start another"
 
 	StatusStageFmt       = "Endmin %s: %s"
 	StatusPausedAfterFmt = "Endmin %s: paused after %s"
 	StatusCompleteFmt    = "Endmin %s: complete"
 	StatusEscalatedFmt   = "Endmin %s: needs operator guidance"
 	StatusClosedFmt      = "Endmin %s: closed; chat freely"
-
-	EndedWithoutHandoffFmt = "Endmin %s ended without a handoff. Your next message continues it."
 
 	NotifyTurnInterrupted       = "The autonomous workflow stopped because the turn was interrupted. Your next message continues it."
 	NotifyHaltWithoutHandoffFmt = "No handoff was accepted for %s. The stage is paused. Your next message continues it."
@@ -111,10 +109,6 @@ func RepairText(stage StageSpec, path string) string {
 		strings.Join(schema.Headings, ", "),
 		strings.Join(schema.OutcomeEnum(), ", "),
 	)
-}
-
-func EndedWithoutHandoffText(label string) string {
-	return fmt.Sprintf(EndedWithoutHandoffFmt, label)
 }
 
 const (

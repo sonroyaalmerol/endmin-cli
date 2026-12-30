@@ -688,12 +688,3 @@ func Normalize(key, raw string) (string, error) {
 	}
 	return value, nil
 }
-
-// DefaultValue is the value key has when nothing sets it.
-func DefaultValue(key string) (string, error) {
-	def, ok := Lookup(key)
-	if !ok {
-		return "", fmt.Errorf("settings: unknown key %q", key)
-	}
-	return normalizeDefault(def)
-}

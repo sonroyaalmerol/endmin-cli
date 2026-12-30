@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
@@ -27,7 +29,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
-	"go.opentelemetry.io/otel/trace"
 )
 
 type Run struct {
@@ -698,14 +699,6 @@ func WithExtension(ext Extension) Option {
 	}
 }
 
-func WithPermissionTimeout(timeout time.Duration) Option {
-	return func(o *options) {
-		if timeout > 0 {
-			o.permissionTimeout = timeout
-		}
-	}
-}
-
 func WithCancelGrace(grace time.Duration) Option {
 	return func(o *options) {
 		if grace > 0 {
@@ -777,14 +770,6 @@ func WithTidyTemp(tidy func(now time.Time) error) Option {
 
 func WithRunner(runner adapter.Runner) Option {
 	return func(o *options) { o.runner = runner }
-}
-
-// WithModelInput adds middleware for everything the models of every run read.
-// It sees text after secrets were taken out.
-func WithModelInput(stages ...modelio.Middleware) Option {
-	return func(o *options) {
-		o.toModel = append(o.toModel, stages...)
-	}
 }
 
 func WithDoer(doer llm.Doer) Option {

@@ -80,13 +80,6 @@ func New(c *Common) *Chat {
 	return &Chat{l: NewList(), common: c, md: NewMarkdown(*c.Styles), gap: BlockGap, blocks: map[ListItem]cachedBlock{}}
 }
 
-func (c *Chat) SetGap(n int) {
-	if n < 0 {
-		n = 0
-	}
-	c.gap = n
-}
-
 func (c *Chat) Empty() bool {
 	return c.l.Len() == 0
 }

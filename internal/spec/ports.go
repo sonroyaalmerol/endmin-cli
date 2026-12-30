@@ -3,11 +3,12 @@ package spec
 import (
 	"context"
 	"encoding/json"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 const (
@@ -298,33 +299,6 @@ func (m ModelInfo) EstimateCostBreakdown(prompt, completion, cacheRead, cacheWri
 
 type ModelInfoer interface {
 	Info(provider, id string) (ModelInfo, bool)
-}
-
-type ClassifierQuestion struct {
-	Type         string `json:"type"`
-	Instructions string `json:"instructions"`
-	Criteria     any    `json:"criteria"`
-}
-
-type ClassifyRequest struct {
-	Model     ModelRef                      `json:"model"`
-	State     map[string]any                `json:"state"`
-	Questions map[string]ClassifierQuestion `json:"questions"`
-}
-
-type ClassifierAnswer struct {
-	Type          string             `json:"type"`
-	Choice        string             `json:"choice,omitempty"`
-	Probabilities map[string]float64 `json:"probabilities,omitempty"`
-	Confidence    float64            `json:"confidence,omitempty"`
-	Probability   float64            `json:"probability,omitempty"`
-	Score         float64            `json:"score,omitempty"`
-}
-
-type ClassifyResult struct {
-	Answers      map[string]ClassifierAnswer `json:"answers"`
-	StopReason   string                      `json:"stopReason"`
-	ErrorMessage string                      `json:"errorMessage,omitempty"`
 }
 
 type Tools interface {

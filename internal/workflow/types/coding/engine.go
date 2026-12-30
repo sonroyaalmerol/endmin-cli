@@ -710,9 +710,7 @@ func commandSpecs() []adapter.CommandSpec {
 }
 
 const (
-	EventScopeDrift   = scope.EventScopeDrift
-	ScopeDriftSteered = scope.DriftSteered
-	ScopeDriftRevised = scope.DriftRevised
+	EventScopeDrift = scope.EventScopeDrift
 )
 
 type ScopeDriftData = scope.ScopeDriftData

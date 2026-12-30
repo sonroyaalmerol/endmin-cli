@@ -37,8 +37,6 @@ const (
 	WorkerReceiptType = "workflow-worker-receipt"
 	HandoffRepairType = "workflow-handoff-repair"
 
-	HandoffBytes = 16384
-
 	StageResearch = 0
 	StagePlan     = 2
 	StageExecute  = 3
@@ -146,8 +144,6 @@ type Block struct {
 }
 
 func ValidStage(stage int) bool { return Coding.Valid(stage) }
-
-func StageIndex(name string) (int, bool) { return Coding.Index(name) }
 
 func ValidRunID(id string) bool {
 	return runIDPattern.MatchString(id)

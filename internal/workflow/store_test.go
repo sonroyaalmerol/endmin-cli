@@ -419,7 +419,7 @@ func TestResolveInputExpandsHome(t *testing.T) {
 	}
 }
 
-func TestGuardrails_ReceiptsAndResearchInputs(t *testing.T) {
+func TestGuardrails_ReceiptsAndReviewInputs(t *testing.T) {
 	agentDir := t.TempDir()
 	store := newStore(t, agentDir)
 	fake := testkit.NewFakePorts(agentDir, t.TempDir())
@@ -444,29 +444,29 @@ func TestGuardrails_ReceiptsAndResearchInputs(t *testing.T) {
 		t.Fatal("expected other runId receipt to be false")
 	}
 
-	researchOut := store.StageOutput(id, StageResearch)
-	firstPass := filepath.Join(researchOut, "scout.md")
-	secondPass := filepath.Join(researchOut, "scout-11111111-2222-4333-8444-555555555555.md")
+	executeOut := store.StageOutput(id, StageExecute)
+	firstPass := filepath.Join(executeOut, "implement.md")
+	secondPass := filepath.Join(executeOut, "implement-11111111-2222-4333-8444-555555555555.md")
 	for _, artifact := range []string{
 		firstPass,
 		secondPass,
 		firstPass,
 		filepath.Join(agentDir, "unrelated.md"),
-		filepath.Join(agentDir, "scout.md"),
-		filepath.Join(researchOut, "sub", "scout.md"),
-		filepath.Join(researchOut, "scout-bad.md"),
+		filepath.Join(agentDir, "implement.md"),
+		filepath.Join(executeOut, "sub", "implement.md"),
+		filepath.Join(executeOut, "implement-bad.md"),
 	} {
 		fake.AppendEntry(WorkerReceiptType, map[string]any{
 			"runId":    id,
-			"stage":    "discover",
+			"stage":    "implement",
 			"artifact": artifact,
 			"model":    "glm",
 		})
 	}
-	got := store.ResearchInputs(fake, id)
+	got := store.ReviewInputs(fake, id)
 	want := []string{firstPass, secondPass}
 	if !slices.Equal(got, want) {
-		t.Fatalf("ResearchInputs = %v, want %v", got, want)
+		t.Fatalf("ReviewInputs = %v, want %v", got, want)
 	}
 }
 
@@ -536,16 +536,10 @@ func TestCreateRunAndNotes(t *testing.T) {
 	if _, err := store.CopyRecovery(id, 1, priorFile); err != nil {
 		t.Fatal(err)
 	}
-	recs, err := store.RecoveryPaths(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantRecs := []string{
-		filepath.Join(root, "recovery-1.md"),
-		filepath.Join(root, "recovery-2.md"),
-	}
-	if !slices.Equal(recs, wantRecs) {
-		t.Fatalf("RecoveryPaths = %v, want %v", recs, wantRecs)
+	for _, name := range []string{"recovery-1.md", "recovery-2.md"} {
+		if copied, err := store.ReadFile(filepath.Join(root, name)); err != nil || len(copied) == 0 {
+			t.Fatalf("%s = %q, %v", name, copied, err)
+		}
 	}
 }
 
@@ -1091,9 +1085,6 @@ func TestARunSavedInDesignGoesOnInPlan(t *testing.T) {
 	marker, ok := MarkerOf([]json.RawMessage{json.RawMessage(`{"id":"` + standingRun + `","stage":1}`)})
 	if !ok || marker.Stage != StagePlan {
 		t.Fatalf("marker = %+v %t, want Plan", marker, ok)
-	}
-	if stage, ok := StageIndex("design"); !ok || stage != StagePlan {
-		t.Fatalf("StageIndex(design) = %d %t, want Plan", stage, ok)
 	}
 }
 

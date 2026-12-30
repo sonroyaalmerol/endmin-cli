@@ -7,6 +7,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
 	stylepkg "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui/style"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
@@ -338,16 +339,8 @@ func (s *Selector) Items() []view.Option {
 	return append([]view.Option(nil), s.items...)
 }
 
-func (s *Selector) Visible() []view.Option {
-	return append([]view.Option(nil), s.visible...)
-}
-
 func (s *Selector) Cursor() int {
 	return s.cursor
-}
-
-func (s *Selector) SetCursor(cursor int) {
-	s.cursor = cursor
 }
 
 func (s *Selector) SetItems(items []view.Option) {

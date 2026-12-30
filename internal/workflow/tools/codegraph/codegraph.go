@@ -55,8 +55,6 @@ const (
 	ErrCodeImpact       = "code_impact needs files, symbols or diff=true."
 	ErrCodeDiff         = "Could not read the pending diff from the run working directory."
 	ErrCodeMissing      = "No declaration matches that symbol."
-	ErrCodeSymbolsQuery = "A code graph lookup needs a nonempty query or symbol."
-	ErrCodeImpactTarget = "code_impact needs files or symbols."
 	ErrCodeDependency   = "code_dependency needs the name of a package."
 	ErrGetSymbolsPath   = "get_symbols needs a nonempty file or directory path."
 	ErrGetSymbolsEscape = "get_symbols only reads paths inside the workspace."

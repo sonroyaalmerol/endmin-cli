@@ -210,11 +210,6 @@ func (j *Journal) AppendBlock(raw json.RawMessage) error {
 	return j.append(blockRecord{Type: recordBlock, T: at, Block: raw}, at)
 }
 
-func (j *Journal) AppendCheckpoint(raw json.RawMessage) error {
-	at := j.now().UTC()
-	return j.append(checkpointRecord{Type: recordCheckpoint, T: at, Checkpoint: raw}, at)
-}
-
 func (j *Journal) TurnStart() error {
 	at := j.now().UTC()
 	return j.append(turnRecord{Type: recordTurn, T: at, State: turnStart}, at)

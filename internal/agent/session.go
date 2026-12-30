@@ -281,12 +281,6 @@ func (s *Session) ConfigOptions() []acp.ConfigOption {
 	return append([]acp.ConfigOption(nil), s.configs...)
 }
 
-func (s *Session) LastStopReason() acp.StopReason {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.lastStop
-}
-
 // CompactionGen is the number of history compactions this session's agent has
 // performed. A zero value means the backend cannot report compactions (agy and
 // ACP backends do not expose their history), so callers treat 0 as unknown and

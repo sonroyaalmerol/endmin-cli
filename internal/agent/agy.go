@@ -521,17 +521,8 @@ func (b *antigravityBackend) command() string {
 	return defaultAgyCommand
 }
 
-// allowed applies the run policy and the config exclusion list. It is the one
-// gate every method consults, so a disabled or excluded provider cannot list,
-// run, prepare a runtime or execute a worker.
 func (b *antigravityBackend) allowed() (bool, string) {
-	if ok, why := b.policy.IsAllowed(b.name, KindAntigravity); !ok {
-		return false, why
-	}
-	if b.cfg.Excluded(b.name) {
-		return false, "provider " + b.name + " is excluded"
-	}
-	return true, ""
+	return b.policy.allows(b.cfg, b.name, b.Kind())
 }
 
 // lookup answers whether the agy binary can be found, using the injected

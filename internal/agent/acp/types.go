@@ -122,10 +122,6 @@ type InitializeResult struct {
 	AuthMethods       []AuthMethod      `json:"authMethods"`
 }
 
-type AuthenticateParams struct {
-	MethodID string `json:"methodId"`
-}
-
 type EnvVar struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
@@ -581,10 +577,6 @@ func (u SessionUpdate) AgentMessageChunk() (MessageChunk, bool) {
 
 func (u SessionUpdate) AgentThoughtChunk() (MessageChunk, bool) {
 	return decodeWhen[MessageChunk](u, UpdateAgentThoughtChunk)
-}
-
-func (u SessionUpdate) UserMessageChunk() (MessageChunk, bool) {
-	return decodeWhen[MessageChunk](u, UpdateUserMessageChunk)
 }
 
 func (u SessionUpdate) ToolCallStarted() (ToolCall, bool) {

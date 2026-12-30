@@ -114,10 +114,6 @@ func (a *Agent) Initialize(ctx context.Context, params InitializeParams) (Initia
 	return result, nil
 }
 
-func (a *Agent) Authenticate(ctx context.Context, methodID string) error {
-	return a.conn.Call(ctx, MethodAuthenticate, AuthenticateParams{MethodID: methodID}, nil)
-}
-
 func (a *Agent) NewSession(ctx context.Context, params NewSessionParams) (NewSessionResult, error) {
 	if params.McpServers == nil {
 		params.McpServers = []McpServer{}

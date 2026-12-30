@@ -492,12 +492,6 @@ func TestIntentCorpus(t *testing.T) {
 	}
 }
 
-func TestHandoffByteCap(t *testing.T) {
-	if HandoffBytes != 16384 {
-		t.Fatalf("HandoffBytes = %d, want 16384", HandoffBytes)
-	}
-}
-
 func TestGuardrails_IsQuestion(t *testing.T) {
 	for _, input := range []string{"how would you refactor the backup scheduler?", "  is this done?  ", "\nreally?\n", "?", "how would you refactor the backup scheduler", "what do i need to run for you to have libraries", "considering our current architecture is there still a point in using a good model", "can you explain how the router works?", "how does the decider pick a stage", "what does NeverStarts do"} {
 		if !IsQuestion(input) {

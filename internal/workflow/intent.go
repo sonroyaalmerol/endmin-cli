@@ -86,8 +86,6 @@ func isQuestion(text string) bool {
 	return !imperativeTailRe().MatchString(text)
 }
 
-func IsSteer(input string) bool { return isSteer(normalize(input)) }
-
 func isSteer(text string) bool {
 	if steerRe().MatchString(text) {
 		return true
@@ -135,10 +133,6 @@ func isGitClause(clause string) bool {
 		return isGitClause(rest[len(conj):])
 	}
 	return false
-}
-
-func IsWorkflowControl(input string) bool {
-	return findAt(controlRe(), normalize(input)) != nil
 }
 
 func NeverStarts(input string) bool {

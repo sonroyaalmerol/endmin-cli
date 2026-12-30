@@ -242,14 +242,6 @@ type RunInfo struct {
 	Languages []string `json:"languages,omitempty"`
 }
 
-// PrimaryLanguage is the language with the most files in the workspace.
-func (r RunInfo) PrimaryLanguage() string {
-	if len(r.Languages) == 0 {
-		return ""
-	}
-	return r.Languages[0]
-}
-
 // CacheTransition is one change in prompt cache state.
 type CacheTransition struct {
 	Provider         string `json:"provider,omitempty"`

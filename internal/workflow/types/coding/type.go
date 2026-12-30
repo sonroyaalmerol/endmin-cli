@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"io/fs"
 	"sync"
-	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
@@ -72,9 +71,6 @@ const (
 	DeliverAsSteer    = "steer"
 	StopReasonError   = engine.StopReasonError
 	StopReasonAborted = engine.StopReasonAborted
-
-	gitProbeTimeout = 2500 * time.Millisecond
-	gitProbeBuffer  = 4096
 )
 
 const (
@@ -107,16 +103,12 @@ type ImplementInput = implement.ImplementInput
 var ImplementerPrompt = implement.ImplementerPrompt
 
 const (
-	FinishedText = "finished"
-
 	NoMatchingPaths  = discovery.NoMatchingPaths
 	NoMatchingLines  = discovery.NoMatchingLines
 	ScoutMoreMatches = discovery.ScoutMoreMatches
 	ScoutReadMoreFmt = discovery.ScoutReadMoreFmt
 	NoLinesInRange   = discovery.NoLinesInRange
 
-	ErrCodeSymbolsQuery = codegraphtools.ErrCodeSymbolsQuery
-	ErrCodeImpactTarget = codegraphtools.ErrCodeImpactTarget
 	ErrGetSymbolsPath   = codegraphtools.ErrGetSymbolsPath
 	ErrGetSymbolsEscape = codegraphtools.ErrGetSymbolsEscape
 	ErrGetSymbolsFile   = codegraphtools.ErrGetSymbolsFile

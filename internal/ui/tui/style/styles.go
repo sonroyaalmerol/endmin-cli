@@ -30,8 +30,6 @@ const (
 	HexUserMessageBg = "#2c2a22"
 	HexSelectedBg    = "#3b3520"
 	HexToolPendingBg = "#2a2925"
-	HexToolSuccessBg = "#1f3326"
-	HexToolErrorBg   = "#4a2420"
 
 	HexThinkingOff     = "#6c6a63"
 	HexThinkingMinimal = "#7d7864"
@@ -289,25 +287,6 @@ func NewStyles() Styles {
 			RemovedBg: bg(HexDiffRemovedBg),
 			LineNo:    fg(HexDim),
 		},
-	}
-}
-
-func (s Styles) ThinkingFor(level string) lipgloss.Style {
-	switch level {
-	case "minimal":
-		return s.Chat.Thinking[1]
-	case "low":
-		return s.Chat.Thinking[2]
-	case "medium":
-		return s.Chat.Thinking[3]
-	case "high":
-		return s.Chat.Thinking[4]
-	case "xhigh":
-		return s.Chat.Thinking[5]
-	case "max":
-		return s.Chat.Thinking[6]
-	default:
-		return s.Chat.Thinking[0]
 	}
 }
 

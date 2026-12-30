@@ -36,8 +36,6 @@ const (
 	// what it needs and no backend cuts a long prompt.
 	reviewDiffNote    = "review-diff.patch"
 	reviewHandoffNote = "review-handoff.md"
-	reviewMaxBuffer   = 8 * 1024 * 1024
-	diagnosticBytes   = 1024
 	unmanagedNote     = "02_implement"
 	findingsName      = "findings"
 )

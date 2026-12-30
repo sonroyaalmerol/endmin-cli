@@ -631,20 +631,6 @@ func (s Store) CopyRecovery(id string, num int, srcPath string) (string, error) 
 
 func recoveryNote(num int) string { return fmt.Sprintf("recovery-%d.md", num) }
 
-func (s Store) RecoveryPaths(id string) ([]string, error) {
-	notes, err := s.stageNotes(id)
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, p := range notes {
-		if strings.HasPrefix(filepath.Base(p), "recovery-") {
-			out = append(out, p)
-		}
-	}
-	return out, nil
-}
-
 func (s Store) stageNotes(id string) ([]string, error) {
 	root := s.RunDir(id)
 	entries, err := s.ReadDir(root)

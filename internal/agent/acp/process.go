@@ -267,12 +267,6 @@ func (p *Process) Kill() error {
 	return child.Kill(p.command)
 }
 
-func (p *Process) ExitErr() error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.waitErr
-}
-
 func ExecStarter(ctx context.Context, cfg Config, args []string) (io.ReadCloser, io.WriteCloser, Command, error) {
 	cmd := exec.CommandContext(ctx, cfg.Path, args...)
 	process.PrepareCmd(cmd)

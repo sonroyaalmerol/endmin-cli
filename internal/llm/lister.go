@@ -76,15 +76,6 @@ func NewProviderLister() *ProviderLister {
 	}
 }
 
-func (l *ProviderLister) Invalidate() {
-	if l == nil {
-		return
-	}
-	l.mu.Lock()
-	l.cache = map[string]listingEntry{}
-	l.mu.Unlock()
-}
-
 func (l *ProviderLister) Models(ctx context.Context, doer Doer, cfg spec.ModelConfig, keys KeySource) []ProviderListing {
 	if l == nil || ctx == nil {
 		return nil

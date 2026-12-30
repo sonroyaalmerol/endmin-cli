@@ -59,31 +59,6 @@ func TestRenderItemInvalidatesOnBump(t *testing.T) {
 	}
 }
 
-func TestDropPrefixEvictsMemo(t *testing.T) {
-	l := NewList()
-	item := newProbe("a", "one")
-	l.Append(item)
-	l.RenderItem(80, item)
-	if len(l.memo) != 1 {
-		t.Fatalf("memo = %d, want 1", len(l.memo))
-	}
-	dropped := l.DropPrefix(1)
-	if len(dropped) != 1 || dropped[0] != item {
-		t.Fatalf("dropped = %v", dropped)
-	}
-	if len(l.memo) != 0 {
-		t.Fatalf("memo = %d, want 0", len(l.memo))
-	}
-	l.Append(item)
-	l.RenderItem(80, item)
-	if item.renders != 2 {
-		t.Fatalf("renders = %d, want 2", item.renders)
-	}
-	if got, ok := l.Get("a"); !ok || got != item {
-		t.Fatalf("get = %v, %v", got, ok)
-	}
-}
-
 func TestDropRangeClampsTheBounds(t *testing.T) {
 	l := NewList()
 	first := newProbe("a", "one")
@@ -105,28 +80,6 @@ func TestDropRangeClampsTheBounds(t *testing.T) {
 		t.Fatalf("dropped = %v, want the clamped tail", dropped)
 	}
 	if l.Len() != 0 {
-		t.Fatalf("len = %d", l.Len())
-	}
-}
-
-func TestUpsertReplacesInPlace(t *testing.T) {
-	l := NewList()
-	first := newProbe("a", "one")
-	second := newProbe("b", "two")
-	l.Append(first)
-	l.Append(second)
-	replacement := newProbe("a", "three")
-	got := l.Upsert("a", func() ListItem { return replacement })
-	if got != replacement {
-		t.Fatalf("upsert returned %v", got)
-	}
-	items := l.Items()
-	if len(items) != 2 || items[0] != replacement || items[1] != second {
-		t.Fatalf("items = %v", items)
-	}
-	fresh := newProbe("c", "four")
-	l.Upsert("c", func() ListItem { return fresh })
-	if l.Len() != 3 || l.Last() != fresh {
 		t.Fatalf("len = %d", l.Len())
 	}
 }

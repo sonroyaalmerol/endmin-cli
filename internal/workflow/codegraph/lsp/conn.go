@@ -23,9 +23,6 @@ const (
 
 var errClosed = errors.New("lsp: the connection is closed")
 
-// ResponseError is a server's refusal.
-type ResponseError = jsonrpc.Error
-
 type conn struct {
 	*jsonrpc.Conn
 	transport io.Closer

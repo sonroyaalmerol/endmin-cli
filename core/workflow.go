@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/away"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/guide"
@@ -60,7 +62,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
-	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -70,7 +71,6 @@ const (
 	defaultTimeout   = 30 * time.Second
 
 	BridgeServerURL  = policy.BridgeServerURL
-	BridgeSocketArg  = toolbridge.SocketArg
 	BridgeSubcommand = "mcp-bridge"
 
 	ProviderName = "Antigravity"
@@ -726,12 +726,6 @@ func (h *Host) InputWith(ctx context.Context, text string, with Attached, delive
 	}
 	h.deliverInputWith(ctx, text, images, deliverAs)
 	return nil
-}
-
-// deliverInput hands a typed prompt to the workflow type and queues what it
-// asks for.
-func (h *Host) deliverInput(ctx context.Context, text, deliverAs string) {
-	h.deliverInputWith(ctx, text, nil, deliverAs)
 }
 
 func (h *Host) deliverInputWith(ctx context.Context, text string, images []llm.Image, deliverAs string) {

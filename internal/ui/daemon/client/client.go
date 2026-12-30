@@ -149,13 +149,6 @@ func (c *Client) Hello() wire.HelloResult {
 	return c.hello
 }
 
-// RTT is how long the last ping took to come back.
-func (c *Client) RTT() time.Duration {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.rtt
-}
-
 // connect opens a link and says hello on it.
 func (c *Client) connect(ctx context.Context) (*link, error) {
 	nc, err := c.opts.Dial(ctx)

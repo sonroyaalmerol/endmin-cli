@@ -430,17 +430,6 @@ func (c ModelConfig) Pool(r Role) []string {
 	return nil
 }
 
-// PoolOf is the role whose pool r uses: r, or the nearest role it inherits
-// from that has one; empty when none has.
-func (c ModelConfig) PoolOf(r Role) Role {
-	for ; r != ""; r = r.Spec().Inherits {
-		if len(c.Chain(r)) > 0 {
-			return r
-		}
-	}
-	return ""
-}
-
 func (c ModelConfig) ScopeConfig() ScopeConfig {
 	out := ScopeConfig{Mode: ScopeWarn, EveryTurns: defaultScopeEveryTurns}
 	if c.Scope == nil {
@@ -668,18 +657,6 @@ func checkKey(key string) error {
 
 func (c ModelConfig) Excluded(provider string) bool {
 	return slices.Contains(c.ExcludeProviders, provider)
-}
-
-func (c ModelConfig) ExcludedKey(key string) bool {
-	provider, _, _ := strings.Cut(key, "/")
-	if IsAntigravity(key) {
-		provider = DriverProvider
-	}
-	return c.Excluded(provider)
-}
-
-func AntigravityKey(id string) string {
-	return DriverProvider + "/" + id
 }
 
 func AntigravityID(key string) string {
