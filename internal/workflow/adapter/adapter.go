@@ -30,10 +30,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/repeat"
 )
 
 // Type is one workflow type the host can run.
@@ -143,8 +143,8 @@ type Deps struct {
 	Secrets llm.SecretSource
 	// Guide is the user's guidance: instructions and skills for every model.
 	Guide *guidance.Guide
-	// Hindsight is what earlier tool calls taught; it returns nil when off.
-	Hindsight func() *hindsight.Engine
+	// Repeats warns a model that makes the same failing call again.
+	Repeats *repeat.Guard
 	// Setting reads a setting by its key, at the time it is needed; nil reads
 	// none.
 	Setting  func(key string) string

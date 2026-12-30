@@ -29,10 +29,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/repeat"
 )
 
 type stageData struct {
@@ -666,29 +666,13 @@ func (h *Host) agentModel(ref spec.ModelRef) (string, bool) {
 	return key, known && provider.TransportKind() == spec.ProviderKindACP
 }
 
-func (h *Host) openHindsight(ctx context.Context) {
-	if h.opts.AgentDir == "" {
-		return
-	}
-	e, err := hindsight.Open(h.opts.AgentDir, h.memRepo.ID)
-	if err != nil {
-		h.log.Warn("workflow: open hindsight rules; learned tool-call rules are unavailable", "error", err)
-		return
-	}
+func (h *Host) newRepeats(ctx context.Context) *repeat.Guard {
 	ctx = context.WithoutCancel(ctx)
-	e.WorkspaceRevision = func() string {
+	return &repeat.Guard{WorkspaceRevision: func() string {
 		ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 		defer cancel()
 		return codegraph.Revision(ctx, h.Cwd(), h.opts.Env, func(string) bool { return true })
-	}
-	h.hind = e
-}
-
-func (h *Host) hindsightEngine() *hindsight.Engine {
-	if h.hind == nil || h.models().HindsightConfig().Mode == spec.GateOff {
-		return nil
-	}
-	return h.hind
+	}}
 }
 
 type ToolImagesData = runs.ToolImagesData

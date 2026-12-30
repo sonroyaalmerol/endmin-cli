@@ -682,7 +682,7 @@ func (h *Host) recorder() metrics.Recorder {
 }
 
 func (h *Host) openMemory(ctx context.Context) error {
-	defer h.openHindsight(ctx)
+	h.repeats = h.newRepeats(ctx)
 	if h.opts.Memory != nil {
 		// A caller-provided store stays owned by the caller: the host must not
 		// close a handle it did not open.

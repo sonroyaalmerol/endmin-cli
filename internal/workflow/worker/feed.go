@@ -19,8 +19,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/repeat"
 )
 
 const (
@@ -80,8 +80,8 @@ type Monitor struct {
 	// guide and workflow say what guidance every worker gets.
 	guide    *guidance.Guide
 	workflow string
-	// hindsight is the engine the workers learn from.
-	hindsight func() *hindsight.Engine
+	// repeats warns a worker that goes in circles.
+	repeats *repeat.Guard
 	// over is what the next worker of a role is told of the last one's
 	// length.
 	over map[spec.Role]string

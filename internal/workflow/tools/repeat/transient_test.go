@@ -1,4 +1,4 @@
-package hindsight
+package repeat
 
 import (
 	"encoding/json"
@@ -20,7 +20,7 @@ type observed struct {
 	failed bool
 }
 
-func observe(e *Engine, session string, o observed) []string {
+func observe(e *Guard, session string, o observed) []string {
 	return e.Observe(session, o.tool, json.RawMessage(o.args), o.result, o.failed)
 }
 
@@ -49,7 +49,7 @@ func TestARepeatedTransientCallIsWarnedFromItsSecondTime(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			e := openTestEngine(t, t.TempDir(), "repo")
+			e := new(Guard)
 			if notes := observe(e, "s", c.call); len(notes) != 0 {
 				t.Fatalf("first call returned %q, want no warning before a repeat", notes)
 			}
@@ -61,7 +61,7 @@ func TestARepeatedTransientCallIsWarnedFromItsSecondTime(t *testing.T) {
 }
 
 func TestAnEmptyFilterOfRunProgramIsWarnedThoughItsTimingDiffers(t *testing.T) {
-	e := openTestEngine(t, t.TempDir(), "repo")
+	e := new(Guard)
 	call := observed{tool: "run_program", args: `{"argv":["go","test","-run","Nope"]}`, result: "ok\tpkg\t0.003s [no tests to run]\nexit code: 0"}
 	observe(e, "s", call)
 	call.result = "ok\tpkg\t0.004s [no tests to run]\nexit code: 0"
@@ -71,7 +71,7 @@ func TestAnEmptyFilterOfRunProgramIsWarnedThoughItsTimingDiffers(t *testing.T) {
 }
 
 func TestInputThatDiffersOnlyInFieldOrderIsTheSameCall(t *testing.T) {
-	e := openTestEngine(t, t.TempDir(), "repo")
+	e := new(Guard)
 	observe(e, "s", readNotes)
 	reordered := readNotes
 	reordered.args = `{"limit":5, "path":"notes.txt"}`
@@ -81,7 +81,7 @@ func TestInputThatDiffersOnlyInFieldOrderIsTheSameCall(t *testing.T) {
 }
 
 func TestOtherInputIsNotWarned(t *testing.T) {
-	e := openTestEngine(t, t.TempDir(), "repo")
+	e := new(Guard)
 	observe(e, "s", readNotes)
 	further := readNotes
 	further.args = `{"path":"notes.txt","limit":9}`
@@ -91,7 +91,7 @@ func TestOtherInputIsNotWarned(t *testing.T) {
 }
 
 func TestAReadThatChangedIsNotWarned(t *testing.T) {
-	e := openTestEngine(t, t.TempDir(), "repo")
+	e := new(Guard)
 	observe(e, "s", readNotes)
 	changed := readNotes
 	changed.result = "1\tnew text"
@@ -101,7 +101,7 @@ func TestAReadThatChangedIsNotWarned(t *testing.T) {
 }
 
 func TestASearchThatFindsSomethingClearsItsWarning(t *testing.T) {
-	e := openTestEngine(t, t.TempDir(), "repo")
+	e := new(Guard)
 	observe(e, "s", absentGrep)
 	found := absentGrep
 	found.result = "a.go:1:absent\n[1 matches in 1 files]"
@@ -112,7 +112,7 @@ func TestASearchThatFindsSomethingClearsItsWarning(t *testing.T) {
 }
 
 func TestANewWorkspaceRevisionClearsAWarning(t *testing.T) {
-	e := openTestEngine(t, t.TempDir(), "repo")
+	e := new(Guard)
 	revision := "before"
 	e.WorkspaceRevision = func() string { return revision }
 	observe(e, "s", absentGrep)
@@ -123,7 +123,7 @@ func TestANewWorkspaceRevisionClearsAWarning(t *testing.T) {
 }
 
 func TestACommandThatLeavesTheWorkspaceAloneKeepsWarnings(t *testing.T) {
-	e := openTestEngine(t, t.TempDir(), "repo")
+	e := new(Guard)
 	e.WorkspaceRevision = func() string { return "same" }
 	observe(e, "s", absentGrep)
 	observe(e, "s", observed{tool: "run_program", args: `{"argv":["git","status"]}`, result: "clean"})
@@ -133,7 +133,7 @@ func TestACommandThatLeavesTheWorkspaceAloneKeepsWarnings(t *testing.T) {
 }
 
 func TestACallThatCannotBeWarnedDoesNotAskForTheRevision(t *testing.T) {
-	e := openTestEngine(t, t.TempDir(), "repo")
+	e := new(Guard)
 	asked := 0
 	e.WorkspaceRevision = func() string { asked++; return "same" }
 	observe(e, "s", editSuccess)
@@ -144,7 +144,7 @@ func TestACallThatCannotBeWarnedDoesNotAskForTheRevision(t *testing.T) {
 }
 
 func TestArgumentsInAnotherOrderAreAnotherCall(t *testing.T) {
-	e := openTestEngine(t, t.TempDir(), "repo")
+	e := new(Guard)
 	call := observed{tool: "run_program", args: `{"argv":["a","b"]}`, result: `exec: "a": ` + exec.ErrNotFound.Error(), failed: true}
 	observe(e, "s", call)
 	call.args = `{"argv":["b","a"]}`
@@ -161,7 +161,7 @@ func TestInputIsHashedWithoutDecodingItIntoValues(t *testing.T) {
 }
 
 func TestWarningsStayInTheirSession(t *testing.T) {
-	e := openTestEngine(t, t.TempDir(), "repo")
+	e := new(Guard)
 	observe(e, "first", absentGrep)
 	if notes := observe(e, "second", absentGrep); len(notes) != 0 {
 		t.Fatalf("another session returned %q, want no warning", notes)
@@ -169,7 +169,7 @@ func TestWarningsStayInTheirSession(t *testing.T) {
 }
 
 func TestOnlyTheLatestWarningsAreKept(t *testing.T) {
-	e := openTestEngine(t, t.TempDir(), "repo")
+	e := new(Guard)
 	search := func(i int) []string {
 		call := absentGrep
 		call.args = fmt.Sprintf(`{"pattern":"p%d"}`, i)
@@ -183,53 +183,5 @@ func TestOnlyTheLatestWarningsAreKept(t *testing.T) {
 	}
 	if notes := search(0); len(notes) != 0 {
 		t.Fatalf("evicted search returned %q, want no warning", notes)
-	}
-}
-
-func TestTemporaryFailuresLeaveNoRule(t *testing.T) {
-	cases := map[string]observed{
-		"outage":          {tool: "run_program", args: `{"argv":["curl","x"]}`, result: "error: dial tcp: connection refused", failed: true},
-		"missing program": {tool: "run_program", args: `{"argv":["nope"]}`, result: `exec: "nope": ` + exec.ErrNotFound.Error(), failed: true},
-		"stale edit":      {tool: "edit_file", args: `{"path":"a.go","old":"x","new":"y"}`, result: "the old string does not occur in a.go", failed: true},
-	}
-	for name, call := range cases {
-		t.Run(name, func(t *testing.T) {
-			e := openTestEngine(t, t.TempDir(), "repo")
-			for range repeatK {
-				observe(e, "s", call)
-			}
-			if rules := e.Rules(); len(rules) != 0 {
-				t.Fatalf("rules = %+v, want none from a temporary failure", rules)
-			}
-		})
-	}
-}
-
-func TestATemporaryFailureIsNotMinedAsAFix(t *testing.T) {
-	e := openTestEngine(t, t.TempDir(), "repo")
-	observe(e, "s", observed{tool: "run_program", args: `{"argv":["curl","x"]}`, result: "error: connection refused", failed: true})
-	observe(e, "s", observed{tool: "run_program", args: `{"argv":["curl","--retry","3","x"]}`, result: "ok"})
-	if rules := e.Rules(); len(rules) != 0 {
-		t.Fatalf("rules = %+v, want no fix learned from an outage", rules)
-	}
-}
-
-func TestARunThatMatchedNoTestIsNotLearnedAsAFix(t *testing.T) {
-	e := openTestEngine(t, t.TempDir(), "repo")
-	observe(e, "s", observed{tool: "run_program", args: `{"argv":["go","test","./a"]}`, result: "error: build failed", failed: true})
-	observe(e, "s", observed{tool: "run_program", args: `{"argv":["go","test","-run","Nope","./a"]}`, result: "ok\tpkg\t0.003s [no tests to run]"})
-	if rules := e.Rules(); len(rules) != 0 {
-		t.Fatalf("rules = %+v, want no fix learned from a run without tests", rules)
-	}
-}
-
-func TestTransientWarningsAreNotStored(t *testing.T) {
-	dir := t.TempDir()
-	e := openTestEngine(t, dir, "repo")
-	observe(e, "s", absentGrep)
-	observe(e, "s", absentGrep)
-	reopened := openTestEngine(t, dir, "repo")
-	if notes := observe(reopened, "s", absentGrep); len(notes) != 0 || len(reopened.Rules()) != 0 {
-		t.Fatalf("after reopening: notes %q, rules %+v, want neither", notes, reopened.Rules())
 	}
 }

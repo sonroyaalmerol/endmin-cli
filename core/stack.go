@@ -750,7 +750,7 @@ func (h *Host) deps() adapter.Deps {
 		Models:         h.models,
 		Secrets:        h.opts.Secrets,
 		Guide:          h.guide.Guide,
-		Hindsight:      h.hindsightEngine,
+		Repeats:        h.repeats,
 		Setting:        h.opts.Setting,
 		Env:            h.opts.Env,
 		Registry:       h.opts.Registry,

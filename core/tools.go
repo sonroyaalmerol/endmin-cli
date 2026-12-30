@@ -28,10 +28,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/repeat"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/results"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
@@ -628,7 +628,7 @@ func (a bridgeHost) EmitToolImages(tool string, images []llm.Image) {
 
 func (a bridgeHost) Ledger() *edit.Ledger { return a.h.files.Load() }
 
-func (a bridgeHost) Hindsight() *hindsight.Engine { return a.h.hindsightEngine() }
+func (a bridgeHost) Repeats() *repeat.Guard { return a.h.repeats }
 
 func (a bridgeHost) Hook(ctx context.Context, event, name string, args json.RawMessage, failed bool) error {
 	return a.h.hook(ctx, event, name, args, failed)

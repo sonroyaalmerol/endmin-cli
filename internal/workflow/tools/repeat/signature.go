@@ -1,4 +1,4 @@
-package hindsight
+package repeat
 
 import (
 	"bytes"
@@ -11,14 +11,9 @@ import (
 )
 
 const (
-	repeatK      = 3
-	fixWindow    = 3
-	promoteN     = 2
-	retireHits   = 5
-	maxRules     = 200
-	ringSize     = 8
-	maxNoteBytes = 300
-	maxSigBytes  = 200
+	repeatedFailures = 3
+	maxArgBytes      = 200
+	maxSigBytes      = 200
 )
 
 var (
@@ -28,13 +23,12 @@ var (
 	normalizeDigits = regexp.MustCompile(`\d+`)
 	normalizeSpaces = regexp.MustCompile(`\s+`)
 
-	errorLineRe     = regexp.MustCompile(`(?i)error|failed|denied|not found|no such|refused|panic`)
-	placeholderForm = strings.NewReplacer("<path>", `\S+`, "<id>", `\S+`, "<n>", `\S+`, "<s>", `\S+`)
+	errorLineRe = regexp.MustCompile(`(?i)error|failed|denied|not found|no such|refused|panic`)
 
 	mainArgFields = []string{"command", "path", "pattern", "file", "url", "query"}
 )
 
-func Normalize(text string) string {
+func normalize(text string) string {
 	text = strings.ToLower(text)
 	text = normalizeQuoted.ReplaceAllString(text, "<s>")
 	text = normalizePath.ReplaceAllString(text, "<path>")
@@ -60,11 +54,11 @@ func errorText(result string) string {
 	return first
 }
 
-func ErrorLine(result string) string {
-	return base.Head(Normalize(errorText(result)), maxSigBytes)
+func errorLine(result string) string {
+	return base.Head(normalize(errorText(result)), maxSigBytes)
 }
 
-func MainArg(_ string, args json.RawMessage) string {
+func mainArg(args json.RawMessage) string {
 	var fields map[string]any
 	if json.Unmarshal(args, &fields) == nil {
 		for _, name := range mainArgFields {
@@ -85,9 +79,9 @@ func MainArg(_ string, args json.RawMessage) string {
 	}
 	var buf bytes.Buffer
 	if err := json.Compact(&buf, args); err == nil {
-		return base.Head(buf.String(), 200)
+		return base.Head(buf.String(), maxArgBytes)
 	}
-	return base.Head(string(args), 200)
+	return base.Head(string(args), maxArgBytes)
 }
 
 func containsPath(raw string) bool {
@@ -98,17 +92,9 @@ func argumentSignature(raw string) string {
 	if containsPath(raw) {
 		return raw
 	}
-	return Normalize(raw)
+	return normalize(raw)
 }
 
-func ArgPattern(mainArg string) string {
-	arg := regexp.QuoteMeta(argumentSignature(mainArg))
-	if !containsPath(mainArg) {
-		arg = placeholderForm.Replace(arg)
-	}
-	return "^" + arg + "$"
-}
-
-func Clean(text string) bool {
-	return len(scan.Scan("hindsight", text)) == 0
+func clean(text string) bool {
+	return len(scan.Scan("repeat", text)) == 0
 }

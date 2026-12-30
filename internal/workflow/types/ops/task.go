@@ -45,7 +45,7 @@ func Task(deps adapter.Deps) toolkit.Tool {
 	spec := workerTool(adapter.Deps{}, nil, newParts(nil, adapter.Deps{}, nil).kit, nil).Spec
 	spec.Name, spec.Label, spec.Description, spec.Prompt = TaskName, "Hand a task on systems to ops", taskDescription.Text(), TaskPrompt.Text()
 	return toolkit.WholeWorkflow(adapter.LazyTool(adapter.Register(spec), func() adapter.Tool {
-		monitor := worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name).Learning(deps.Hindsight)
+		monitor := worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name).Guarded(deps.Repeats)
 		p := newParts(NewExecutor(deps), deps, nil)
 		return workerTool(deps, monitor, p.kit, p.technician)
 	}), wholeOps.MatchString, wholeOpsRefusal)

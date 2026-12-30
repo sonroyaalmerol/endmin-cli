@@ -15,7 +15,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
 )
@@ -134,16 +133,6 @@ func TestBridgeScriptCallRefusedByPreToolUseHookNeverRuns(t *testing.T) {
 	got := bridgeScript(t, f.host, readOutsideScript)
 	if !strings.Contains(got, "PreToolUse hook failed") || len(*asked) != 0 {
 		t.Fatalf("run_script = %q, approval requests = %v, want the hook to refuse before the tool runs", got, *asked)
-	}
-}
-
-func TestBridgeScriptCallRefusedByHindsightNeverRuns(t *testing.T) {
-	f := newFixture(t, nil)
-	seedHindsightRule(t, f, "read_file", hookDeniedPath, "outside.txt was renamed", hindsight.ActionRefuse)
-	asked := denyOutside(f.host)
-	got := bridgeScript(t, f.host, readOutsideScript)
-	if !strings.Contains(got, "outside.txt was renamed") || len(*asked) != 0 {
-		t.Fatalf("run_script = %q, approval requests = %v, want the rule to refuse before the tool runs", got, *asked)
 	}
 }
 

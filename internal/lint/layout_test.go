@@ -69,7 +69,6 @@ var layers = map[string][]string{
 	"internal/llm/toolloop/verify":     {"internal/workflow", "internal/agent", "core"},
 	"internal/llm/toolloop/waituntil":  {"internal/workflow", "internal/agent", "core"},
 	"internal/llm/toolloop/web":        {"internal/workflow", "internal/agent", "core"},
-	"internal/storage/hindsight":       {"internal/storage/memory", "internal/workflow", "internal/agent", "core"},
 	"internal/workflow/codegraph":      {"internal/workflow", "internal/llm", "internal/agent", "core"},
 	"internal/edit/codecheck":          {"internal/llm", "internal/workflow", "internal/agent", "core"},
 }

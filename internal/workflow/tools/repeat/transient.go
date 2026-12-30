@@ -1,4 +1,4 @@
-package hindsight
+package repeat
 
 import (
 	"encoding/json"
@@ -34,8 +34,6 @@ var (
 	seed = maphash.MakeSeed()
 
 	inputParsers fastjson.ParserPool
-
-	outages = []string{"connection refused", "connection reset", "no such host", "i/o timeout", "timed out", "deadline exceeded", "name resolution", "service unavailable", "too many requests"}
 )
 
 type outcome struct {
@@ -70,18 +68,6 @@ func (o outcome) transient() transientKind {
 		return emptySearch
 	}
 	return noTransient
-}
-
-func (o outcome) temporary() bool {
-	switch o.transient() {
-	case unavailableCommand, staleEdit, emptyTestFilter:
-		return true
-	}
-	if !o.failed {
-		return false
-	}
-	lowered := strings.ToLower(o.result)
-	return slices.ContainsFunc(outages, func(outage string) bool { return strings.Contains(lowered, outage) })
 }
 
 func (o outcome) missedFile() bool {

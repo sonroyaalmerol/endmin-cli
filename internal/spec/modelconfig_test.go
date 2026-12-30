@@ -283,32 +283,9 @@ func TestShellGuardConfigDefaultsAndValidation(t *testing.T) {
 	}
 }
 
-func TestHindsightConfigDefaultsAndValidation(t *testing.T) {
-	for _, cfg := range []spec.ModelConfig{{}, {Hindsight: &spec.Hindsight{}}} {
-		if got := cfg.HindsightConfig(); got.Mode != spec.GateWarn {
-			t.Fatalf("HindsightConfig() = %+v, want warn", got)
-		}
-	}
-	dir := t.TempDir()
-	for _, mode := range []string{spec.GateWarn, spec.GateOff} {
-		cfg, err := spec.LoadModelConfig(dir, json.RawMessage(`{"hindsight":{"mode":"`+mode+`"}}`))
-		if err != nil {
-			t.Fatalf("Load(%q) err = %v", mode, err)
-		}
-		if got := cfg.HindsightConfig().Mode; got != mode {
-			t.Fatalf("HindsightConfig().Mode = %q, want %q", got, mode)
-		}
-	}
-	writeFile(t, dir, `{"hindsight":{"mode":"off"}}`)
-	cfg, err := spec.LoadModelConfig(dir, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := cfg.HindsightConfig().Mode; got != spec.GateOff {
-		t.Fatalf("file mode = %q, want off", got)
-	}
-	if _, err := spec.LoadModelConfig(dir, json.RawMessage(`{"hindsight":{"mode":"strict"}}`)); err == nil {
-		t.Fatal("accepted strict hindsight mode, want validation error")
+func TestTheConfigOfARemovedFeatureStillLoads(t *testing.T) {
+	if _, err := spec.LoadModelConfig(t.TempDir(), json.RawMessage(`{"hindsight":{"mode":"off"}}`)); err != nil {
+		t.Fatalf("a config from an earlier release does not load: %v", err)
 	}
 }
 

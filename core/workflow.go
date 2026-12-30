@@ -51,11 +51,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/cold"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/repeat"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/results"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
@@ -337,8 +337,8 @@ type Host struct {
 	memRepo  memory.RepoIdentity
 	learner  *learning.Memory
 	standing standing.Reminder
-	// hind holds the learned tool-call rules of this repository.
-	hind *hindsight.Engine
+	// repeats warns a model that makes the same failing call again.
+	repeats *repeat.Guard
 
 	passthrough map[string]toolloop.Tool
 

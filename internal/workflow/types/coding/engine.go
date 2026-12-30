@@ -31,7 +31,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/access"
@@ -42,6 +41,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	glossarytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossary"
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/repeat"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/results"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/evidence"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/fastbreaker"
@@ -64,7 +64,7 @@ type Config struct {
 	Watch func(ctx context.Context, tool string, args json.RawMessage) (done func())
 	// Guide is the user's guidance, which every worker gets.
 	Guide     *guidance.Guide
-	Hindsight func() *hindsight.Engine
+	Repeats   *repeat.Guard
 	Events    func(kind string, data any)
 	ScopeTurn ScopeTurn
 	// Strike strikes out what a check of the stage found that is plainly
@@ -172,7 +172,7 @@ func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engi
 		Store:    workflow.New(agentDir, Contracts()),
 		Config:   WorkerConfig{AgentDir: agentDir, Confined: confines(cfg.Setting), Ask: asker(host), Models: cfg.Models, Secrets: cfg.Secrets, ToModel: cfg.ToModel, AgentLoop: cfg.AgentLoop, Watch: cfg.Watch, Browser: web, Look: look, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory, Metrics: cfg.Metrics, TracerProvider: cfg.TracerProvider},
 		Agy:      NewAgyCatalog(runner),
-		Monitor:  worker.NewMonitor(host, agentDir).Guided(cfg.Guide, Name).Learning(cfg.Hindsight),
+		Monitor:  worker.NewMonitor(host, agentDir).Guided(cfg.Guide, Name).Guarded(cfg.Repeats),
 		Registry: cfg.Registry,
 		Memory:   cfg.Memory,
 	}

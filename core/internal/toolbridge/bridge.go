@@ -25,9 +25,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/repeat"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/suggest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
@@ -103,7 +103,7 @@ type Host interface {
 	EmitBridgeReject(reason string)
 	EmitToolImages(tool string, images []llm.Image)
 	Ledger() *edit.Ledger
-	Hindsight() *hindsight.Engine
+	Repeats() *repeat.Guard
 	Hook(ctx context.Context, event, name string, args json.RawMessage, failed bool) error
 	APISession() bool
 	ObserveResult(name string) func(string, bool)
@@ -393,16 +393,7 @@ func (b *Handler) Call(ctx context.Context, name string, args json.RawMessage, p
 		ctx = edit.With(ctx, ledger)
 	}
 	args = b.fitted(name, args)
-	engine := b.host.Hindsight()
 	session := b.host.SessionID()
-	var notes []string
-	if engine != nil {
-		verdict := engine.Check(session, name, args)
-		if verdict.Refuse {
-			return mcp.Result{IsError: true, Text: strings.Join(verdict.Notes, "\n")}, nil
-		}
-		notes = verdict.Notes
-	}
 	if err := b.host.Hook(ctx, "PreToolUse", name, args, false); err != nil {
 		return mcp.Result{IsError: true, Text: err.Error()}, nil
 	}
@@ -417,12 +408,7 @@ func (b *Handler) Call(ctx context.Context, name string, args json.RawMessage, p
 	if err != nil {
 		return result, err
 	}
-	if engine != nil {
-		notes = append(notes, engine.Observe(session, name, args, result.Text, result.IsError)...)
-		if saveErr := engine.TakeErr(); saveErr != nil {
-			b.host.Log().Warn("hindsight: save rules", fieldError, saveErr)
-		}
-	}
+	notes := b.host.Repeats().Observe(session, name, args, result.Text, result.IsError)
 	if len(result.Images) > 0 {
 		b.host.EmitToolImages(name, result.Images)
 	}
@@ -432,7 +418,7 @@ func (b *Handler) Call(ctx context.Context, name string, args json.RawMessage, p
 		}
 	}
 	if len(notes) > 0 {
-		result.Text += "\n\n" + hindsight.Block(notes)
+		result.Text += "\n\n" + repeat.Block(notes)
 	}
 	if memory := b.host.MemoryReminder(name, args); memory != "" {
 		result.Text += "\n\n" + memory
@@ -535,11 +521,6 @@ func (b *Handler) fitted(name string, args json.RawMessage) json.RawMessage {
 
 func (b *Handler) scriptCall(ctx context.Context, name string, args json.RawMessage) (string, int, error) {
 	args = b.fitted(name, args)
-	if engine := b.host.Hindsight(); engine != nil {
-		if verdict := engine.Check(b.host.SessionID(), name, args); verdict.Refuse {
-			return "", 1, errors.New(strings.Join(verdict.Notes, "\n"))
-		}
-	}
 	if err := b.host.Hook(ctx, "PreToolUse", name, args, false); err != nil {
 		return "", 1, err
 	}
