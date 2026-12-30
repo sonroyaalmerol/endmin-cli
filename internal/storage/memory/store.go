@@ -119,9 +119,6 @@ func Open(ctx context.Context, agentDir string, repo RepoIdentity) (*Store, erro
 		return nil, fmt.Errorf("memory: open %s: %w", abs, err)
 	}
 	store := &Store{engine: engine, ctx: context.WithoutCancel(ctx), repo: repo, now: time.Now}
-	if err := store.importLegacy(ctx, filepath.Join(abs, legacyDBName)); err != nil {
-		return nil, errors.Join(err, store.Close())
-	}
 	if err := store.dropRecentWork(); err != nil {
 		return nil, errors.Join(err, store.Close())
 	}
