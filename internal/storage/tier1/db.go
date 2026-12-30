@@ -100,6 +100,10 @@ func applyPragmas(conn sqlite.ExecQuerierContext, _ string) error {
 			return fmt.Errorf("tier1: %s: %w", pragma, err)
 		}
 	}
+	if !fileio.Syncs() {
+		_, err := conn.ExecContext(RootContext{}, "PRAGMA synchronous=OFF", nil)
+		return err
+	}
 	return nil
 }
 

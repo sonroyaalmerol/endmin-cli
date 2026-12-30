@@ -27,7 +27,7 @@ func SyncDir(dir string) error {
 	if err != nil {
 		return err
 	}
-	syncErr := d.Sync()
+	syncErr := Sync(d)
 	if errors.Is(syncErr, syscall.EINVAL) || errors.Is(syncErr, syscall.ENOTSUP) || errors.Is(syncErr, syscall.EBADF) {
 		syncErr = nil
 	}

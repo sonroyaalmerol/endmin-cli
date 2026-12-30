@@ -99,7 +99,7 @@ func WriteVectorShard(storageDir string, vectors [][]float32) (name string, err 
 	}
 	_, err = file.Write(encoded)
 	if err == nil {
-		err = file.Sync()
+		err = fileio.Sync(file)
 	}
 	if err = errors.Join(err, file.Close()); err != nil {
 		return "", errors.Join(fmt.Errorf("cold: write %s: %w", name, err), os.Remove(file.Name()))

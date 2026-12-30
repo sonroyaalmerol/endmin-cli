@@ -403,7 +403,7 @@ func (m *InstallManager) fetchPayload(ctx context.Context, rawURL, dir, wantSHA 
 		err = fmt.Errorf("agyinstall: %s is larger than %d bytes", rawURL, MaxBinaryBytes)
 	}
 	if err == nil {
-		err = file.Sync()
+		err = fileio.Sync(file)
 	}
 	if joined := errors.Join(err, file.Close()); joined != nil {
 		return "", errors.Join(joined, os.Remove(name))
@@ -596,7 +596,7 @@ func (m *InstallManager) installBinary(ctx context.Context, src, dest string) (e
 		copyErr = tmp.Chmod(0o755)
 	}
 	if copyErr == nil {
-		copyErr = tmp.Sync()
+		copyErr = fileio.Sync(tmp)
 	}
 	if joined := errors.Join(copyErr, tmp.Close()); joined != nil {
 		return joined

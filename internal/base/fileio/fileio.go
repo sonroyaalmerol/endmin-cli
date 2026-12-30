@@ -29,7 +29,7 @@ func WriteAtomic(path string, data []byte, perm fs.FileMode) (err error) {
 	if _, err = f.Write(data); err != nil {
 		return errors.Join(err, f.Close())
 	}
-	if err = f.Sync(); err != nil {
+	if err = Sync(f); err != nil {
 		return errors.Join(err, f.Close())
 	}
 	if err = chmodFile(f, perm); err != nil {
