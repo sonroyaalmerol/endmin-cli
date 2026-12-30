@@ -138,7 +138,7 @@ func editFile(ctx context.Context, w Workspace, one fileEdit) (string, error) {
 		}
 		return "", err
 	}
-	return writeEdit(ctx, resolved, one.Path, content, done.text, crlf, info.Mode().Perm(), done.hunks, done.note)
+	return writeEdit(ctx, resolved, one.Path, content, done.text, crlf, info.Mode().Perm(), done.note)
 }
 
 func editFiles(ctx context.Context, w Workspace, edits []fileEdit, preview bool) (string, error) {
@@ -193,7 +193,7 @@ func editFiles(ctx context.Context, w Workspace, edits []fileEdit, preview bool)
 		}
 		written++
 		ledger.Note(file.Path, file.After)
-		reports = append(reports, editReport(ctx, file.Shown, file.Before, file.After, nil, notes[file.Path]))
+		reports = append(reports, editReport(ctx, file.Shown, file.Before, file.After, notes[file.Path]))
 	}
 	reports = append(reports, fmt.Sprintf("wrote %d file(s)", written))
 	return strings.Join(reports, "\n"), nil
@@ -203,7 +203,7 @@ func previewReport(ctx context.Context, files []*transaction.File, notes map[str
 	reports := make([]string, 0, len(files)+1)
 	for _, file := range files {
 		if file.Changed() {
-			reports = append(reports, editReport(ctx, file.Shown, file.Before, file.After, nil, notes[file.Path]))
+			reports = append(reports, editReport(ctx, file.Shown, file.Before, file.After, notes[file.Path]))
 		}
 	}
 	return strings.Join(append(reports, "preview only, no file was written"), "\n")
@@ -229,9 +229,8 @@ func editTarget(ctx context.Context, w Workspace, one fileEdit) (string, error) 
 }
 
 type replaced struct {
-	text  string
-	hunks []edit.Hunk
-	note  string
+	text string
+	note string
 }
 
 func (one fileEdit) replace(ctx context.Context, resolved, content string) (replaced, error) {
@@ -263,18 +262,14 @@ func (one fileEdit) replace(ctx context.Context, resolved, content string) (repl
 		}
 		return replaced{}, fmt.Errorf("the old string occurs %d times in %s at lines %s; add context or set replaceAll", len(offsets), one.Path, strings.Join(numbers, ", "))
 	}
-	updated, hunks := applyEdits(content, old, replacement, offsets)
-	return replaced{updated, hunks, fmt.Sprintf("\nreplaced %d occurrence(s)", len(offsets))}, nil
+	return replaced{strings.ReplaceAll(content, old, replacement), fmt.Sprintf("\nreplaced %d occurrence(s)", len(offsets))}, nil
 }
 
-func editReport(ctx context.Context, shown, content, updated string, hunks []edit.Hunk, note string) string {
-	if hunks == nil {
-		hunks = edit.Lines(content, updated)
-	}
-	return edit.Unified(shown, content, updated, hunks) + note + codecheck.Note(shown, content, updated) + prosecheck.Note(shown, content, updated) + edit.From(ctx).Check(content, updated)
+func editReport(ctx context.Context, shown, content, updated, note string) string {
+	return edit.Unified(shown, content, updated) + note + codecheck.Note(shown, content, updated) + prosecheck.Note(shown, content, updated) + edit.From(ctx).Check(content, updated)
 }
 
-func writeEdit(ctx context.Context, path, shown, content, updated string, crlf bool, mode fs.FileMode, hunks []edit.Hunk, note string) (string, error) {
+func writeEdit(ctx context.Context, path, shown, content, updated string, crlf bool, mode fs.FileMode, note string) (string, error) {
 	out := updated
 	if crlf {
 		out = strings.ReplaceAll(updated, "\n", "\r\n")
@@ -290,7 +285,7 @@ func writeEdit(ctx context.Context, path, shown, content, updated string, crlf b
 		return "", err
 	}
 	edit.From(ctx).Note(path, updated)
-	return editReport(ctx, shown, content, updated, hunks, note), nil
+	return editReport(ctx, shown, content, updated, note), nil
 }
 
 func matchOffsets(content, old string) []int {
@@ -324,30 +319,4 @@ func closestLine(content, old string) (int, string, bool) {
 		}
 	}
 	return 0, "", false
-}
-
-func applyEdits(content, old, replacement string, offsets []int) (string, []edit.Hunk) {
-	buffer := make([]byte, 0, len(content))
-	changes := make([]edit.Hunk, 0, len(offsets))
-	oldCount := 1 + strings.Count(old[:len(old)-1], "\n")
-	newCount := oldCount + strings.Count(replacement, "\n") - strings.Count(old, "\n")
-	last := 0
-	oldLine := 0
-	newLine := 0
-	for _, offset := range offsets {
-		chunk := content[last:offset]
-		buffer = append(buffer, chunk...)
-		newlines := strings.Count(chunk, "\n")
-		oldLine += newlines
-		newLine += newlines
-		oldStart := oldLine
-		newStart := newLine
-		changes = append(changes, edit.Hunk{From: oldStart, FromEnd: oldStart + oldCount, To: newStart, ToEnd: newStart + newCount})
-		buffer = append(buffer, replacement...)
-		newLine += strings.Count(replacement, "\n")
-		oldLine += strings.Count(old, "\n")
-		last = offset + len(old)
-	}
-	buffer = append(buffer, content[last:]...)
-	return string(buffer), changes
 }

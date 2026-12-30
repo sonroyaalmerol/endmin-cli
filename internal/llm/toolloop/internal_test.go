@@ -66,7 +66,7 @@ func TestEditFileDiffLineCountChanges(t *testing.T) {
 			old:      "only\n",
 			new:      "",
 			updated:  "",
-			wantBody: "@@ -1,1 +0,0 @@\n-only",
+			wantBody: "@@ -1 +0,0 @@\n-only",
 			count:    1,
 		},
 		{
@@ -75,7 +75,7 @@ func TestEditFileDiffLineCountChanges(t *testing.T) {
 			old:      "b\n",
 			new:      "b\nx\n",
 			updated:  "a\nb\nx\nc\n",
-			wantBody: "@@ -1,3 +1,4 @@\n a\n-b\n+b\n+x\n c",
+			wantBody: "@@ -1,3 +1,4 @@\n a\n b\n+x\n c",
 			count:    1,
 		},
 		{
@@ -104,7 +104,7 @@ func TestEditFileDiffLineCountChanges(t *testing.T) {
 			new:      "z",
 			all:      true,
 			updated:  "z z y\n",
-			wantBody: "@@ -1,1 +1,1 @@\n-x x y\n+z z y",
+			wantBody: "@@ -1 +1 @@\n-x x y\n+z z y",
 			count:    2,
 		},
 	}

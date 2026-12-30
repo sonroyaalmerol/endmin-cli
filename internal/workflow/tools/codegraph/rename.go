@@ -169,7 +169,7 @@ func (s Semantic) previewRename(ctx context.Context, cwd string, opts graph.Opti
 			return "", fmt.Errorf("%s: %w", file.Shown, err)
 		}
 		made.files = append(made.files, renamedFile{path: path, digest: sha256.Sum256([]byte(file.Before)), edits: change.Edits})
-		diff.Add(edit.Unified(file.Shown, file.Before, after, edit.Lines(file.Before, after)), "\n")
+		diff.Add(edit.Unified(file.Shown, file.Before, after), "\n")
 	}
 	if len(made.files) == 0 {
 		return "", errors.New("the language server found nothing to rename")

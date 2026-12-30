@@ -12,10 +12,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sergi/go-diff/diffmatchpatch"
 	yaml "go.yaml.in/yaml/v3"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/target"
@@ -34,7 +33,6 @@ const (
 	maxContextLines     = 20
 	minMaxLines         = 10
 	noDifferences       = "no differences"
-	noNewlineMarker     = `\ No newline at end of file`
 )
 
 const sideSchema = `{"type":"object","additionalProperties":false,"required":["target"],"properties":{` +
@@ -59,27 +57,6 @@ type sideRead struct {
 	text  string
 	intro string
 	err   error
-}
-
-type lineKind byte
-
-const (
-	kindContext lineKind = ' '
-	kindDelete  lineKind = '-'
-	kindInsert  lineKind = '+'
-)
-
-type lineChange struct {
-	kind      lineKind
-	text      string
-	oldBefore int
-	newBefore int
-	noNewline bool
-}
-
-type hunkRange struct {
-	start int
-	end   int
 }
 
 var description = prompt.New("tools/opstools/diff/description", "Compare {{lit \"two\"}} files or read-only command outputs, on the same target or {{lit \"two\"}} targets, and show a local unified diff. "+
@@ -172,7 +149,7 @@ func Tool(runner target.Runner) toolkit.Tool {
 			if leftText == rightText {
 				return toolkit.Text(intro + noDifferences), nil
 			}
-			body := unified(leftText, rightText, labelOf(args.Left), labelOf(args.Right), contextLines)
+			body := edit.Patch(labelOf(args.Left), labelOf(args.Right), leftText, rightText, contextLines)
 			return toolkit.Text(intro + toolkit.Compact(body, args.MaxLines)), nil
 		},
 	}
@@ -328,108 +305,4 @@ func labelOf(s side) string {
 
 func oneLine(text string) string {
 	return strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(text)
-}
-
-func unified(left, right, leftLabel, rightLabel string, contextLines int) string {
-	changes := lineChanges(left, right)
-	hunks := hunksFor(changes, contextLines)
-	if len(hunks) == 0 {
-		return ""
-	}
-	var b base.TextBuffer
-	b.Addf("--- %s\n+++ %s\n", leftLabel, rightLabel)
-	for _, h := range hunks {
-		writeHunk(&b, changes, h)
-	}
-	return strings.TrimSuffix(b.String(), "\n")
-}
-
-func lineChanges(left, right string) []lineChange {
-	dmp := diffmatchpatch.New()
-	leftChars, rightChars, lineArray := dmp.DiffLinesToChars(left, right)
-	diffs := dmp.DiffCharsToLines(dmp.DiffMain(leftChars, rightChars, false), lineArray)
-	var changes []lineChange
-	oldBefore, newBefore := 0, 0
-	for _, d := range diffs {
-		for _, raw := range splitChunks(d.Text) {
-			text := strings.TrimSuffix(raw, "\n")
-			noNewline := !strings.HasSuffix(raw, "\n")
-			switch d.Type {
-			case diffmatchpatch.DiffEqual:
-				changes = append(changes, lineChange{kind: kindContext, text: text, noNewline: noNewline, oldBefore: oldBefore, newBefore: newBefore})
-				oldBefore++
-				newBefore++
-			case diffmatchpatch.DiffDelete:
-				changes = append(changes, lineChange{kind: kindDelete, text: text, noNewline: noNewline, oldBefore: oldBefore, newBefore: newBefore})
-				oldBefore++
-			case diffmatchpatch.DiffInsert:
-				changes = append(changes, lineChange{kind: kindInsert, text: text, noNewline: noNewline, oldBefore: oldBefore, newBefore: newBefore})
-				newBefore++
-			}
-		}
-	}
-	return changes
-}
-
-func splitChunks(text string) []string {
-	if text == "" {
-		return nil
-	}
-	parts := strings.SplitAfter(text, "\n")
-	if parts[len(parts)-1] == "" {
-		parts = parts[:len(parts)-1]
-	}
-	return parts
-}
-
-func hunksFor(changes []lineChange, contextLines int) []hunkRange {
-	var hunks []hunkRange
-	for i, change := range changes {
-		if change.kind == kindContext {
-			continue
-		}
-		start := max(0, i-contextLines)
-		end := min(len(changes), i+1+contextLines)
-		if len(hunks) > 0 && start <= hunks[len(hunks)-1].end {
-			hunks[len(hunks)-1].end = max(hunks[len(hunks)-1].end, end)
-			continue
-		}
-		hunks = append(hunks, hunkRange{start: start, end: end})
-	}
-	return hunks
-}
-
-func writeHunk(b *base.TextBuffer, changes []lineChange, h hunkRange) {
-	oldCount, newCount := 0, 0
-	for _, change := range changes[h.start:h.end] {
-		if change.kind != kindInsert {
-			oldCount++
-		}
-		if change.kind != kindDelete {
-			newCount++
-		}
-	}
-	first := changes[h.start]
-	oldStart := first.oldBefore + 1
-	if oldCount == 0 {
-		oldStart = first.oldBefore
-	}
-	newStart := first.newBefore + 1
-	if newCount == 0 {
-		newStart = first.newBefore
-	}
-	b.Addf("@@ -%s +%s @@\n", formatRange(oldStart, oldCount), formatRange(newStart, newCount))
-	for _, change := range changes[h.start:h.end] {
-		b.Add(string(change.kind) + change.text + "\n")
-		if change.noNewline {
-			b.Add(noNewlineMarker + "\n")
-		}
-	}
-}
-
-func formatRange(start, count int) string {
-	if count == 1 {
-		return strconv.Itoa(start)
-	}
-	return strconv.Itoa(start) + "," + strconv.Itoa(count)
 }

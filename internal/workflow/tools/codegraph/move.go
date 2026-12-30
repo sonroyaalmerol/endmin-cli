@@ -249,7 +249,7 @@ func (s Semantic) previewMove(ctx context.Context, found located, args renameArg
 		end := lsp.Point{Line: strings.Count(f.Before, "\n"), Character: lsp.Columns(f.Before[strings.LastIndexByte(f.Before, '\n')+1:])}
 		edits := []lsp.TextEdit{{Range: lsp.Range{End: end}, NewText: f.After}}
 		made.files = append(made.files, renamedFile{path: f.Path, digest: sha256.Sum256([]byte(f.Before)), edits: edits})
-		diff.Add(edit.Unified(f.Shown, f.Before, f.After, edit.Lines(f.Before, f.After)), "\n")
+		diff.Add(edit.Unified(f.Shown, f.Before, f.After), "\n")
 	}
 	if !unchanged() {
 		return "", ErrRenameStale
