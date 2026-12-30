@@ -37,17 +37,19 @@ tasks:
         fi
 
   vet:
-    desc: Run go vet
-    cmds: [go vet ./...]
+    desc: Run go vet with and without the ACP checks
+    cmds:
+      - go vet ./...
+      - go vet -tags acpcheck ./internal/base/borrow ./internal/agent/acp
 
   test:
-    desc: Run all tests with ACP checks
-    cmds: [go test -p 4 -count=1 -tags acpcheck ./...]
+    desc: Run the tests of what changed, with ACP checks
+    cmds: [go test -p 4 -tags acpcheck ./...]
 
   test:go-git:
     desc: Run ACP checks with go-git, then check default and CLI behavior
     cmds:
-      - ENDMIN_GIT=go go test -p 4 -count=1 -tags acpcheck ./...
+      - ENDMIN_GIT=go go test -p 4 -count=1 -vet=off -ldflags='-s -w' -tags acpcheck ./...
       - go test -count=1 ./internal/base/borrow
       - ENDMIN_GIT= go test -count=1 -run '^TestTidyPacksWhatNoEditNeedsAndGoneProjects$' ./internal/git/snapshots
       - ENDMIN_GIT=cli go test -count=1 ./internal/git/...

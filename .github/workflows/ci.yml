@@ -29,7 +29,22 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+
+      # setup-go saves its cache once per go.sum, so everything changed since
+      # would be compiled again on every push.
+      - id: go
+        run: |
+          printf 'build=%s\nmodules=%s\n' "$(go env GOCACHE)" "$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ steps.go.outputs.build }}
+            ${{ steps.go.outputs.modules }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-${{ runner.os }}-
 
       - uses: go-task/setup-task@v2
         with:
@@ -45,6 +60,13 @@ jobs:
             grep -E '^([[:space:]]*--- FAIL:|FAIL[[:space:]]|panic:|fatal error:)' "$log" || true
           fi | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
           exit "$status"
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        with:
+          path: |
+            ${{ steps.go.outputs.build }}
+            ${{ steps.go.outputs.modules }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
 
   snapshot:
     runs-on: ubuntu-latest
