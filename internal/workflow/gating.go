@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -113,10 +114,16 @@ func (s Store) missingText(marker spec.Marker, candidate string) string {
 		return ErrReadNotExist
 	}
 	slashed := filepath.ToSlash(rel)
+	text := fmt.Sprintf(ErrRunNotExistFmt, slashed)
 	if marker.Stage == StageResearch {
-		return fmt.Sprintf(ErrWorkspaceNotExistFmt, slashed)
+		text = fmt.Sprintf(ErrWorkspaceNotExistFmt, slashed)
 	}
-	return fmt.Sprintf(ErrRunNotExistFmt, slashed)
+	dir, names := fspath.Nearest(resolved, func(dir string) bool { return fspath.Within(project, dir) })
+	if names == "" {
+		return text
+	}
+	rel, _ = fspath.Rel(project, dir)
+	return text + " " + fmt.Sprintf(fspath.NearestFmt, cmp.Or(rel, "."), names)
 }
 
 func (s Store) virtual(candidate string) bool {

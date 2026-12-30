@@ -257,34 +257,15 @@ func (w workspace) resolveRead(ctx context.Context, arg string) (string, error) 
 	return w.resolve(ctx, arg, true)
 }
 
-const maxNearest = 40
-
 func (w workspace) nearest(path string, err error) error {
 	if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	for dir := filepath.Dir(path); w.within(dir); dir = filepath.Dir(dir) {
-		entries, readErr := os.ReadDir(dir)
-		if errors.Is(readErr, fs.ErrNotExist) {
-			continue
-		}
-		if readErr != nil || len(entries) == 0 {
-			return err
-		}
-		names := make([]string, 0, min(len(entries), maxNearest)+1)
-		for _, entry := range entries[:min(len(entries), maxNearest)] {
-			name := entry.Name()
-			if entry.IsDir() {
-				name += "/"
-			}
-			names = append(names, name)
-		}
-		if more := len(entries) - maxNearest; more > 0 {
-			names = append(names, fmt.Sprintf("and %d more", more))
-		}
-		return fmt.Errorf("%w. The closest directory that exists is %s, with: %s", err, w.relative(dir), strings.Join(names, ", "))
+	dir, names := fspath.Nearest(path, w.within)
+	if names == "" {
+		return err
 	}
-	return err
+	return fmt.Errorf("%w. "+fspath.NearestFmt, err, w.relative(dir), names)
 }
 
 func (w workspace) relative(path string) string {

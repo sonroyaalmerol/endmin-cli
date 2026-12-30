@@ -161,8 +161,8 @@ func TestGuidanceMissingWorkspaceFile(t *testing.T) {
 		t.Fatal("want a block for a missing workspace file")
 	}
 	want := "No such file in the workspace: missing.go. Find it with glob_files or grep_search."
-	if blk.Reason != want {
-		t.Fatalf("missing workspace read = %q, want %q", blk.Reason, want)
+	if !strings.HasPrefix(blk.Reason, want+" The closest directory that exists is ., with: ") {
+		t.Fatalf("missing workspace read = %q, want %q and what the closest directory holds", blk.Reason, want)
 	}
 	missing := "also-missing.go"
 	e.advanceTo(workflow.StageDesign)

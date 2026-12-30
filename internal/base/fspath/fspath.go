@@ -4,6 +4,7 @@ package fspath
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -217,6 +218,39 @@ func Rel(root, path string) (string, bool) {
 		return "", false
 	}
 	return filepath.ToSlash(rel), true
+}
+
+const maxNearest = 40
+
+// NearestFmt says what Nearest found: the directory, then its entries.
+const NearestFmt = "The closest directory that exists is %s, with: %s"
+
+// Nearest finds the closest directory above a missing path that exists and
+// that within allows, and lists its entries. It returns no names when there is
+// none, or nothing in it.
+func Nearest(path string, within func(string) bool) (dir, names string) {
+	for dir = filepath.Dir(path); within(dir); dir = filepath.Dir(dir) {
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil || len(entries) == 0 {
+			return "", ""
+		}
+		shown := make([]string, 0, min(len(entries), maxNearest)+1)
+		for _, entry := range entries[:min(len(entries), maxNearest)] {
+			name := entry.Name()
+			if entry.IsDir() {
+				name += "/"
+			}
+			shown = append(shown, name)
+		}
+		if more := len(entries) - maxNearest; more > 0 {
+			shown = append(shown, fmt.Sprintf("and %d more", more))
+		}
+		return dir, strings.Join(shown, ", ")
+	}
+	return "", ""
 }
 
 // pathKey normalises a path for comparison. filepath.Clean already resolves the
