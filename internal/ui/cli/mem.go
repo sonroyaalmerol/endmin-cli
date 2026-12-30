@@ -17,7 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -26,8 +25,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/cold"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	memorytools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 )
 
@@ -44,7 +41,6 @@ const (
 	memClearUsage           = "endmin mem clear --scope user|repo [--agent-dir <path>] [--cwd <path>]"
 	memCompactUsage         = "endmin mem compact [--age <duration>] [--agent-dir <path>] [--cwd <path>]"
 	memVerifyUsage          = "endmin mem verify [--agent-dir <path>] [--cwd <path>]"
-	memMigrateUsage         = "endmin mem migrate [--agent-dir <path>] [--cwd <path>]"
 )
 
 const memUsage = "mem commands:\n  " + memShowUsage +
@@ -58,8 +54,7 @@ const memUsage = "mem commands:\n  " + memShowUsage +
 	"\n  " + memConsolidateUsage +
 	"\n  " + memClearUsage +
 	"\n  " + memCompactUsage +
-	"\n  " + memVerifyUsage +
-	"\n  " + memMigrateUsage + `
+	"\n  " + memVerifyUsage + `
 
 Persistent memory lives under <agent-dir>/storage (--agent-dir, ENDMIN_DIR or ~/.endmin-cli),
 never inside the project.
@@ -77,11 +72,9 @@ const (
 	limitFlagName    = "limit"
 	kvDefaultBucket  = "state"
 	compactAge       = 30 * 24 * time.Hour
-	sessionsDirName  = "sessions"
 	integrityHealthy = "ok"
 
-	selectMigrations = `SELECT schema, version, applied_at FROM migrations ORDER BY schema, version`
-	selectArtifacts  = `SELECT uri, rev, glossary_hash FROM artifacts ORDER BY uri`
+	selectArtifacts = `SELECT uri, rev, glossary_hash FROM artifacts ORDER BY uri`
 )
 
 func Mem(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
@@ -114,8 +107,6 @@ func Mem(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 		return runMemCompact(ctx, rest, stdout)
 	case "verify":
 		return runMemVerify(ctx, rest, stdout)
-	case "migrate":
-		return runMemMigrate(ctx, rest, stdout)
 	case "help", "-h", "--help":
 		return errors.New(memUsage)
 	}
@@ -735,51 +726,4 @@ func reportGlossaryStatus(ctx context.Context, engine *storage.Engine, root stri
 		}
 	}
 	return nil
-}
-
-func runMemMigrate(ctx context.Context, args []string, stdout io.Writer) error {
-	flags, dirs := memFlagSet("migrate")
-	if _, err := parseExactly(flags, args, 0, memMigrateUsage); err != nil {
-		return err
-	}
-	if err := migrateAgentDir(ctx, dirs); err != nil {
-		return fmt.Errorf("mem migrate: %w", err)
-	}
-	return dirs.withEngine(ctx, storage.OpenEngineReadOnly, func(engine *storage.Engine) error {
-		return queryRows(ctx, engine, selectMigrations, func(rows *sql.Rows) error {
-			var name string
-			var version int
-			var applied int64
-			if err := rows.Scan(&name, &version, &applied); err != nil {
-				return err
-			}
-			_, err := fmt.Fprintf(stdout, "%s v%d applied %s\n", name, version, time.Unix(applied, 0).UTC().Format(time.RFC3339))
-			return err
-		})
-	})
-}
-
-func migrateAgentDir(ctx context.Context, dirs memDirs) error {
-	dir, err := AgentDir(*dirs.agentDir)
-	if err != nil {
-		return err
-	}
-	if err := WithStore(dir, func(*settings.Store) error { return nil }); err != nil {
-		return err
-	}
-	if err := dirs.withStore(ctx, func(*memory.Store, string) error { return nil }); err != nil {
-		return err
-	}
-	runStore, err := workflow.Open(dir, nil)
-	if err != nil {
-		return err
-	}
-	if err := runStore.Close(); err != nil {
-		return err
-	}
-	saved := &sessions.Store{Dir: filepath.Join(dir, sessionsDirName)}
-	if _, err := saved.List("", true); err != nil {
-		return err
-	}
-	return core.MigrateRuns(dir)
 }

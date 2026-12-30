@@ -30,14 +30,6 @@ func open(agentDir string) (*stream.Log, error) {
 	return streams, nil
 }
 
-func Migrate(agentDir string) error {
-	streams, err := open(agentDir)
-	if err != nil {
-		return err
-	}
-	return streams.Close()
-}
-
 func openReadOnly(agentDir string) (*stream.Log, error) {
 	pending, err := migrate.HasLegacyRuns(filepath.Join(agentDir, legacyDir))
 	if err != nil {

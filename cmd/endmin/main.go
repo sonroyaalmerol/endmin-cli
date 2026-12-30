@@ -109,7 +109,7 @@ func usage() error {
        endmin workflow cat [--agent-dir <path>] <vpath>
        endmin history sessions|events|runs|read [--agent-dir <path>]
        endmin config ls|get|set|unset|secret|models|import [--agent-dir <path>]
-       endmin mem show|set-instructions|set-rule|read|diff|commit|kv|recall|consolidate|clear|compact|verify|migrate [--agent-dir <path>]
+       endmin mem show|set-instructions|set-rule|read|diff|commit|kv|recall|consolidate|clear|compact|verify [--agent-dir <path>]
        endmin skills ls|add|rm|update [--agent-dir <path>] [GitHub URL]
        endmin metrics insights [--agent-dir <path>] [--since <duration>] [--json]
        endmin version

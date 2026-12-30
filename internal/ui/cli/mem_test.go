@@ -3,9 +3,7 @@ package cli
 import (
 	"bytes"
 	"database/sql"
-	"encoding/binary"
 	"errors"
-	"hash/crc32"
 	"io"
 	"log"
 	"log/slog"
@@ -21,7 +19,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -442,66 +439,6 @@ func TestMemVerifyFailsWhenTheDatabaseFailsItsIntegrityCheck(t *testing.T) {
 	}
 }
 
-func legacyKV(bucket, key, value string) []byte {
-	const put, commit = 1, 3
-	var log []byte
-	frame := func(op byte, bucket, key, value string) {
-		payload := binary.BigEndian.AppendUint16([]byte{op}, uint16(len(bucket)))
-		payload = append(payload, bucket...)
-		payload = binary.BigEndian.AppendUint32(payload, uint32(len(key)))
-		payload = append(append(payload, key...), value...)
-		log = binary.BigEndian.AppendUint32(log, uint32(len(payload)+crc32.Size))
-		log = binary.BigEndian.AppendUint32(log, crc32.Checksum(payload, crc32.MakeTable(crc32.Castagnoli)))
-		log = append(log, payload...)
-	}
-	frame(put, bucket, key, value)
-	frame(commit, "", "", "")
-	return log
-}
-
-func TestMemMigrateImportsEveryLegacyStore(t *testing.T) {
-	c := newMemCLI(t)
-	journal := `{"type":"session","id":"s1","cwd":"/work","created":"2026-01-02T03:04:05Z"}` + "\n"
-	metric := `{"ts":"2024-01-01T00:00:00Z","scope":{"runId":"run-1"}}` + "\n"
-	legacy := map[string][]byte{
-		"settings.db":       legacyKV("values", "theme", "dark"),
-		"memory.db":         legacyKV("instructions", "user", "imported from the old memory"),
-		"workflow-store.db": legacyKV("notes", "kept", "value"),
-		filepath.Join("metrics", "2024-01-01.jsonl"): []byte(metric),
-		filepath.Join("sessions", "s1.jsonl"):        []byte(journal),
-		filepath.Join("runs", "run-1", "meta.cbor"):  {0xa0},
-	}
-	for name, data := range legacy {
-		path := filepath.Join(c.agentDir, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	wantText(t, c.must(t, "", c.args("migrate")), "state v1 applied", "legacy:memory v1 applied",
-		"legacy:workflow-store v1 applied", "legacy:metrics v1 applied", "legacy:sessions v1 applied", "legacy:runs v1 applied")
-	wantText(t, c.must(t, "", c.args("show", "--scope", "user")), "imported from the old memory")
-
-	db, err := tier1.OpenSettingsSQLite(t.Context(), filepath.Join(c.agentDir, "settings.db"), 0o600)
-	if err != nil {
-		t.Fatalf("settings.db must be a SQLite database after migrate: %v", err)
-	}
-	var theme []byte
-	err = db.ViewTx(t.Context(), func(tx *tier1.Tx) (err error) {
-		theme, _, err = tx.Get("values", "theme")
-		return err
-	})
-	if err := errors.Join(err, db.Close()); err != nil {
-		t.Fatal(err)
-	}
-	if string(theme) != "dark" {
-		t.Fatalf("theme = %q, want the legacy setting", theme)
-	}
-}
-
 func TestMemRejectsBadArguments(t *testing.T) {
 	c := newMemCLI(t)
 	cases := map[string][]string{
@@ -530,7 +467,6 @@ func TestMemRejectsBadArguments(t *testing.T) {
 		"compact negative age":          c.args("compact", "--age", "-1s"),
 		"compact extra argument":        c.args("compact", "extra"),
 		"verify without a store":        {"verify", "--agent-dir", t.TempDir()},
-		"migrate extra argument":        c.args("migrate", "extra"),
 	}
 	for name, args := range cases {
 		if err := Mem(t.Context(), args, strings.NewReader(""), io.Discard); err == nil {

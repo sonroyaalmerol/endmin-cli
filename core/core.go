@@ -365,8 +365,6 @@ func DefaultAgentDir() (string, error) {
 	return filepath.Join(home, ".endmin-cli"), nil
 }
 
-func MigrateRuns(agentDir string) error { return runs.Migrate(agentDir) }
-
 type HistoryQuery = history.Query
 
 func RenderHistory(agentDir string, q HistoryQuery) (string, error) {
