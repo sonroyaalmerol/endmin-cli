@@ -26,7 +26,9 @@ const (
 	ReviewDiff      = "review_diff"
 	ReviewImpact    = "review_impact"
 	ReadArtifact    = "read_artifact"
-	reviewPageBytes = 24 << 10
+	// reviewPageBytes fills one tool result, with room for the note on the
+	// next page.
+	reviewPageBytes = toolloop.MaxToolTextBytes - 256
 )
 
 func init() {
