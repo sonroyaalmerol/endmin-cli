@@ -33,26 +33,15 @@ func TestDecodePermissionRequest(t *testing.T) {
 	}
 }
 
-func TestDecodeUnknownType(t *testing.T) {
-	ev := core.Event{Type: "custom_event", Data: map[string]any{"answer": 42}}
-	got := decode(ev)
-	raw, ok := got.(rawEventData)
-	if !ok {
-		t.Fatalf("decode returned %T", got)
-	}
-	if raw.Type != "custom_event" || raw.Raw == "" {
-		t.Fatalf("decode = %#v", raw)
-	}
-}
-
-func TestDecodeMarshalFailure(t *testing.T) {
-	ev := core.Event{Type: eventMessageChunk, Data: make(chan int)}
-	raw, ok := decode(ev).(rawEventData)
-	if !ok {
-		t.Fatalf("decode returned %T", decode(ev))
-	}
-	if raw.Type != eventMessageChunk || raw.Raw == "" {
-		t.Fatalf("decode = %#v", raw)
+func TestDecodeLeavesOutWhatTheUIDoesNotRead(t *testing.T) {
+	for _, ev := range []core.Event{
+		{Type: "custom_event", Data: map[string]any{"answer": 42}},
+		{Type: eventMessageChunk, Data: make(chan int)},
+		{Type: eventMessageChunk},
+	} {
+		if got := decode(ev); got != nil {
+			t.Errorf("decode(%s) = %#v, want nil", ev.Type, got)
+		}
 	}
 }
 
@@ -66,12 +55,8 @@ func TestDecodeTypedPayloadsMatchJSON(t *testing.T) {
 		{"message chunk", core.Event{Type: eventMessageChunk, Data: agent.TextChunk{Content: acp.ContentBlock{Type: "text", Text: "hello"}}}},
 		{"thought chunk", core.Event{Type: eventThoughtChunk, Data: agent.TextChunk{Content: acp.ContentBlock{Type: "text", Text: "thinking"}}}},
 		{"turn start", core.Event{Type: eventTurnStart, Data: agent.TurnStart{Cwd: "/work", Mode: "code", Model: "claude"}}},
-		{"turn end", core.Event{Type: eventTurnEnd, Data: agent.TurnEnd{StopReason: acp.StopEndTurn, ErrorMessage: "failed"}}},
-		{"mode update", core.Event{Type: eventModeUpdate, Data: agent.ModeUpdate{ModeID: "code"}}},
 		{"agent error", core.Event{Type: eventError, Data: agent.ErrorData{Message: "boom"}}},
 		{"core error", core.Event{Type: eventError, Data: core.ErrorData{Message: "boom"}}},
-		{"session update", core.Event{Type: eventSessionUpdate, Data: agent.SessionUpdateData{Kind: "tool_call_update", Update: json.RawMessage(`{"toolCallId":"call-1"}`)}}},
-		{"session update empty", core.Event{Type: eventSessionUpdate, Data: agent.SessionUpdateData{Kind: "tool_call_update"}}},
 		{"permission request", core.Event{Type: eventPermissionRequest, Data: agent.PermissionPrompt{
 			RequestID: "perm-1",
 			SessionID: "sess-1",
@@ -136,15 +121,6 @@ func TestDecodeTypedPayloadsMatchJSON(t *testing.T) {
 			Tool:   "screenshot",
 			Images: []core.ImageData{{MediaType: "image/png", Data: "aGVsbG8="}},
 		}}},
-		{"user images", core.Event{Type: eventUserImages, Data: core.UserImagesData{
-			Images: []core.ImageData{{MediaType: "image/png", Data: "aGVsbG8="}},
-		}}},
-		{"check started", core.Event{Type: eventCheckStarted, Data: coding.CheckStartedData{
-			Run:    "run-1",
-			Stage:  "execute",
-			Checks: []string{"go test ./..."},
-			Scope:  "all",
-		}}},
 		{"check finished", core.Event{Type: eventCheckFinished, Data: coding.CheckFinishedData{
 			ID:      "run-1",
 			Passed:  3,
@@ -156,15 +132,13 @@ func TestDecodeTypedPayloadsMatchJSON(t *testing.T) {
 		}}},
 		{"output rejected", core.Event{Type: eventOutputRejected, Data: coding.OutputRejectedData{Stage: "execute", Violations: []string{"missing test"}}}},
 		{"output accepted", core.Event{Type: eventOutputAccepted, Data: coding.OutputAcceptedData{Stage: "execute", Path: "out.md", Outcome: "accept", Markdown: "# Summary"}}},
-		{"evidence report", core.Event{Type: eventEvidenceReport, Data: coding.EvidenceReportData{Stage: "execute", Unverified: []string{"lint"}, Reasons: []string{"skipped"}}}},
-		{"evidence report empty slices", core.Event{Type: eventEvidenceReport, Data: coding.EvidenceReportData{Stage: "execute", Unverified: []string{}, Reasons: []string{}}}},
 		{"transition", core.Event{Type: eventTransition, Data: coding.TransitionData{Active: true, Label: "design"}}},
 	}
 	for _, tc := range events {
 		t.Run(tc.name, func(t *testing.T) {
 			typed := decode(tc.ev)
-			if _, ok := typed.(rawEventData); ok {
-				t.Fatalf("typed decode returned rawEventData: %#v", typed)
+			if typed == nil {
+				t.Fatal("decode returned nothing")
 			}
 			raw, err := json.Marshal(tc.ev.Data)
 			if err != nil {
@@ -179,12 +153,6 @@ func TestDecodeTypedPayloadsMatchJSON(t *testing.T) {
 				t.Fatalf("typed decode = %#v, want JSON decode %#v", typed, mapped)
 			}
 		})
-		t.Run(tc.name+" with another event type", func(t *testing.T) {
-			mismatched := decode(core.Event{Type: "other_event", Data: tc.ev.Data})
-			if _, ok := mismatched.(rawEventData); !ok {
-				t.Fatalf("decode with another event type = %T, want rawEventData", mismatched)
-			}
-		})
 	}
 }
 
@@ -196,7 +164,6 @@ func BenchmarkDecodeEvents(b *testing.B) {
 		{Type: eventMessageChunk, Data: agent.TextChunk{Content: acp.ContentBlock{Type: "text", Text: "hello world"}}},
 		{Type: eventThoughtChunk, Data: agent.TextChunk{Content: acp.ContentBlock{Type: "text", Text: "thinking"}}},
 		{Type: eventTurnStart, Data: agent.TurnStart{Cwd: "/work", Mode: "code", Model: "claude"}},
-		{Type: eventTurnEnd, Data: agent.TurnEnd{StopReason: acp.StopEndTurn}},
 		{Type: eventUserMessage, Data: core.UserMessageData{Text: "fix it", Kind: "prompt"}},
 		{Type: eventToolCall, Data: acp.ToolCallUpdate{
 			ToolCallID: "call-1",
@@ -226,14 +193,10 @@ func BenchmarkDecodeEvents(b *testing.B) {
 		{Type: eventPolicyViolation, Data: core.PolicyViolation{ToolCall: acp.ToolCallUpdate{ToolCallID: "call-1", Title: "rm -rf"}, Reason: "denied"}},
 		{Type: eventAgentFallback, Data: core.AgentFallback{Agent: "agy", LogFile: "/tmp/agy.log", Reason: "missing"}},
 		{Type: eventWorkflowUpdate, Data: core.WorkflowInfo{Name: "coding", Title: "Coding"}},
-		{Type: eventSessionUpdate, Data: agent.SessionUpdateData{Kind: "tool_call_update", Update: json.RawMessage(`{"toolCallId":"call-1","status":"completed"}`)}},
-		{Type: eventCheckStarted, Data: coding.CheckStartedData{Run: "run-1", Stage: "execute", Checks: []string{"go test ./..."}, Scope: "all"}},
 		{Type: eventCheckFinished, Data: coding.CheckFinishedData{ID: "run-1", Passed: 1}},
 		{Type: eventOutputAccepted, Data: coding.OutputAcceptedData{Stage: "execute", Path: "out.md", Outcome: "accept", Markdown: "# Summary"}},
 		{Type: eventOutputRejected, Data: coding.OutputRejectedData{Stage: "execute", Violations: []string{"missing test"}}},
-		{Type: eventEvidenceReport, Data: coding.EvidenceReportData{Stage: "execute", Unverified: []string{"lint"}, Reasons: []string{"skipped"}}},
 		{Type: eventTransition, Data: coding.TransitionData{Active: true, Label: "design"}},
-		{Type: eventModeUpdate, Data: agent.ModeUpdate{ModeID: "code"}},
 	}
 	b.ReportAllocs()
 	for b.Loop() {

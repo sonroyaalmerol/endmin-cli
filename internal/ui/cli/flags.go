@@ -33,6 +33,17 @@ func Flags(name string) (*flag.FlagSet, *string) {
 	return flags, flags.String("agent-dir", "", "agent state directory")
 }
 
+// Parse reads flags and what follows them, which must be count arguments.
+func Parse(flags *flag.FlagSet, args []string, count int, usage string) error {
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != count {
+		return fmt.Errorf("%s: usage: %s", flags.Name(), usage)
+	}
+	return nil
+}
+
 func WithStore(value string, fn func(*settings.Store) error) (err error) {
 	dir, err := AgentDir(value)
 	if err != nil {

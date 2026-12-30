@@ -255,23 +255,14 @@ func (a *App) flushPending() Cmd {
 }
 
 func (a *App) steerCmd(text string, with core.Attached) Cmd {
-	run := a.run
-	if run == nil {
-		return nil
-	}
-	ctx := a.ctx
-	return func() Msg {
-		// It is said, also when the frontend leaves right after.
-		ctx, cancel := detachedContext(ctx, sayTimeout)
-		defer cancel()
-		if err := run.SteerWith(ctx, text, with); err != nil {
-			return actionErrMsg{op: "steer", err: err}
-		}
-		return nil
-	}
+	return a.sayCmd("steer", Runner.SteerWith, text, with)
 }
 
 func (a *App) followUpCmd(text string, with core.Attached) Cmd {
+	return a.sayCmd("follow-up", Runner.FollowUpWith, text, with)
+}
+
+func (a *App) sayCmd(op string, say func(Runner, context.Context, string, core.Attached) error, text string, with core.Attached) Cmd {
 	run := a.run
 	if run == nil {
 		return nil
@@ -281,8 +272,8 @@ func (a *App) followUpCmd(text string, with core.Attached) Cmd {
 		// It is said, also when the frontend leaves right after.
 		ctx, cancel := detachedContext(ctx, sayTimeout)
 		defer cancel()
-		if err := run.FollowUpWith(ctx, text, with); err != nil {
-			return actionErrMsg{op: "follow-up", err: err}
+		if err := say(run, ctx, text, with); err != nil {
+			return actionErrMsg{op: op, err: err}
 		}
 		return nil
 	}

@@ -10,7 +10,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/chatlog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/toolview"
@@ -352,11 +351,7 @@ const (
 	eventToolCallUpdate     = "tool_call_update"
 	eventWorkerActivity     = "worker_activity"
 	eventToolImages         = "tool_images"
-	eventUserImages         = "user_images"
 	eventPlan               = "plan"
-	eventModeUpdate         = "mode_update"
-	eventUsage              = "usage"
-	eventCacheState         = "cache_state"
 	eventPermissionRequest  = "permission_request"
 	eventPermissionResolved = "permission_resolved"
 	eventError              = "error"
@@ -364,8 +359,6 @@ const (
 	eventWorkflowUpdate     = "workflow_update"
 	eventModelUpdate        = "model_update"
 	eventAccountUpdate      = "account_update"
-	eventEffortUpdate       = "effort_update"
-	eventToolsUpdate        = "tools_update"
 	eventPolicyViolation    = "policy_violation"
 	eventAgentFallback      = "agent_fallback"
 	eventAgentUnverified    = "agent_unverified"
@@ -375,33 +368,25 @@ const (
 	eventUIWidget           = "ui_widget"
 	eventUIRequest          = "ui_request"
 	eventUIResolved         = "ui_resolved"
-	eventCheckStarted       = "check_started"
 	eventCheckFinished      = "check_finished"
 	eventOutputRejected     = "output_rejected"
 	eventOutputAccepted     = "output_accepted"
-	eventEvidenceReport     = "evidence_report"
 	eventTransition         = "transition"
-	eventSessionStart       = "session_start"
-	eventSessionUpdate      = "session_update"
 )
 
-type turnStartData struct {
-	Cwd   string `json:"cwd"`
-	Mode  string `json:"mode"`
-	Model string `json:"model"`
-}
-
-type turnEndData struct {
-	StopReason   string `json:"stopReason"`
-	ErrorMessage string `json:"errorMessage"`
-}
-
-type queueData = core.Queue
-
-type userMessageData struct {
-	Text string `json:"text"`
-	Kind string `json:"kind"`
-}
+type (
+	queueData              = core.Queue
+	turnStartData          = agent.TurnStart
+	userMessageData        = core.UserMessageData
+	permissionResolvedData = agent.PermissionResolved
+	errorData              = core.ErrorData
+	accountUpdateData      = core.AccountUpdate
+	agentFallbackData      = core.AgentFallback
+	checkFinishedData      = coding.CheckFinishedData
+	outputRejectedData     = coding.OutputRejectedData
+	outputAcceptedData     = coding.OutputAcceptedData
+	transitionData         = coding.TransitionData
+)
 
 type contentBlockData = toolview.ContentBlock
 
@@ -424,26 +409,10 @@ type permissionPromptData struct {
 	Options   []permissionOptionData `json:"options"`
 }
 
-type permissionResolvedData struct {
-	RequestID string `json:"requestId"`
-	SessionID string `json:"sessionId"`
-	OptionID  string `json:"optionId"`
-	Kind      string `json:"kind"`
-	Cancelled bool   `json:"cancelled"`
-}
-
-type errorData struct {
-	Message string `json:"message"`
-}
-
 type planEntryData = toolview.PlanEntry
 
 type planData struct {
 	Entries []planEntryData `json:"entries"`
-}
-
-type modeUpdateData struct {
-	ModeID string `json:"modeId"`
 }
 
 type stageUpdateData struct {
@@ -452,45 +421,13 @@ type stageUpdateData struct {
 	Live  bool   `json:"live"`
 }
 
-type sessionStartData struct {
-	Stage int    `json:"stage"`
-	Name  string `json:"name"`
-	Live  bool   `json:"live"`
-}
-
-type sessionUpdateData struct {
-	Kind   string          `json:"kind"`
-	Update json.RawMessage `json:"update"`
-}
-
 type modelUpdateData struct {
 	Model string `json:"model"`
-}
-
-type accountUpdateData struct {
-	Provider string `json:"provider"`
-	Account  string `json:"account"`
-	From     string `json:"from,omitempty"`
-	Reason   string `json:"reason,omitempty"`
-}
-
-type effortUpdateData struct {
-	Effort string `json:"effort"`
-}
-
-type toolsUpdateData struct {
-	Tools []string `json:"tools"`
 }
 
 type policyViolationData struct {
 	ToolCall toolCallData `json:"toolCall"`
 	Reason   string       `json:"reason"`
-}
-
-type agentFallbackData struct {
-	Agent   string `json:"agent"`
-	LogFile string `json:"logFile"`
-	Reason  string `json:"reason"`
 }
 
 type bridgeRejectData struct {
@@ -531,284 +468,74 @@ type uiRequestData struct {
 	Cursor string `json:"cursor,omitempty"`
 }
 
-type checkStartedData struct {
-	Run    string   `json:"run"`
-	Stage  string   `json:"stage"`
-	Checks []string `json:"checks"`
-	Scope  string   `json:"scope"`
-}
-
-type checkFinishedData struct {
-	ID      string `json:"id"`
-	Passed  int    `json:"passed"`
-	Failed  int    `json:"failed"`
-	New     int    `json:"new"`
-	Unknown int    `json:"unknown"`
-	Fixed   int    `json:"fixed"`
-	Flaky   int    `json:"flaky"`
-}
-
-type outputRejectedData struct {
-	Stage      string   `json:"stage"`
-	Violations []string `json:"violations"`
-}
-
-type outputAcceptedData struct {
-	Stage    string `json:"stage"`
-	Path     string `json:"path"`
-	Outcome  string `json:"outcome"`
-	Markdown string `json:"markdown,omitempty"`
-}
-
-type evidenceReportData struct {
-	Stage      string   `json:"stage"`
-	Unverified []string `json:"unverified"`
-	Reasons    []string `json:"reasons"`
-}
-
-// transitionData mirrors the engine's stage handover announcement: Active marks
-// the gap between turns and Label names the stage the workflow moves toward.
-type transitionData struct {
-	Active bool   `json:"active"`
-	Label  string `json:"label"`
-}
-
-type rawEventData struct {
-	Type string
-	Raw  string
-}
-
+// decode is the data of an event as the UI reads it, whether it comes from
+// this process or from a log or daemon as JSON; nil for what the UI ignores.
 func decode(ev core.Event) any {
-	if ev.Data == nil {
+	read := readers[ev.Type]
+	if read == nil || ev.Data == nil {
 		return nil
 	}
+	// What a turn streams goes without the detour through JSON.
 	switch data := ev.Data.(type) {
 	case agent.TextChunk:
 		if ev.Type == eventMessageChunk || ev.Type == eventThoughtChunk {
 			return textChunkData{Content: toolview.ContentBlock{Type: data.Content.Type, Text: data.Content.Text}}
 		}
-	case agent.TurnStart:
-		if ev.Type == eventTurnStart {
-			return turnStartData{Cwd: data.Cwd, Mode: data.Mode, Model: data.Model}
-		}
-	case agent.TurnEnd:
-		if ev.Type == eventTurnEnd {
-			return turnEndData{StopReason: string(data.StopReason), ErrorMessage: data.ErrorMessage}
-		}
-	case agent.ModeUpdate:
-		if ev.Type == eventModeUpdate {
-			return modeUpdateData{ModeID: data.ModeID}
-		}
-	case agent.ErrorData:
-		if ev.Type == eventError {
-			return errorData{Message: data.Message}
-		}
-	case core.ErrorData:
-		if ev.Type == eventError {
-			return errorData{Message: data.Message}
-		}
-	case agent.SessionUpdateData:
-		if ev.Type == eventSessionUpdate && len(data.Update) > 0 {
-			return sessionUpdateData{Kind: data.Kind, Update: append(json.RawMessage(nil), data.Update...)}
-		}
-	case agent.PermissionPrompt:
-		if ev.Type == eventPermissionRequest {
-			out := permissionPromptData{
-				RequestID: data.RequestID,
-				SessionID: data.SessionID,
-				ToolCall:  convertToolCall(data.ToolCall),
-			}
-			if data.Options != nil {
-				out.Options = make([]permissionOptionData, len(data.Options))
-				for i, option := range data.Options {
-					out.Options[i] = permissionOptionData{OptionID: option.OptionID, Name: option.Name, Kind: option.Kind}
-				}
-			}
-			return out
-		}
-	case agent.PermissionResolved:
-		if ev.Type == eventPermissionResolved {
-			return permissionResolvedData{
-				RequestID: data.RequestID,
-				SessionID: data.SessionID,
-				OptionID:  data.OptionID,
-				Kind:      data.Kind,
-				Cancelled: data.Cancelled,
-			}
-		}
 	case acp.ToolCallUpdate:
 		if ev.Type == eventToolCall || ev.Type == eventToolCallUpdate {
 			return convertToolCall(data)
 		}
-	case acp.Plan:
-		if ev.Type == eventPlan {
-			out := planData{}
-			if data.Entries != nil {
-				out.Entries = make([]planEntryData, len(data.Entries))
-				for i, entry := range data.Entries {
-					out.Entries[i] = planEntryData{Content: entry.Content, Priority: entry.Priority, Status: entry.Status}
-				}
-			}
-			return out
-		}
-	case core.AccountUpdate:
-		if ev.Type == eventAccountUpdate {
-			return accountUpdateData{
-				Provider: data.Provider,
-				Account:  data.Account,
-				From:     data.From,
-				Reason:   data.Reason,
-			}
-		}
-	case core.UserMessageData:
-		if ev.Type == eventUserMessage {
-			return userMessageData{Text: data.Text, Kind: data.Kind}
-		}
-	case core.WorkflowInfo:
-		if ev.Type == eventWorkflowUpdate {
-			return workflowUpdateData(data)
-		}
-	case core.AgentFallback:
-		if ev.Type == eventAgentFallback || ev.Type == eventAgentUnverified {
-			return agentFallbackData{Agent: data.Agent, LogFile: data.LogFile, Reason: data.Reason}
-		}
-	case core.PolicyViolation:
-		if ev.Type == eventPolicyViolation {
-			return policyViolationData{ToolCall: convertToolCall(data.ToolCall), Reason: data.Reason}
-		}
-	case core.ToolImagesData:
-		if ev.Type == eventToolImages {
-			return data
-		}
-	case core.UserImagesData:
-		if ev.Type == eventUserImages {
-			return data
-		}
-	case coding.CheckStartedData:
-		if ev.Type == eventCheckStarted {
-			return checkStartedData{Run: data.Run, Stage: data.Stage, Checks: data.Checks, Scope: data.Scope}
-		}
-	case coding.CheckFinishedData:
-		if ev.Type == eventCheckFinished {
-			return checkFinishedData{
-				ID:      data.ID,
-				Passed:  data.Passed,
-				Failed:  data.Failed,
-				New:     data.New,
-				Unknown: data.Unknown,
-				Fixed:   data.Fixed,
-				Flaky:   data.Flaky,
-			}
-		}
-	case coding.OutputRejectedData:
-		if ev.Type == eventOutputRejected {
-			return outputRejectedData{Stage: data.Stage, Violations: data.Violations}
-		}
-	case coding.OutputAcceptedData:
-		if ev.Type == eventOutputAccepted {
-			return outputAcceptedData{
-				Stage:    data.Stage,
-				Path:     data.Path,
-				Outcome:  data.Outcome,
-				Markdown: data.Markdown,
-			}
-		}
-	case coding.EvidenceReportData:
-		if ev.Type == eventEvidenceReport {
-			out := evidenceReportData{Stage: data.Stage}
-			if len(data.Unverified) > 0 {
-				out.Unverified = data.Unverified
-			}
-			if len(data.Reasons) > 0 {
-				out.Reasons = data.Reasons
-			}
-			return out
-		}
-	case coding.TransitionData:
-		if ev.Type == eventTransition {
-			return transitionData{Active: data.Active, Label: data.Label}
-		}
 	}
-	raw, err := base.Marshal(ev.Data)
+	return read(ev.Data)
+}
+
+var readers = map[string]func(any) any{
+	eventTurnStart:          readAs[turnStartData],
+	eventQueueUpdate:        readAs[queueData],
+	eventQueueRestored:      readAs[queueData],
+	eventUserMessage:        readAs[userMessageData],
+	eventToolImages:         readAs[core.ToolImagesData],
+	eventMessageChunk:       readAs[textChunkData],
+	eventThoughtChunk:       readAs[textChunkData],
+	eventToolCall:           readAs[toolCallData],
+	eventToolCallUpdate:     readAs[toolCallData],
+	eventPermissionRequest:  readAs[permissionPromptData],
+	eventPermissionResolved: readAs[permissionResolvedData],
+	eventError:              readAs[errorData],
+	eventPlan:               readAs[planData],
+	eventStageUpdate:        readAs[stageUpdateData],
+	eventWorkflowUpdate:     readAs[workflowUpdateData],
+	eventModelUpdate:        readAs[modelUpdateData],
+	eventAccountUpdate:      readAs[accountUpdateData],
+	eventPolicyViolation:    readAs[policyViolationData],
+	eventAgentFallback:      readAs[agentFallbackData],
+	eventAgentUnverified:    readAs[agentFallbackData],
+	eventBridgeReject:       readAs[bridgeRejectData],
+	eventUINotify:           readAs[notifyData],
+	eventUIStatus:           readAs[statusData],
+	eventUIWidget:           readAs[widgetData],
+	eventWorkerActivity:     readAs[workerActivityData],
+	eventUIResolved:         readAs[uiResolvedData],
+	eventUIRequest:          readAs[uiRequestData],
+	eventCheckFinished:      readAs[checkFinishedData],
+	eventOutputRejected:     readAs[outputRejectedData],
+	eventOutputAccepted:     readAs[outputAcceptedData],
+	eventTransition:         readAs[transitionData],
+}
+
+func readAs[T any](data any) any {
+	if typed, ok := data.(T); ok {
+		return typed
+	}
+	raw, err := base.Marshal(data)
 	if err != nil {
-		return rawEventData{Type: ev.Type, Raw: err.Error()}
+		return nil
 	}
-	fallback := rawEventData{Type: ev.Type, Raw: borrow.Own(raw)}
-	switch ev.Type {
-	case eventTurnStart:
-		return decodeInto[turnStartData](raw, fallback)
-	case eventTurnEnd:
-		return decodeInto[turnEndData](raw, fallback)
-	case eventQueueUpdate, eventQueueRestored:
-		return decodeInto[queueData](raw, fallback)
-	case eventUserMessage:
-		return decodeInto[userMessageData](raw, fallback)
-	case eventToolImages:
-		return decodeInto[core.ToolImagesData](raw, fallback)
-	case eventUserImages:
-		return decodeInto[core.UserImagesData](raw, fallback)
-	case eventMessageChunk, eventThoughtChunk:
-		return decodeInto[textChunkData](raw, fallback)
-	case eventToolCall, eventToolCallUpdate:
-		return decodeInto[toolCallData](raw, fallback)
-	case eventPermissionRequest:
-		return decodeInto[permissionPromptData](raw, fallback)
-	case eventPermissionResolved:
-		return decodeInto[permissionResolvedData](raw, fallback)
-	case eventError:
-		return decodeInto[errorData](raw, fallback)
-	case eventPlan:
-		return decodeInto[planData](raw, fallback)
-	case eventModeUpdate:
-		return decodeInto[modeUpdateData](raw, fallback)
-	case eventStageUpdate:
-		return decodeInto[stageUpdateData](raw, fallback)
-	case eventWorkflowUpdate:
-		return decodeInto[workflowUpdateData](raw, fallback)
-	case eventSessionStart:
-		return decodeInto[sessionStartData](raw, fallback)
-	case eventSessionUpdate:
-		return decodeInto[sessionUpdateData](raw, fallback)
-	case eventModelUpdate:
-		return decodeInto[modelUpdateData](raw, fallback)
-	case eventAccountUpdate:
-		return decodeInto[accountUpdateData](raw, fallback)
-	case eventEffortUpdate:
-		return decodeInto[effortUpdateData](raw, fallback)
-	case eventToolsUpdate:
-		return decodeInto[toolsUpdateData](raw, fallback)
-	case eventPolicyViolation:
-		return decodeInto[policyViolationData](raw, fallback)
-	case eventAgentFallback, eventAgentUnverified:
-		return decodeInto[agentFallbackData](raw, fallback)
-	case eventBridgeReject:
-		return decodeInto[bridgeRejectData](raw, fallback)
-	case eventUINotify:
-		return decodeInto[notifyData](raw, fallback)
-	case eventUIStatus:
-		return decodeInto[statusData](raw, fallback)
-	case eventUIWidget:
-		return decodeInto[widgetData](raw, fallback)
-	case eventWorkerActivity:
-		return decodeInto[workerActivityData](raw, fallback)
-	case eventUIResolved:
-		return decodeInto[uiResolvedData](raw, fallback)
-	case eventUIRequest:
-		return decodeInto[uiRequestData](raw, fallback)
-	case eventCheckStarted:
-		return decodeInto[checkStartedData](raw, fallback)
-	case eventCheckFinished:
-		return decodeInto[checkFinishedData](raw, fallback)
-	case eventOutputRejected:
-		return decodeInto[outputRejectedData](raw, fallback)
-	case eventOutputAccepted:
-		return decodeInto[outputAcceptedData](raw, fallback)
-	case eventEvidenceReport:
-		return decodeInto[evidenceReportData](raw, fallback)
-	case eventTransition:
-		return decodeInto[transitionData](raw, fallback)
+	var out T
+	if err := base.Unmarshal(raw, &out); err != nil {
+		return nil
 	}
-	return fallback
+	return out
 }
 
 func convertToolCall(src acp.ToolCallUpdate) toolCallData {
@@ -856,14 +583,6 @@ func convertToolCall(src acp.ToolCallUpdate) toolCallData {
 	}
 	if len(src.RawOutput) > 0 {
 		out.RawOutput = append(json.RawMessage(nil), src.RawOutput...)
-	}
-	return out
-}
-
-func decodeInto[T any](raw []byte, fallback rawEventData) any {
-	var out T
-	if err := base.Unmarshal(raw, &out); err != nil {
-		return fallback
 	}
 	return out
 }

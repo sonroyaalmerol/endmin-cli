@@ -379,17 +379,13 @@ func TestResolveAgentDirMatchesCoreDefault(t *testing.T) {
 	if got != want {
 		t.Fatalf("AgentDir() = %q, want %q", got, want)
 	}
-	store, err := openWorkflowStore("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := store.Close(); err != nil {
-			t.Errorf("close store: %v", err)
+	if err := withWorkflowStore("", func(store workflow.Store) error {
+		if store.AgentDir != want {
+			t.Errorf("store agent dir = %q, want %q", store.AgentDir, want)
 		}
-	})
-	if store.AgentDir != want {
-		t.Fatalf("store agent dir = %q, want %q", store.AgentDir, want)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	flagDir := filepath.Join(t.TempDir(), "flag")
 	got, err = AgentDir(flagDir)

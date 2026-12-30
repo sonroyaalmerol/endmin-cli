@@ -19,166 +19,74 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
-func (s *Server) configStore(cmd command) (Settings, bool) {
+// withSettings answers cmd with what do makes of the settings.
+func (s *Server) withSettings(cmd command, do func(Settings) (any, error)) {
 	if s.settings == nil {
 		s.respondError(cmd, ErrNoSettings)
-		return nil, false
-	}
-	return s.settings, true
-}
-
-func (s *Server) getConfig(cmd command) {
-	store, ok := s.configStore(cmd)
-	if !ok {
 		return
 	}
-	entries, err := store.Entries()
+	data, err := do(s.settings)
 	if err != nil {
 		s.respondError(cmd, err)
 		return
+	}
+	s.respondOK(cmd, data)
+}
+
+func getConfig(store Settings) (any, error) {
+	entries, err := store.Entries()
+	if err != nil {
+		return nil, err
 	}
 	statuses, err := store.SecretStatuses()
 	if err != nil {
-		s.respondError(cmd, err)
-		return
+		return nil, err
 	}
 	list := make([]configEntryData, 0, len(entries))
 	for _, entry := range entries {
-		list = append(list, configEntryData{
-			Key:    entry.Key,
-			Value:  entry.Value,
-			Source: entry.Source.String(),
-		})
+		list = append(list, configEntryData{Key: entry.Key, Value: entry.Value, Source: entry.Source.String()})
 	}
-	s.respondOK(cmd, configData{Entries: list, Secrets: statuses})
+	return configData{Entries: list, Secrets: statuses}, nil
 }
 
-func (s *Server) setConfig(cmd command) {
-	store, ok := s.configStore(cmd)
-	if !ok {
-		return
-	}
-	key, err := requireKey(cmd)
-	if err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	if err := store.Set(key, cmd.Value); err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	s.respondEntry(cmd, store, key)
-}
-
-func (s *Server) unsetConfig(cmd command) {
-	store, ok := s.configStore(cmd)
-	if !ok {
-		return
-	}
-	key, err := requireKey(cmd)
-	if err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	if err := store.Unset(key); err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	s.respondEntry(cmd, store, key)
-}
-
-func (s *Server) setSecret(cmd command) {
-	store, ok := s.configStore(cmd)
-	if !ok {
-		return
-	}
-	name, err := requireName(cmd)
-	if err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	if err := store.SetSecret(name, cmd.Value); err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	_, hint := store.SecretStatus(name)
-	s.respondOK(cmd, secretData{Name: name, Status: hint})
-}
-
-func (s *Server) deleteSecret(cmd command) {
-	store, ok := s.configStore(cmd)
-	if !ok {
-		return
-	}
-	name, err := requireName(cmd)
-	if err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	if err := store.DeleteSecret(name); err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	s.respondOK(cmd, secretData{Name: name})
-}
-
-func (s *Server) getModelConfig(cmd command) {
-	store, ok := s.configStore(cmd)
-	if !ok {
-		return
-	}
-	doc, err := store.ModelConfigDoc()
-	if err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	s.respondOK(cmd, modelConfigData{Doc: string(doc)})
-}
-
-func (s *Server) setModelConfig(cmd command) {
-	store, ok := s.configStore(cmd)
-	if !ok {
-		return
-	}
-	if err := store.SetModelConfig([]byte(cmd.Value)); err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	doc, err := store.ModelConfigDoc()
-	if err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	s.respondOK(cmd, modelConfigData{Doc: string(doc)})
-}
-
-func (s *Server) respondEntry(cmd command, store Settings, key string) {
-	entry, err := store.Get(key)
-	if err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	s.respondOK(cmd, configEntryData{
-		Key:    entry.Key,
-		Value:  entry.Value,
-		Source: entry.Source.String(),
+// changeConfig makes a change to one setting and answers with what it is now.
+func (s *Server) changeConfig(cmd command, change func(store Settings, key string) error) {
+	s.withSettings(cmd, func(store Settings) (any, error) {
+		key := strings.TrimSpace(cmd.Key)
+		if key == "" {
+			return nil, ErrNoKey
+		}
+		if err := change(store, key); err != nil {
+			return nil, err
+		}
+		entry, err := store.Get(key)
+		if err != nil {
+			return nil, err
+		}
+		return configEntryData{Key: entry.Key, Value: entry.Value, Source: entry.Source.String()}, nil
 	})
 }
 
-func requireKey(cmd command) (string, error) {
-	key := strings.TrimSpace(cmd.Key)
-	if key == "" {
-		return "", ErrNoKey
-	}
-	return key, nil
+func (s *Server) changeSecret(cmd command, change func(store Settings, name string) (status string, err error)) {
+	s.withSettings(cmd, func(store Settings) (any, error) {
+		name := strings.TrimSpace(cmd.Name)
+		if name == "" {
+			return nil, ErrNoSecretName
+		}
+		status, err := change(store, name)
+		if err != nil {
+			return nil, err
+		}
+		return secretData{Name: name, Status: status}, nil
+	})
 }
 
-func requireName(cmd command) (string, error) {
-	name := strings.TrimSpace(cmd.Name)
-	if name == "" {
-		return "", ErrNoSecretName
+func getModelConfig(store Settings) (any, error) {
+	doc, err := store.ModelConfigDoc()
+	if err != nil {
+		return nil, err
 	}
-	return name, nil
+	return modelConfigData{Doc: string(doc)}, nil
 }
 
 var (
@@ -622,19 +530,30 @@ func (s *Server) handle(cmd command) {
 	case CommandGetModels:
 		s.models(cmd)
 	case CommandGetConfig:
-		s.getConfig(cmd)
+		s.withSettings(cmd, getConfig)
 	case CommandSetConfig:
-		s.setConfig(cmd)
+		s.changeConfig(cmd, func(store Settings, key string) error { return store.Set(key, cmd.Value) })
 	case CommandUnsetConfig:
-		s.unsetConfig(cmd)
+		s.changeConfig(cmd, Settings.Unset)
 	case CommandSetSecret:
-		s.setSecret(cmd)
+		s.changeSecret(cmd, func(store Settings, name string) (string, error) {
+			if err := store.SetSecret(name, cmd.Value); err != nil {
+				return "", err
+			}
+			_, status := store.SecretStatus(name)
+			return status, nil
+		})
 	case CommandDeleteSecret:
-		s.deleteSecret(cmd)
+		s.changeSecret(cmd, func(store Settings, name string) (string, error) { return "", store.DeleteSecret(name) })
 	case CommandGetModelConfig:
-		s.getModelConfig(cmd)
+		s.withSettings(cmd, getModelConfig)
 	case CommandSetModelConfig:
-		s.setModelConfig(cmd)
+		s.withSettings(cmd, func(store Settings) (any, error) {
+			if err := store.SetModelConfig([]byte(cmd.Value)); err != nil {
+				return nil, err
+			}
+			return getModelConfig(store)
+		})
 	case CommandCloseRun:
 		s.closeRun(cmd)
 	case CommandPrompt:

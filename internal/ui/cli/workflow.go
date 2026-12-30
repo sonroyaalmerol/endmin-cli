@@ -2,9 +2,7 @@ package cli
 
 import (
 	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -37,9 +35,9 @@ func Workflow(args []string) error {
 	case "export":
 		return runWorkflowExport(args[1:])
 	case "ls":
-		return runWorkflowLs(args[1:])
+		return runWorkflowRead("ls", args[1:], listVirtual)
 	case "cat":
-		return runWorkflowCat(args[1:])
+		return runWorkflowRead("cat", args[1:], catVirtual)
 	case "validate":
 		return runWorkflowValidate(args[1:])
 	case "help", "-h", "--help":
@@ -48,25 +46,28 @@ func Workflow(args []string) error {
 	return fmt.Errorf("workflow: unknown subcommand %q\n%s", args[0], workflowUsage)
 }
 
-func openWorkflowStore(value string) (workflow.Store, error) {
-	dir, err := AgentDir(value)
+func withWorkflowStore(agentDir string, do func(workflow.Store) error) (err error) {
+	dir, err := AgentDir(agentDir)
 	if err != nil {
-		return workflow.Store{}, err
+		return err
 	}
 	// The store is shared by every workflow type; inspect it with the
 	// contracts of the default one.
 	wt, err := core.LookupType(core.DefaultType)
 	if err != nil {
-		return workflow.Store{}, err
+		return err
 	}
-	return workflow.Open(dir, wt.Contracts)
+	store, err := workflow.Open(dir, wt.Contracts)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, store.Close()) }()
+	return do(store)
 }
 
-func runWorkflowExport(args []string) (err error) {
-	flags := flag.NewFlagSet("workflow export", flag.ContinueOnError)
-	flags.SetOutput(os.Stderr)
+func runWorkflowExport(args []string) error {
+	flags, agentDir := Flags("workflow export")
 	all := flags.Bool("all", false, "export every run")
-	agentDir := flags.String("agent-dir", "", "agent state directory")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -80,14 +81,7 @@ func runWorkflowExport(args []string) (err error) {
 	default:
 		return errors.New("workflow export: usage: endmin workflow export [--all] [--agent-dir <path>] <run-id> <dir>")
 	}
-	store, err := openWorkflowStore(*agentDir)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		err = errors.Join(err, store.Close())
-	}()
-	return exportStore(store, runID, *all, target)
+	return withWorkflowStore(*agentDir, func(store workflow.Store) error { return exportStore(store, runID, *all, target) })
 }
 
 func exportStore(store workflow.Store, runID string, all bool, target string) error {
@@ -192,29 +186,20 @@ func writeExport(target string, data []byte, mode fs.FileMode) (err error) {
 	return f.Chmod(perm)
 }
 
-func runWorkflowLs(args []string) (err error) {
-	flags := flag.NewFlagSet("workflow ls", flag.ContinueOnError)
-	flags.SetOutput(os.Stderr)
-	agentDir := flags.String("agent-dir", "", "agent state directory")
-	if err := flags.Parse(args); err != nil {
+// runWorkflowRead prints what read finds at the vpath in args.
+func runWorkflowRead[T string | []byte](name string, args []string, read func(workflow.Store, string) (T, error)) error {
+	flags, agentDir := Flags("workflow " + name)
+	if err := Parse(flags, args, 1, "endmin workflow "+name+" [--agent-dir <path>] <vpath>"); err != nil {
 		return err
 	}
-	if flags.NArg() != 1 {
-		return errors.New("workflow ls: usage: endmin workflow ls [--agent-dir <path>] <vpath>")
-	}
-	store, err := openWorkflowStore(*agentDir)
-	if err != nil {
+	return withWorkflowStore(*agentDir, func(store workflow.Store) error {
+		found, err := read(store, flags.Arg(0))
+		if err != nil {
+			return err
+		}
+		_, err = os.Stdout.Write([]byte(found))
 		return err
-	}
-	defer func() {
-		err = errors.Join(err, store.Close())
-	}()
-	text, err := listVirtual(store, flags.Arg(0))
-	if err != nil {
-		return err
-	}
-	_, err = io.WriteString(os.Stdout, text)
-	return err
+	})
 }
 
 func listVirtual(store workflow.Store, raw string) (string, error) {
@@ -245,31 +230,6 @@ func listVirtual(store workflow.Store, raw string) (string, error) {
 		return "", nil
 	}
 	return strings.Join(lines, "\n") + "\n", nil
-}
-
-func runWorkflowCat(args []string) (err error) {
-	flags := flag.NewFlagSet("workflow cat", flag.ContinueOnError)
-	flags.SetOutput(os.Stderr)
-	agentDir := flags.String("agent-dir", "", "agent state directory")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	if flags.NArg() != 1 {
-		return errors.New("workflow cat: usage: endmin workflow cat [--agent-dir <path>] <vpath>")
-	}
-	store, err := openWorkflowStore(*agentDir)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		err = errors.Join(err, store.Close())
-	}()
-	data, err := catVirtual(store, flags.Arg(0))
-	if err != nil {
-		return err
-	}
-	_, err = os.Stdout.Write(data)
-	return err
 }
 
 func catVirtual(store workflow.Store, raw string) ([]byte, error) {

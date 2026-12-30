@@ -289,8 +289,6 @@ func (r *fakeRun) observe(data any) {
 		r.status.Current = cmp.Or(value.Model, r.status.Current)
 	case modelUpdateData:
 		r.status.Current = cmp.Or(value.Model, r.status.Current)
-	case effortUpdateData:
-		r.status.Effort = cmp.Or(value.Effort, r.status.Effort)
 	case workerActivityData:
 		r.status.Worker = cmp.Or(value.Model, r.status.Worker)
 	case stageUpdateData:

@@ -46,24 +46,17 @@ func runHistorySessions(args []string) error {
 	flags, agentDir := Flags("history sessions")
 	all := flags.Bool("all", false, "list sessions of every project")
 	cwd := flags.String("cwd", "", "project directory, defaults to the current directory")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	if flags.NArg() != 0 {
-		return errors.New("history sessions: usage: endmin history sessions [--all] [--cwd <path>] [--agent-dir <path>]")
-	}
-	dir, err := AgentDir(*agentDir)
-	if err != nil {
+	if err := Parse(flags, args, 0, "endmin history sessions [--all] [--cwd <path>] [--agent-dir <path>]"); err != nil {
 		return err
 	}
 	q := core.HistoryQuery{Action: "sessions", All: *all}
 	if !*all {
-		q.Cwd, err = resolvedCwd(*cwd)
-		if err != nil {
+		var err error
+		if q.Cwd, err = resolvedCwd(*cwd); err != nil {
 			return err
 		}
 	}
-	return writeHistory(dir, q)
+	return writeHistory(*agentDir, q)
 }
 
 func runHistoryEvents(args []string) error {
@@ -77,17 +70,10 @@ func runHistoryEvents(args []string) error {
 	count := flags.String("count", "", "group matching events by type or by a dotted JSON data field path")
 	var sum Strings
 	flags.Var(&sum, "sum", "dotted JSON data field path of a number to add up in each count group; repeat for more")
-	if err := flags.Parse(args); err != nil {
+	if err := Parse(flags, args, 1, historyEventsUsage); err != nil {
 		return err
 	}
-	if flags.NArg() != 1 {
-		return errors.New("history events: usage: " + historyEventsUsage)
-	}
-	dir, err := AgentDir(*agentDir)
-	if err != nil {
-		return err
-	}
-	return writeHistory(dir, core.HistoryQuery{
+	return writeHistory(*agentDir, core.HistoryQuery{
 		Action: "events", Session: flags.Arg(0), Types: types, Grep: *grep, Offset: *offset, Limit: *limit,
 		Bytes: *bytes, Count: *count, Sum: sum,
 	})
@@ -95,32 +81,18 @@ func runHistoryEvents(args []string) error {
 
 func runHistoryRuns(args []string) error {
 	flags, agentDir := Flags("history runs")
-	if err := flags.Parse(args); err != nil {
+	if err := Parse(flags, args, 0, "endmin history runs [--agent-dir <path>]"); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 {
-		return errors.New("history runs: usage: endmin history runs [--agent-dir <path>]")
-	}
-	dir, err := AgentDir(*agentDir)
-	if err != nil {
-		return err
-	}
-	return writeHistory(dir, core.HistoryQuery{Action: "runs"})
+	return writeHistory(*agentDir, core.HistoryQuery{Action: "runs"})
 }
 
 func runHistoryRead(args []string) error {
 	flags, agentDir := Flags("history read")
-	if err := flags.Parse(args); err != nil {
+	if err := Parse(flags, args, 1, "endmin history read [--agent-dir <path>] <path>"); err != nil {
 		return err
 	}
-	if flags.NArg() != 1 {
-		return errors.New("history read: usage: endmin history read [--agent-dir <path>] <path>")
-	}
-	dir, err := AgentDir(*agentDir)
-	if err != nil {
-		return err
-	}
-	return writeHistory(dir, core.HistoryQuery{Action: "read", Path: flags.Arg(0)})
+	return writeHistory(*agentDir, core.HistoryQuery{Action: "read", Path: flags.Arg(0)})
 }
 
 func resolvedCwd(value string) (string, error) {
@@ -132,7 +104,11 @@ func resolvedCwd(value string) (string, error) {
 }
 
 func writeHistory(agentDir string, q core.HistoryQuery) error {
-	text, err := core.RenderHistory(agentDir, q)
+	dir, err := AgentDir(agentDir)
+	if err != nil {
+		return err
+	}
+	text, err := core.RenderHistory(dir, q)
 	if err != nil {
 		return err
 	}
