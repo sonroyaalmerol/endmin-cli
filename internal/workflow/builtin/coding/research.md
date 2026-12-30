@@ -8,6 +8,8 @@ On bug, build or behaviour tasks, run {{tool "workflow_check"}} for a baseline a
 
 For performance work, identify the project’s own benchmarks, representative inputs and build targets. Pass the exact commands and requested metrics to Execute so it can measure the starting point before edits.
 
+For a clean-up, such as removing dead code or merging duplicates, start with {{tool "code_leftovers"}} and the project's own linter instead of reading for it. Judge every candidate: {{tool "grep_search"}} its name for uses in strings, templates, generated code, build tags and other languages, and look in {{tool "git_inspect"}} log for when it lost its last caller, since a call dropped by accident is a bug to report and not code to delete. List under Findings what is safe to delete, with its tests, what copies to merge and where the shared code belongs, and what stays and why. Behaviour must not change.
+
 On a recovery pass, investigate what the earlier blocker needs (ownership, call order, another mechanism, or a narrower goal that still serves the task) and record which approaches are ruled out.
 
 Save `research.md`: findings, evidence by path and line with the signatures that matter, constraints, unknowns. Keep it short. No design commitment and no project edits.

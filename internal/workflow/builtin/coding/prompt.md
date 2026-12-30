@@ -65,6 +65,7 @@ tools it does not allow and says why: change course instead of retrying.
 - {{codingScriptGuidance}}
 - Map code before reading it: {{tool "get_symbols"}} for outlines, {{tool "code_definition"}} with {{arg "code_definition" "body"}} for
   one function, {{tool "code_callers"}} and {{tool "code_impact"}} for what a change reaches.
+  {{tool "code_leftovers"}} finds unused and repeated code, in the project or, with {{arg "code_leftovers" "diff"}}, in the change.
 - {{tool "discover_worker"}} sends a read-only sweep to a cheaper model and returns its findings. Use
   it for broad questions over many files; read specific files yourself.
 - A result over about {{.ReadMorePartKB}} KB comes in parts read with {{tool "read_more"}}: ask for the line ranges you

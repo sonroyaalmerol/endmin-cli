@@ -24,6 +24,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph/leftovers"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
@@ -89,6 +91,9 @@ func (e *Engine) verifyHandoff(ctx context.Context, marker spec.Marker, outcome 
 		return "", e.keepOpen(markdown, "", prior, incomplete), nil
 	}
 	prompt := e.verifyPrompt(marker.ID) + e.principleCandidates(ctx, marker.ID)
+	if left := e.leftovers(ctx, marker.ID); left != "" {
+		prompt += fmt.Sprintf(VerifyLeftoversFmt, left)
+	}
 	if strings.TrimSpace(prior) != "" {
 		prompt += fmt.Sprintf(verifyPriorFmt, strings.TrimSpace(prior))
 	}
@@ -188,6 +193,9 @@ func (e *Engine) keepOpen(markdown, note, prior, incomplete string) string {
 	return withVerification(markdown, text)
 }
 
+// changeLeftovers bounds the leftovers of one change shown of each kind.
+const changeLeftovers = 30
+
 // premiseReturns is how many returns from verification mean that as many
 // fixes failed the same gate, which is when the premise they share is
 // suspect.
@@ -215,6 +223,24 @@ func (e *Engine) principleCandidates(ctx context.Context, runID string) string {
 		texts[i] = strings.TrimSpace(principles.Text(name).String())
 	}
 	return fmt.Sprintf(VerifyPrinciplesFmt, codecheck.List(found), strings.Join(texts, "\n\n"))
+}
+
+// leftovers is the code a fixed check says the run's change left unused or
+// copied; empty without any.
+func (e *Engine) leftovers(ctx context.Context, runID string) string {
+	diff, err := e.runDiff(ctx, runID)
+	if err != nil || diff == "" {
+		return ""
+	}
+	graph, err := codegraph.Build(ctx, e.host.Cwd(), e.codeGraphOptions())
+	if err != nil {
+		return ""
+	}
+	report, err := leftovers.Find(ctx, graph)
+	if err != nil {
+		return ""
+	}
+	return report.After(leftovers.ChangeOf(diff)).Format(changeLeftovers)
 }
 
 // reviewHandoff is the engine's verifier: the review worker, on the Reviewer

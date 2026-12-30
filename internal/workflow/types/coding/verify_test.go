@@ -198,6 +198,17 @@ func TestTheReviewerJudgesWhereThePrinciplesMayBeBroken(t *testing.T) {
 	}
 }
 
+func TestTheReviewerJudgesTheCodeAChangeLeftUnused(t *testing.T) {
+	e, _, calls := verifying(t, spec.OutcomeApprove)
+	writeFile(t, e.host.Cwd(), "cache/load.go", "package cache\n\nfunc leftBehind() {}\n")
+	if res := handOff(t, e, doneHandoff); res.IsError {
+		t.Fatalf("hand off: %+v", res)
+	}
+	if prompt := (*calls)[0].prompt; !strings.Contains(prompt, "cache/load.go:3-3 func leftBehind") {
+		t.Fatalf("the reviewer was not given the unused function:\n%s", prompt)
+	}
+}
+
 func TestTheSecondReturnAsksToTestThePremise(t *testing.T) {
 	e, _, _ := verifying(t, spec.OutcomeChanges, spec.OutcomeChanges)
 	reports := []string{"## Findings\ncache/cache.go:3: first finding.", "## Findings\ncache/cache.go:3: second finding."}

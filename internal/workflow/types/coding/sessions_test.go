@@ -1017,6 +1017,41 @@ func allowedToolCall(t *testing.T, e *env, tool string, input map[string]any, id
 	}
 }
 
+func TestASmallChangeThatLeavesUnusedCodeIsRefined(t *testing.T) {
+	var refined string
+	e, id := passTestEnv(t, func(e *env, pass int, stage string) string {
+		if stage == "review" {
+			return reviewSubmit("approve", "Checked the contents of retry.go.")
+		}
+		if pass == 1 {
+			if err := os.WriteFile(filepath.Join(e.project, "retry.go"), []byte("package retry\n\nfunc leftBehind() {}\n"), 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+		return testkit.LLMSubmit("## Changes\nDone.\n\n## Checks\nRan focused tests.", "done")
+	})
+	e.set(func() {
+		script := e.llmScript
+		e.llmScript = func(n int, request map[string]any) string {
+			if testkit.LLMStage(request) == "implement" {
+				refined = fmt.Sprint(request)
+			}
+			return script(n, request)
+		}
+	})
+	allowedToolCall(t, e, "implement_worker", map[string]any{"prompt": "Implement the change"}, id)
+	if res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`); err != nil || res.IsError {
+		t.Fatalf("implement pass = %+v, %v", res, err)
+	}
+	allowedToolCall(t, e, "refine_worker", map[string]any{}, id)
+	if res, err := e.execute("refine_worker", `{}`); err != nil || res.IsError {
+		t.Fatalf("refine pass = %+v, %v", res, err)
+	}
+	if !strings.Contains(refined, "retry.go:3-3 func leftBehind") {
+		t.Fatalf("the refine pass was not given the unused function:\n%s", refined)
+	}
+}
+
 func TestGuardrails_RefineStallsWhenItChangesNothing(t *testing.T) {
 	e, id := passTestEnv(t, func(e *env, pass int, stage string) string {
 		if stage == "review" {

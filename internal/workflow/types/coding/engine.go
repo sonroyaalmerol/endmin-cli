@@ -385,8 +385,12 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 				p.RunID = marker.ID
 			}
 		}
-		if lines, small := e.smallChange(ctx, p.RunID); small {
+		left := e.leftovers(ctx, p.RunID)
+		if lines, small := e.smallChange(ctx, p.RunID); small && left == "" {
 			return adapter.ToolResult{Text: fmt.Sprintf(RefineSkippedFmt, lines)}, nil
+		}
+		if left != "" {
+			p.Focus = strings.TrimSpace(p.Focus + "\n\n" + fmt.Sprintf(RefineLeftoversFmt, left))
 		}
 		assignment := RefineInstructions + "\n" + p.Focus
 		pass, err := e.startPass(ctx, p.RunID, assignment)
