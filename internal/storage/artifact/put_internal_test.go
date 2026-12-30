@@ -42,7 +42,7 @@ func mustRead(t *testing.T, store *Store, rev int64) Document {
 
 func TestAPutWhoseTransactionRunsAgainAppendsItsRecordOnce(t *testing.T) {
 	db, log := openState(t, t.TempDir())
-	store := New(db, log, nil)
+	store := New(db, log)
 	mustPut(t, retrying{DB: db, between: func() {}}, store.Writer(), "text\n")
 	if count := recordCount(t, log); count != 1 {
 		t.Errorf("%d records, want 1 for one put", count)
@@ -54,7 +54,7 @@ func TestAPutWhoseTransactionRunsAgainAppendsItsRecordOnce(t *testing.T) {
 
 func TestAPutThatRunsAgainAfterAnotherWriterTakesTheNextRevision(t *testing.T) {
 	db, log := openState(t, t.TempDir())
-	store := New(db, log, nil)
+	store := New(db, log)
 	between := func() { mustPut(t, db, store.Writer(), "other\n") }
 	mustPut(t, retrying{DB: db, between: between}, store.Writer(), "text\n")
 	first, latest := mustRead(t, store, 1), mustRead(t, store, 0)
@@ -65,7 +65,7 @@ func TestAPutThatRunsAgainAfterAnotherWriterTakesTheNextRevision(t *testing.T) {
 
 func TestPuttingAURIWithAnEscapingPartAppendsNothing(t *testing.T) {
 	db, log := openState(t, t.TempDir())
-	writer := New(db, log, nil).Writer()
+	writer := New(db, log).Writer()
 	err := db.Update(t.Context(), func(tx *sql.Tx) error {
 		return writer.PutIn(t.Context(), tx, URI{Scope: "repo", RunID: "..", Stage: "plan", Name: "plan"}, []byte("text\n"))
 	})
@@ -88,7 +88,7 @@ func matches(t *testing.T, db database, word string) int {
 
 func TestPuttingAgainAddsARevisionAndReplacesTheSearchText(t *testing.T) {
 	db, log := openState(t, t.TempDir())
-	store := New(db, log, nil)
+	store := New(db, log)
 	writer := store.Writer()
 	mustPut(t, db, writer, "apricot\n")
 	mustPut(t, db, writer, "banana\n")
@@ -103,7 +103,7 @@ func TestPuttingAgainAddsARevisionAndReplacesTheSearchText(t *testing.T) {
 
 func TestRemovingAnArtifactDropsItsRevisionsAndSearchText(t *testing.T) {
 	db, log := openState(t, t.TempDir())
-	store := New(db, log, nil)
+	store := New(db, log)
 	writer := store.Writer()
 	mustPut(t, db, writer, "apricot\n")
 	mustPut(t, db, writer, "banana\n")

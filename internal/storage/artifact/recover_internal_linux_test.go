@@ -30,7 +30,7 @@ func TestARecoveryWhoseTransactionRunsAgainLeavesNoSegmentOpenBehind(t *testing.
 		t.Fatal(err)
 	}
 	db, first := openState(t, dir)
-	mustCommit(t, New(db, first, nil), retried)
+	mustCommit(t, New(db, first), retried)
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}

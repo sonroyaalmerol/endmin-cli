@@ -24,7 +24,6 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/mxschmitt/playwright-go v0.6401.0
 	github.com/odvcencio/gotreesitter v0.59.0
-	github.com/parquet-go/parquet-go v0.34.1
 	github.com/pkg/sftp v1.13.13
 	github.com/restic/chunker v0.5.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
@@ -195,8 +194,6 @@ require (
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/natefinch/atomic v1.0.1 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
-	github.com/parquet-go/bitpack v1.1.1 // indirect
-	github.com/parquet-go/jsonlite v1.5.7 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/pierrec/lz4/v4 v4.1.35 // indirect
 	github.com/pires/go-proxyproto v0.15.0 // indirect
@@ -223,7 +220,6 @@ require (
 	github.com/tailscale/wf v0.0.0-20240214030419-6fbb0a674ee6 // indirect
 	github.com/tailscale/wireguard-go v0.0.0-20261204003109-5d2f71d36889 // indirect
 	github.com/tailscale/xnet v0.0.0-20240729143630-8497ac4dab2e // indirect
-	github.com/twpayne/go-geom v1.6.1 // indirect
 	github.com/u-root/u-root v0.16.0 // indirect
 	github.com/u-root/uio v0.0.0-20240224005618-d2acac8f3701 // indirect
 	github.com/vishvananda/netns v0.0.5 // indirect

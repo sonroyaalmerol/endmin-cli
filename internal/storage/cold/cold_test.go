@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/cold"
@@ -19,11 +18,9 @@ import (
 )
 
 type fixture struct {
-	dir      string
-	db       *tier1.DB
-	log      *segment.Log
-	exporter *cold.Exporter
-	store    *artifact.Store
+	dir   string
+	db    *tier1.DB
+	store *artifact.Store
 }
 
 func open(t testing.TB) fixture {
@@ -33,7 +30,7 @@ func open(t testing.TB) fixture {
 	if err != nil {
 		t.Fatalf("open the database: %v", err)
 	}
-	log, err := segment.Open(dir, segment.Options{SegmentBytes: 1})
+	log, err := segment.Open(dir, segment.Options{})
 	if err != nil {
 		t.Fatalf("open the log: %v", err)
 	}
@@ -42,8 +39,7 @@ func open(t testing.TB) fixture {
 			t.Errorf("close: %v", err)
 		}
 	})
-	exporter := cold.NewExporter(db, log, dir, map[byte]string{artifact.RecordKind: "artifact"})
-	return fixture{dir: dir, db: db, log: log, exporter: exporter, store: artifact.New(db, log, exporter)}
+	return fixture{dir: dir, db: db, store: artifact.New(db, log)}
 }
 
 func document(name string) artifact.URI {
@@ -55,98 +51,6 @@ func (f fixture) commit(t testing.TB, name, content string, expected int64) {
 	change := artifact.Change{URI: document(name), Content: []byte(content), ExpectedRev: expected}
 	if _, err := f.store.Commit(t.Context(), change); err != nil {
 		t.Fatalf("commit %s: %v", name, err)
-	}
-}
-
-var later = time.Now().Add(48 * time.Hour)
-
-func (f fixture) export(t *testing.T) []string {
-	t.Helper()
-	names, err := f.exporter.Export(t.Context(), later, time.Hour)
-	if err != nil {
-		t.Fatalf("export: %v", err)
-	}
-	return names
-}
-
-func (f fixture) segments(t *testing.T) int {
-	t.Helper()
-	manifest, err := f.log.Manifest()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return len(manifest.Segments)
-}
-
-func TestExportedRevisionsReadBackFromParquet(t *testing.T) {
-	f := open(t)
-	f.commit(t, "plan", "# First\n", 0)
-	f.commit(t, "plan", "# Second\n", 1)
-	f.commit(t, "plan", "# Third\n", 2)
-
-	names := f.export(t)
-
-	want := "artifact-" + later.UTC().Format("20060102") + "-1.parquet"
-	if !slices.Equal(names, []string{want}) {
-		t.Fatalf("exported %v, expected %s", names, want)
-	}
-	if got := f.segments(t); got != 1 {
-		t.Fatalf("the manifest lists %d segments, expected only the tail", got)
-	}
-	if _, err := os.Stat(filepath.Join(f.dir, "segments", "seg-000001.zst")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the retired segment is still on disk: %v", err)
-	}
-	for rev, content := range map[int64]string{1: "# First\n", 2: "# Second\n", 3: "# Third\n"} {
-		got, err := f.store.Read(t.Context(), document("plan"), rev)
-		if err != nil || string(got.Content) != content {
-			t.Errorf("revision %d reads %q, %v; expected %q from the archive", rev, got.Content, err, content)
-		}
-	}
-	if err := f.log.Verify(); err != nil {
-		t.Errorf("the log does not verify after retiring segments: %v", err)
-	}
-}
-
-func TestSegmentsYoungerThanTheAgeAreNotExported(t *testing.T) {
-	f := open(t)
-	f.commit(t, "plan", "# First\n", 0)
-	f.commit(t, "plan", "# Second\n", 1)
-
-	names, err := f.exporter.Export(t.Context(), time.Now(), time.Hour)
-
-	if err != nil || len(names) != 0 || f.segments(t) != 2 {
-		t.Fatalf("exported %v, %v with %d segments left; expected nothing to move", names, err, f.segments(t))
-	}
-}
-
-func TestASecondExportOfTheDayTakesTheNextSequence(t *testing.T) {
-	f := open(t)
-	f.commit(t, "plan", "# First\n", 0)
-	f.commit(t, "plan", "# Second\n", 1)
-	first := f.export(t)
-	f.commit(t, "plan", "# Third\n", 2)
-
-	second := f.export(t)
-
-	want := "artifact-" + later.UTC().Format("20060102") + "-2.parquet"
-	if !slices.Equal(second, []string{want}) || slices.Equal(first, second) {
-		t.Fatalf("exported %v after %v, expected %s", second, first, want)
-	}
-}
-
-func TestAnExportOfAnUnnamedKindKeepsTheSegments(t *testing.T) {
-	f := open(t)
-	f.commit(t, "plan", "# First\n", 0)
-	if _, _, err := f.log.Append(artifact.RecordKind+1, 0, []byte("unnamed")); err != nil {
-		t.Fatal(err)
-	}
-	f.commit(t, "plan", "# Second\n", 1)
-
-	_, err := f.exporter.Export(t.Context(), later, time.Hour)
-
-	left, readErr := os.ReadDir(filepath.Join(f.dir, "cold"))
-	if err == nil || f.segments(t) != 3 || readErr != nil || len(left) != 0 {
-		t.Fatalf("export error %v, %d segments, partitions %v, %v; expected a refusal that changes nothing", err, f.segments(t), left, readErr)
 	}
 }
 

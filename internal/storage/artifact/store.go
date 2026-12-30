@@ -43,18 +43,13 @@ type database interface {
 	Update(context.Context, func(*sql.Tx) error) error
 }
 
-type Archive interface {
-	Read(context.Context, segment.Location, func(segment.Record) error) error
-}
-
 type Store struct {
-	db      database
-	log     *segment.Log
-	archive Archive
+	db  database
+	log *segment.Log
 }
 
-func New(db *tier1.DB, log *segment.Log, archive Archive) *Store {
-	return &Store{db: db, log: log, archive: archive}
+func New(db *tier1.DB, log *segment.Log) *Store {
+	return &Store{db: db, log: log}
 }
 
 type Change struct {
@@ -301,11 +296,7 @@ func (s *Store) read(ctx context.Context, view func(context.Context, func(*sql.T
 		document.Content, err = keep(content)
 		return err
 	}
-	err = s.log.Read(at, visit)
-	if errors.Is(err, segment.ErrRetired) && s.archive != nil {
-		err = s.archive.Read(ctx, at, visit)
-	}
-	if err != nil {
+	if err := s.log.Read(at, visit); err != nil {
 		return Document{}, fmt.Errorf("artifact: read %s: %w", name, err)
 	}
 	return document, nil

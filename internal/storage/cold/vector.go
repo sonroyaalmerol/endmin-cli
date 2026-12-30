@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -13,6 +14,9 @@ import (
 )
 
 const (
+	dirPerm  = 0o700
+	filePerm = 0o600
+
 	vectorsDirName = "vectors"
 
 	shardMagic       = "EVEC"
@@ -101,6 +105,17 @@ func WriteVectorShard(storageDir string, vectors [][]float32) (name string, err 
 		return "", errors.Join(fmt.Errorf("cold: write %s: %w", name, err), os.Remove(file.Name()))
 	}
 	return name, fileio.SyncDir(dir)
+}
+
+func createNext(dir string, name func(seq int) string) (string, *os.File, error) {
+	for seq := 1; ; seq++ {
+		candidate := name(seq)
+		file, err := os.OpenFile(filepath.Join(dir, candidate), os.O_WRONLY|os.O_CREATE|os.O_EXCL, filePerm)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		return candidate, file, err
+	}
 }
 
 func shardPath(storageDir, name string) string {

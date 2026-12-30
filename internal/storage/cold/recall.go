@@ -166,6 +166,20 @@ func (r *Recall) fillTitles(ctx context.Context, hits []Hit) error {
 	})
 }
 
+func eachRow(ctx context.Context, tx *sql.Tx, visit func(*sql.Rows) error, query string, args ...any) (err error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		if err := visit(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
 func matchAnyWord(query string) string {
 	words := strings.Fields(query)
 	for i, word := range words {

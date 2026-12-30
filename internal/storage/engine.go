@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/cold"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 )
@@ -28,7 +27,6 @@ type Engine struct {
 	DB        *tier1.DB
 	Log       *segment.Log
 	Artifacts *artifact.Store
-	Cold      *cold.Exporter
 }
 
 func OpenEngine(ctx context.Context, agentDir string) (*Engine, error) {
@@ -41,7 +39,7 @@ func OpenEngine(ctx context.Context, agentDir string) (*Engine, error) {
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	return newEngine(db, log, dir), nil
+	return newEngine(db, log), nil
 }
 
 func OpenEngineReadOnly(ctx context.Context, agentDir string) (*Engine, error) {
@@ -54,12 +52,11 @@ func OpenEngineReadOnly(ctx context.Context, agentDir string) (*Engine, error) {
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	return newEngine(db, log, dir), nil
+	return newEngine(db, log), nil
 }
 
-func newEngine(db *tier1.DB, log *segment.Log, dir string) *Engine {
-	exporter := cold.NewExporter(db, log, dir, map[byte]string{artifact.RecordKind: "artifact"})
-	return &Engine{DB: db, Log: log, Artifacts: artifact.New(db, log, exporter), Cold: exporter}
+func newEngine(db *tier1.DB, log *segment.Log) *Engine {
+	return &Engine{DB: db, Log: log, Artifacts: artifact.New(db, log)}
 }
 
 func Exists(agentDir string) (bool, error) {

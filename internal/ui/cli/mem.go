@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
@@ -39,7 +38,7 @@ const (
 	memSetRuleUsage         = "endmin mem set-rule [--scope user|repo] [--name <n>] [--glob <g>]... [--delete] [--agent-dir <path>] [--cwd <path>] [<content|->]"
 	memConsolidateUsage     = "endmin mem consolidate [--agent-dir <path>] [--cwd <path>]"
 	memClearUsage           = "endmin mem clear --scope user|repo [--agent-dir <path>] [--cwd <path>]"
-	memCompactUsage         = "endmin mem compact [--age <duration>] [--agent-dir <path>] [--cwd <path>]"
+	memIndexUsage           = "endmin mem index [--agent-dir <path>] [--cwd <path>]"
 	memVerifyUsage          = "endmin mem verify [--agent-dir <path>] [--cwd <path>]"
 )
 
@@ -53,7 +52,7 @@ const memUsage = "mem commands:\n  " + memShowUsage +
 	"\n  " + memSetRuleUsage +
 	"\n  " + memConsolidateUsage +
 	"\n  " + memClearUsage +
-	"\n  " + memCompactUsage +
+	"\n  " + memIndexUsage +
 	"\n  " + memVerifyUsage + `
 
 Persistent memory lives under <agent-dir>/storage (--agent-dir, ENDMIN_DIR or ~/.endmin-cli),
@@ -65,13 +64,12 @@ commit, set-instructions and set-rule read stdin when the argument is - or absen
 --for narrows instructions to the sessions of one workflow type, such as workflow:ops, or the
 workers of one role, such as role:technician, which also covers technician-linux and the rest.
 clear requires an explicit --scope: it never wipes both scopes at once.
-compact moves sealed segments older than --age into Parquet partitions.`
+index makes the artifacts committed before an embedder was configured searchable by meaning.`
 
 const (
 	scopeFlagName    = "scope"
 	limitFlagName    = "limit"
 	kvDefaultBucket  = "state"
-	compactAge       = 30 * 24 * time.Hour
 	integrityHealthy = "ok"
 
 	selectArtifacts = `SELECT uri, rev, glossary_hash FROM artifacts ORDER BY uri`
@@ -103,8 +101,8 @@ func Mem(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 		return runMemConsolidate(ctx, rest, stdout)
 	case "clear":
 		return runMemClear(ctx, rest, stdout)
-	case "compact":
-		return runMemCompact(ctx, rest, stdout)
+	case "index":
+		return runMemIndex(ctx, rest, stdout)
 	case "verify":
 		return runMemVerify(ctx, rest, stdout)
 	case "help", "-h", "--help":
@@ -563,14 +561,10 @@ func runMemClear(ctx context.Context, args []string, stdout io.Writer) error {
 	})
 }
 
-func runMemCompact(ctx context.Context, args []string, stdout io.Writer) error {
-	flags, dirs := memFlagSet("compact")
-	age := flags.Duration("age", compactAge, "export only segments last written longer ago than this")
-	if _, err := parseExactly(flags, args, 0, memCompactUsage); err != nil {
+func runMemIndex(ctx context.Context, args []string, stdout io.Writer) error {
+	flags, dirs := memFlagSet("index")
+	if _, err := parseExactly(flags, args, 0, memIndexUsage); err != nil {
 		return err
-	}
-	if *age < 0 {
-		return fmt.Errorf("mem compact: --age %s is negative", *age)
 	}
 	agentDir, err := AgentDir(*dirs.agentDir)
 	if err != nil {
@@ -578,33 +572,13 @@ func runMemCompact(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	embedder := memEmbedder(agentDir)
 	return dirs.withEngine(ctx, storage.OpenEngine, func(engine *storage.Engine) error {
-		partitions, err := engine.Cold.Export(ctx, time.Now(), *age)
-		if err != nil {
-			return err
-		}
-		if err := reportExport(stdout, partitions, *age); err != nil {
-			return err
-		}
 		indexed, err := cold.NewRecall(engine.DB, filepath.Dir(engine.DB.Path()), embedder).IndexUnindexed(ctx, 0)
 		if err != nil {
-			return fmt.Errorf("mem compact: %w", err)
-		}
-		if indexed == 0 {
-			return nil
+			return fmt.Errorf("mem index: %w", err)
 		}
 		_, err = fmt.Fprintf(stdout, "artifacts indexed for vector search: %d\n", indexed)
 		return err
 	})
-}
-
-func reportExport(stdout io.Writer, partitions []string, age time.Duration) error {
-	if len(partitions) == 0 {
-		_, err := fmt.Fprintf(stdout, "nothing to compact: no sealed segment is older than %s\n", age)
-		return err
-	}
-	slices.Sort(partitions)
-	_, err := fmt.Fprintf(stdout, "exported:\n%s\n", strings.Join(partitions, "\n"))
-	return err
 }
 
 func runMemVerify(ctx context.Context, args []string, stdout io.Writer) error {

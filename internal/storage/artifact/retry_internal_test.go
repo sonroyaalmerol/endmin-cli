@@ -81,7 +81,7 @@ func TestACommitWhoseTransactionRunsAgainAppendsItsRecordOnce(t *testing.T) {
 func TestACommitThatRunsAgainKeepsTheCheckpointOfALaterWriter(t *testing.T) {
 	db, log := openState(t, t.TempDir())
 	other := URI{Scope: "repo", RunID: "run1", Stage: "plan", Name: "other"}
-	between := func() { mustCommit(t, New(db, log, nil), other) }
+	between := func() { mustCommit(t, New(db, log), other) }
 	mustCommit(t, &Store{db: retrying{DB: db, between: between}, log: log}, retried)
 	var saved uint64
 	err := db.View(t.Context(), func(tx *sql.Tx) (err error) {

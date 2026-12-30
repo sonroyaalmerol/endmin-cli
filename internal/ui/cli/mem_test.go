@@ -16,7 +16,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -305,11 +304,11 @@ func TestMemLeavesAnUnconfiguredAgentDirectoryWithoutSettings(t *testing.T) {
 	}
 }
 
-func TestMemCompactIndexesArtifactsCommittedBeforeTheEmbedder(t *testing.T) {
+func TestMemIndexCoversArtifactsCommittedBeforeTheEmbedder(t *testing.T) {
 	c := newMemCLI(t)
 	c.must(t, "backoff with jitter\n", c.args("commit", planURI))
 	c.configureEmbedder(t)
-	wantText(t, c.must(t, "", c.args("compact")), "nothing to compact", "artifacts indexed for vector search: 1")
+	wantText(t, c.must(t, "", c.args("index")), "artifacts indexed for vector search: 1")
 	wantText(t, c.must(t, "", c.args("recall", "zebra")), planURI)
 }
 
@@ -317,42 +316,6 @@ func TestMemSetInstructionsKeepsThemForTheNamedAudience(t *testing.T) {
 	c := newMemCLI(t)
 	c.must(t, "", c.args("set-instructions", "ask first", "--for", "workflow:ops"))
 	wantText(t, c.must(t, "", c.args("show")), "- for workflow:ops:", "ask first")
-}
-
-func TestMemCompactReportsThatNothingIsEligible(t *testing.T) {
-	c := newMemCLI(t)
-	c.must(t, "body\n", c.args("commit", planURI))
-	wantText(t, c.must(t, "", c.args("compact", "--age", "0s")), "nothing to compact")
-}
-
-func commitAcrossTwoSegments(t *testing.T, agentDir string) {
-	t.Helper()
-	engine, err := storage.OpenEngine(t.Context(), agentDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	log, err := segment.Open(filepath.Dir(storage.StatePath(agentDir)), segment.Options{SegmentBytes: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := artifact.New(engine.DB, log, engine.Cold)
-	for _, name := range []string{"plan", "later"} {
-		uri := artifact.URI{Scope: "repo", RunID: "run1", Stage: "plan", Name: name}
-		if _, err := store.Commit(t.Context(), artifact.Change{URI: uri, Content: []byte("archived " + name)}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := errors.Join(log.Close(), engine.Close()); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestMemCompactExportsOnlySegmentsOlderThanTheAge(t *testing.T) {
-	c := newMemCLI(t)
-	commitAcrossTwoSegments(t, c.agentDir)
-	wantText(t, c.must(t, "", c.args("compact", "--age", "1h")), "nothing to compact")
-	wantText(t, c.must(t, "", c.args("compact", "--age", "0s")), "exported:\nartifact-", ".parquet")
-	wantText(t, c.must(t, "", c.args("read", planURI)), "archived plan")
 }
 
 func TestMemVerifyReportsGlossaryStaleness(t *testing.T) {
@@ -464,8 +427,7 @@ func TestMemRejectsBadArguments(t *testing.T) {
 		"set-rule empty content":        c.args("set-rule", "--name", "x"),
 		"consolidate extra argument":    c.args("consolidate", "extra"),
 		"clear without scope":           c.args("clear"),
-		"compact negative age":          c.args("compact", "--age", "-1s"),
-		"compact extra argument":        c.args("compact", "extra"),
+		"index extra argument":          c.args("index", "extra"),
 		"verify without a store":        {"verify", "--agent-dir", t.TempDir()},
 	}
 	for name, args := range cases {
