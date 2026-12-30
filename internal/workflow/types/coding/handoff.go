@@ -123,7 +123,7 @@ func (e *Engine) endTransition() {
 }
 
 func (e *Engine) run(id string) spec.StageRun {
-	return spec.StageRun{Dir: e.store.RunDir(id), Graph: spec.MainStageGraph(), Files: e.files()}
+	return workflow.Coding.Run(e.store.RunDir(id), e.files())
 }
 
 // gateHandoff is what keeps a handoff from being saved that a check without a
@@ -187,7 +187,7 @@ func (e *Engine) refusedBefore(ctx context.Context, marker spec.Marker, problem 
 }
 
 func (e *Engine) rejectionText(marker spec.Marker, violations []spec.Violation, outcome workflow.Outcome) string {
-	schema, _ := spec.LookupSchema(stageID(marker.Stage))
+	schema := workflow.Stages[marker.Stage].Schema
 	headings := slices.Clone(schema.Headings)
 	for _, heading := range schema.OutcomeHeadings[spec.Outcome(outcome)] {
 		if !slices.Contains(headings, heading) {
@@ -277,11 +277,10 @@ func (e *Engine) haltMissingHandoff(marker spec.Marker, saved workflow.State) {
 }
 
 func HandoffSchema(stage int) (json.RawMessage, bool) {
-	s, ok := spec.LookupSchema(stageID(stage))
-	if !ok {
+	if !workflow.ValidStage(stage) {
 		return nil, false
 	}
-	return handoffSchema(s.OutcomeEnum()), true
+	return handoffSchema(workflow.Stages[stage].Schema.OutcomeEnum()), true
 }
 
 func handoffSchema(enum []string) json.RawMessage {
@@ -331,7 +330,7 @@ func (e *Engine) reopenStage(marker spec.Marker, gateErr error) error {
 }
 
 func (e *Engine) storeBrief(dir, markdown string) error {
-	run := spec.StageRun{Dir: dir, Graph: spec.MainStageGraph(), Files: e.files()}
+	run := workflow.Coding.Run(dir, e.files())
 	violations, _, err := run.Accept(spec.StageOutput{
 		Stage:    spec.StageBrief,
 		Outcome:  spec.OutcomeAdvance,

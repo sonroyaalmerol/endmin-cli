@@ -564,7 +564,7 @@ func (e *Engine) jumpLocked(marker specpkg.Marker, target int, brief *string) er
 		if err := e.jumpBrief(e.store.RunDir(marker.ID), target, brief); err != nil {
 			return err
 		}
-		if err := e.store.WriteFile(e.store.ArtifactPath(marker.ID, target-1), []byte(text+"\n"), 0o600); err != nil {
+		if err := e.store.WriteFile(e.store.ArtifactPath(marker.ID, workflow.Coding.Prior(target)), []byte(text+"\n"), 0o600); err != nil {
 			return err
 		}
 	} else if text != "" {
@@ -761,10 +761,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 	e.recordMemoryObservation(marker, outcome, p.Markdown)
 	e.fast.Complete(marker, saved, outcome)
 	e.setHandoffReady(host.SessionID())
-	note := ""
-	if schema, ok := specpkg.LookupSchema(stageID(marker.Stage)); ok {
-		note = schema.Over(p.Markdown)
-	}
+	note := workflow.Stages[marker.Stage].Schema.Over(p.Markdown)
 	reply := strings.TrimSpace(note + "\n" + commitNote)
 	e.mu.Lock()
 	e.overNote = note

@@ -329,7 +329,7 @@ func (s Store) CreateRun(opts CreateRunOpts) (string, string, error) {
 			if strings.TrimSpace(seed) == "" {
 				seed = opts.Task
 			}
-			inputPath := s.ArtifactPath(id, priorStage(opts.Stage))
+			inputPath := s.ArtifactPath(id, Coding.Prior(opts.Stage))
 			if err := s.writeFileMode(inputPath, []byte(strings.TrimSpace(seed)+"\n"), 0o600); err != nil {
 				return "", "", err
 			}
@@ -547,7 +547,7 @@ func (st *State) leaveDesign() {
 		st.Stage, st.Outcome = StagePlan, ""
 	}
 	if st.Jump != nil {
-		st.Jump = new(current(*st.Jump))
+		st.Jump = new(Coding.Current(*st.Jump))
 	}
 }
 

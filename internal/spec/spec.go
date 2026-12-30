@@ -176,21 +176,3 @@ func (g StageGraph) Next(from StageID, verdict Verdict, outcome Outcome) (StageI
 	}
 	return "", fmt.Errorf("%w: %q", ErrUnknownVerdict, string(verdict))
 }
-
-const stageEnd = StageID("")
-
-func MainStageGraph() StageGraph {
-	return StageGraph{
-		Edges: []StageEdge{
-			{From: StageResearch, On: OutcomeAdvance, To: StagePlan},
-			{From: StageResearch, On: OutcomeFast, To: StageExecute},
-			{From: StageResearch, On: OutcomeDone, To: stageEnd},
-			{From: StageResearch, On: OutcomeBlocked, To: StageResearch},
-			{From: StagePlan, On: OutcomeAdvance, To: StageExecute},
-			{From: StagePlan, On: OutcomeBlocked, To: StageResearch},
-			{From: StageExecute, On: OutcomeDone, To: stageEnd},
-			{From: StageExecute, On: OutcomeBlocked, To: StageResearch},
-		},
-		Recovery: StageResearch,
-	}
-}

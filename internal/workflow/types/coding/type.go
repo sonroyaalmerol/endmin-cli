@@ -441,10 +441,16 @@ func Type() adapter.Type {
 var _ adapter.Driver = (*Engine)(nil)
 
 // Entries are the stages a coding run can start at.
-var Entries = []adapter.Entry{
-	{Name: workflow.Stages[workflow.StageResearch].Name, Description: "facts are missing: find out what the code does and where the change goes"},
-	{Name: workflow.Stages[workflow.StagePlan].Name, Description: "the findings exist: the approach must be chosen or the steps laid out"},
-	{Name: workflow.Stages[workflow.StageExecute].Name, Description: "the change is concrete enough to make now"},
+var Entries = entries()
+
+func entries() []adapter.Entry {
+	var out []adapter.Entry
+	for _, stage := range workflow.Stages {
+		if stage.Now == "" {
+			out = append(out, adapter.Entry{Name: stage.Name, Description: stage.Starts})
+		}
+	}
+	return out
 }
 
 const (

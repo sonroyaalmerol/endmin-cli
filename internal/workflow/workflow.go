@@ -26,6 +26,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/flow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/execute"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/plan"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/research"
@@ -49,41 +50,33 @@ const (
 	stageDesign = 1
 )
 
-// StageSpec is one stage as a run uses it: the reusable stage package's
-// identity and contract, plus the numbered folder its position gives it.
-type StageSpec struct {
-	Name     string
-	Label    string
-	Folder   string
-	Artifact string
-	Contract *prompt.Source
-}
+// StageSpec is one stage as a run uses it.
+type StageSpec = flow.Stage
 
-// Stages is the stage sequence the run store, run state and stage indices
-// (StageResearch through StageExecute) are built for. Each entry comes from
-// its own package under internal/workflow/stages, so a workflow type that
-// needs a stage reuses the package instead of copying its contract. Design has
-// no contract: no run enters it, and its entry keeps old handoffs readable.
-var Stages = [4]StageSpec{
-	numbered(1, research.Name, research.Label, research.Artifact, research.Contract),
-	numbered(2, "design", "Design", "design.md", nil),
-	numbered(3, plan.Name, plan.Label, plan.Artifact, plan.Contract),
-	numbered(4, execute.Name, execute.Label, execute.Artifact, execute.Contract),
-}
+// Coding is the coding workflow: what its stages are and where they lead. Its
+// former Design stage has no contract; its entry keeps old handoffs readable.
+var Coding = flow.Must(research.Name,
+	flow.Stage{
+		Name: research.Name, Label: research.Label, Artifact: research.Artifact, Contract: research.Contract,
+		Starts: "facts are missing: find out what the code does and where the change goes",
+		Routes: map[Outcome]string{OutcomeAdvance: plan.Name, OutcomeFast: execute.Name, OutcomeDone: flow.End, OutcomeBlocked: flow.Recover},
+	},
+	flow.Stage{Name: "design", Label: "Design", Artifact: "design.md", Now: plan.Name},
+	flow.Stage{
+		Name: plan.Name, Label: plan.Label, Artifact: plan.Artifact, Contract: plan.Contract,
+		Starts:    "the findings exist: the approach must be chosen or the steps laid out",
+		Routes:    map[Outcome]string{OutcomeAdvance: execute.Name, OutcomeBlocked: flow.Recover},
+		Questions: planQuestions,
+	},
+	flow.Stage{
+		Name: execute.Name, Label: execute.Label, Artifact: execute.Artifact, Contract: execute.Contract,
+		Starts: "the change is concrete enough to make now",
+		Routes: map[Outcome]string{OutcomeDone: flow.End, OutcomeBlocked: flow.Recover},
+	},
+)
 
-var StageNames = []string{research.Name, plan.Name, execute.Name}
-
-// numbered places a stage at position n of a sequence: its folder is the
-// two-digit position and the stage name, such as 01_research.
-func numbered(n int, name, label, artifact string, contract *prompt.Source) StageSpec {
-	return StageSpec{
-		Name:     name,
-		Label:    label,
-		Folder:   fmt.Sprintf("%02d_%s", n, name),
-		Artifact: artifact,
-		Contract: contract,
-	}
-}
+// Stages are the stages of Coding by their number.
+var Stages = Coding.Stages()
 
 // ContractFS lays out the contracts a run store serves to a workflow's
 // sessions, rendered: stages/<folder>/CONTEXT.md for each stage, and the
@@ -112,13 +105,13 @@ func ContractFS(stages []StageSpec, workers map[string]*prompt.Source) (fs.FS, e
 
 var runIDPattern = regexp.MustCompile(`^run-[A-Za-z0-9]{6}$`)
 
-type Outcome string
+type Outcome = spec.Outcome
 
 const (
-	OutcomeAdvance Outcome = "advance"
-	OutcomeFast    Outcome = "fast"
-	OutcomeDone    Outcome = "done"
-	OutcomeBlocked Outcome = "blocked"
+	OutcomeAdvance = spec.OutcomeAdvance
+	OutcomeFast    = spec.OutcomeFast
+	OutcomeDone    = spec.OutcomeDone
+	OutcomeBlocked = spec.OutcomeBlocked
 )
 
 func NormalizeEnum(s string, lenient bool) string {
@@ -167,30 +160,9 @@ type Block struct {
 	Reason string `json:"reason"`
 }
 
-func ValidStage(stage int) bool {
-	return stage >= 0 && stage < len(Stages) && stage != stageDesign
-}
+func ValidStage(stage int) bool { return Coding.Valid(stage) }
 
-func StageIndex(name string) (int, bool) {
-	idx := slices.IndexFunc(Stages[:], func(stage StageSpec) bool { return stage.Name == name })
-	return current(idx), idx >= 0
-}
-
-// current is the stage that does the work of a saved or named stage now.
-func current(stage int) int {
-	if stage == stageDesign {
-		return StagePlan
-	}
-	return stage
-}
-
-// priorStage is the stage whose handoff the given one starts from.
-func priorStage(stage int) int {
-	if stage == StagePlan {
-		return StageResearch
-	}
-	return stage - 1
-}
+func StageIndex(name string) (int, bool) { return Coding.Index(name) }
 
 func ValidRunID(id string) bool {
 	return runIDPattern.MatchString(id)
@@ -203,27 +175,23 @@ func PlanTransition(stage int, outcome Outcome, progressed, override bool) Trans
 		}
 		return Transition{Kind: TransitionEscalate}
 	}
-	if outcome == OutcomeFast && stage == StageResearch {
-		return Transition{Kind: TransitionAdvance, Stage: StageExecute}
+	if next, ok := Coding.Next(stage, outcome); ok {
+		return Transition{Kind: TransitionAdvance, Stage: next}
 	}
-	next := current(stage + 1)
-	if outcome == OutcomeDone || !ValidStage(next) {
-		return Transition{Kind: TransitionFinish}
-	}
-	return Transition{Kind: TransitionAdvance, Stage: next}
+	return Transition{Kind: TransitionFinish}
 }
 
 // HandoffProblem is what keeps a handoff from being saved. implemented says
 // the implementation worker ran, or that the run changed no project file and
 // so had nothing for it to do.
 func HandoffProblem(stage int, outcome Outcome, implemented bool) string {
-	if outcome == OutcomeFast && stage != StageResearch {
+	if outcome == OutcomeFast && !Coding.Has(stage, outcome) {
 		return ErrFastResearchOnly
 	}
 	if stage == StageExecute && outcome != OutcomeBlocked && !implemented {
 		return ErrExecuteNeedsImplement
 	}
-	if stage == StagePlan && outcome == OutcomeDone {
+	if outcome == OutcomeDone && !Coding.Has(stage, outcome) {
 		return ErrMidStageCannotEnd
 	}
 	return ""
@@ -447,9 +415,7 @@ func (s Store) Kickoff(id string, stage int, extra []string, input working.Input
 		parts = append(parts, KickoffReturnedFmt)
 	}
 	parts = append(parts, fmt.Sprintf(KickoffStoreFmt, s.Workspace()))
-	if stageSchema, ok := spec.LookupSchema(spec.StageID(Stages[stage].Name)); ok {
-		parts = append(parts, fmt.Sprintf(KickoffOutcomesFmt, strings.Join(stageSchema.OutcomeEnum(), ", ")))
-	}
+	parts = append(parts, fmt.Sprintf(KickoffOutcomesFmt, strings.Join(Stages[stage].Schema.OutcomeEnum(), ", ")))
 	parts = append(parts, KickoffTail)
 	for _, line := range extra {
 		if trimmed := strings.TrimSpace(line); trimmed != "" {
@@ -567,10 +533,10 @@ const planQuestions = 8
 // QuestionBudget is how many questions a stage may ask the user in one pass;
 // 0 is no limit.
 func QuestionBudget(stage int) int {
-	if stage == StagePlan {
-		return planQuestions
+	if !ValidStage(stage) {
+		return 0
 	}
-	return 0
+	return Stages[stage].Questions
 }
 
 func RefusalText(reason, stage string, allowed []string, next string) string {
@@ -706,7 +672,7 @@ func (s Store) workingSections(id string, stage int, st State, input working.Inp
 // through Design before Plan took over its work goes on from its design, as
 // long as Research has not been done again since.
 func (s Store) stageBefore(id string, stage int) (int, error) {
-	before := priorStage(stage)
+	before := Coding.Prior(stage)
 	if stage != StagePlan {
 		return before, nil
 	}

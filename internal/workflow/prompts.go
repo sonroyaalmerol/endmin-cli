@@ -37,12 +37,8 @@ func init() {
 
 func lookupStage(name string) (StageSpec, spec.Schema, error) {
 	for _, stage := range Stages {
-		if stage.Name == name {
-			schema, ok := spec.LookupSchema(spec.StageID(name))
-			if !ok {
-				return StageSpec{}, spec.Schema{}, fmt.Errorf("stage %q has no handoff schema", name)
-			}
-			return stage, schema, nil
+		if stage.Name == name && stage.Now == "" {
+			return stage, stage.Schema, nil
 		}
 	}
 	return StageSpec{}, spec.Schema{}, fmt.Errorf("no stage named %q", name)

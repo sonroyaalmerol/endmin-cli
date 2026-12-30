@@ -23,10 +23,8 @@ var (
 	ErrNoDir         = errors.New("pipeline: run has no directory")
 )
 
+// stageFolders are where the workers of a stage write.
 var stageFolders = map[StageID]string{
-	StageResearch:  "01_research",
-	StagePlan:      "03_plan",
-	StageExecute:   "04_execute",
 	StageDiscover:  "01_research",
 	StageImplement: "04_execute",
 	StageReview:    "04_execute",
@@ -38,6 +36,8 @@ type StageRun struct {
 	Schemas Schemas
 	Graph   StageGraph
 	Files   StageFiles
+	// Folders are the folders of the workflow's stages.
+	Folders map[StageID]string
 }
 
 func (r *StageRun) files() StageFiles {
@@ -143,7 +143,10 @@ func (r *StageRun) outputDir(stage StageID) (string, error) {
 	if strings.TrimSpace(r.Dir) == "" {
 		return "", ErrNoDir
 	}
-	folder, ok := stageFolders[stage]
+	folder, ok := r.Folders[stage]
+	if !ok {
+		folder, ok = stageFolders[stage]
+	}
 	if !ok {
 		return "", fmt.Errorf("%w: %q", ErrUnknownStage, stage)
 	}

@@ -299,10 +299,7 @@ func (e *Engine) Describe() adapter.Description {
 	if !live {
 		return desc
 	}
-	schema, ok := spec.LookupSchema(stageID(marker.Stage))
-	if !ok {
-		return desc
-	}
+	schema := workflow.Stages[marker.Stage].Schema
 	desc.Tools = slices.Clone(desc.Tools)
 	for i, spec := range desc.Tools {
 		if spec.Name != ToolWorkflowHandoff {

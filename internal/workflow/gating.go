@@ -306,10 +306,10 @@ func MarkerOf(entries []json.RawMessage) (spec.Marker, bool) {
 		if err := json.Unmarshal(entrie, &m); err != nil {
 			continue
 		}
-		if m.ID != nil && ValidRunID(*m.ID) && m.Stage != nil && ValidStage(current(*m.Stage)) {
+		if m.ID != nil && ValidRunID(*m.ID) && m.Stage != nil && ValidStage(Coding.Current(*m.Stage)) {
 			return spec.Marker{
 				ID:      *m.ID,
-				Stage:   current(*m.Stage),
+				Stage:   Coding.Current(*m.Stage),
 				Primary: m.Primary,
 			}, true
 		}

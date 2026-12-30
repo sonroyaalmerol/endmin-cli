@@ -43,8 +43,8 @@ func TestPresetBehavior(t *testing.T) {
 
 func TestGuardrails_StagesAndJumpProblem(t *testing.T) {
 	wantStages := []string{"research", "plan", "execute"}
-	if !slices.Equal(StageNames, wantStages) {
-		t.Fatalf("StageNames = %v, want %v", StageNames, wantStages)
+	if !slices.Equal(Coding.Names(), wantStages) {
+		t.Fatalf("stages = %v, want %v", Coding.Names(), wantStages)
 	}
 
 	if got := JumpProblem(2, 2, new("x")); !strings.Contains(got, "current stage") || got != ErrJumpCurrentStage {

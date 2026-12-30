@@ -77,7 +77,7 @@ func (i memInfo) Sys() any           { return nil }
 
 func TestAcceptAndLoadThroughInjectedFiles(t *testing.T) {
 	files := newMemFiles()
-	run := &StageRun{Dir: t.TempDir(), Graph: MainStageGraph(), Files: files}
+	run := &StageRun{Dir: t.TempDir(), Graph: mainStageGraph(), Folders: mainFolders, Files: files}
 	schema := mustSchema(t, StageResearch)
 	markdown := validMarkdown(schema)
 	violations, path, err := run.Accept(StageOutput{Stage: StageResearch, Outcome: OutcomeAdvance, Markdown: markdown})
@@ -119,7 +119,7 @@ func TestAcceptAndLoadThroughInjectedFiles(t *testing.T) {
 
 func TestInjectedFilesMissingOutput(t *testing.T) {
 	files := newMemFiles()
-	run := &StageRun{Dir: t.TempDir(), Graph: MainStageGraph(), Files: files}
+	run := &StageRun{Dir: t.TempDir(), Graph: mainStageGraph(), Folders: mainFolders, Files: files}
 	if _, err := run.Load(StageResearch); !errors.Is(err, ErrMissingOutput) {
 		t.Fatalf("error = %v, want %v", err, ErrMissingOutput)
 	}
@@ -181,7 +181,7 @@ func TestInputStringOmitsEmptySections(t *testing.T) {
 }
 
 func TestGraphRejectsUnknownVerdictAndOutcome(t *testing.T) {
-	graph := MainStageGraph()
+	graph := mainStageGraph()
 	if _, err := graph.Next(StageResearch, Verdict("bogus"), OutcomeAdvance); !errors.Is(err, ErrUnknownVerdict) {
 		t.Fatalf("unknown verdict error = %v, want %v", err, ErrUnknownVerdict)
 	}
@@ -680,7 +680,7 @@ func TestAgyCatalogDoesNotCacheACanceledFetch(t *testing.T) {
 
 func newRun(t *testing.T, graph StageGraph) *StageRun {
 	t.Helper()
-	return &StageRun{Dir: t.TempDir(), Graph: graph}
+	return &StageRun{Dir: t.TempDir(), Graph: graph, Folders: mainFolders}
 }
 
 func acceptStage(t *testing.T, run *StageRun, stage StageID, outcome Outcome) string {
@@ -700,7 +700,7 @@ func acceptStage(t *testing.T, run *StageRun, stage StageID, outcome Outcome) st
 }
 
 func TestAdvanceRejectsCorruptStoredOutput(t *testing.T) {
-	run := newRun(t, MainStageGraph())
+	run := newRun(t, mainStageGraph())
 	path, err := run.OutputPath(StageResearch)
 	if err != nil {
 		t.Fatal(err)
@@ -735,7 +735,7 @@ func TestAdvanceRejectsCorruptStoredOutput(t *testing.T) {
 }
 
 func TestAdvanceRoutesTheOutcomeRoute(t *testing.T) {
-	run := newRun(t, MainStageGraph())
+	run := newRun(t, mainStageGraph())
 	acceptStage(t, run, StageResearch, OutcomeDone)
 	if next, err := run.Advance(StageResearch, VerdictAccept); err != nil || next != stageEnd {
 		t.Fatalf("research done = %q, %v, want the end", next, err)
@@ -754,7 +754,7 @@ func TestAdvanceRoutesTheOutcomeRoute(t *testing.T) {
 }
 
 func TestAdvanceReviseStaysInStageUntilAccepted(t *testing.T) {
-	run := newRun(t, MainStageGraph())
+	run := newRun(t, mainStageGraph())
 	acceptStage(t, run, StageResearch, OutcomeAdvance)
 	for range 5 {
 		next, err := run.Advance(StageResearch, VerdictRevise)
@@ -769,14 +769,14 @@ func TestAdvanceReviseStaysInStageUntilAccepted(t *testing.T) {
 }
 
 func TestAdvanceRejectsUnknownVerdictBeforeReadingTheOutput(t *testing.T) {
-	run := newRun(t, MainStageGraph())
+	run := newRun(t, mainStageGraph())
 	if _, err := run.Advance(StageResearch, Verdict("bogus")); !errors.Is(err, ErrUnknownVerdict) {
 		t.Fatalf("error = %v, want %v", err, ErrUnknownVerdict)
 	}
 }
 
 func TestRunRejectsUnknownStagesAndMissingDir(t *testing.T) {
-	run := newRun(t, MainStageGraph())
+	run := newRun(t, mainStageGraph())
 	if _, err := run.Load(StageID("nope")); !errors.Is(err, ErrUnknownStage) {
 		t.Fatalf("Load error = %v, want %v", err, ErrUnknownStage)
 	}
@@ -807,7 +807,7 @@ func TestRunUsesCustomSchemas(t *testing.T) {
 				Outcomes: []Outcome{OutcomeAdvance},
 			},
 		},
-		Graph: MainStageGraph(),
+		Graph: mainStageGraph(), Folders: mainFolders,
 	}
 	violations, path, err := run.Accept(StageOutput{Stage: StageBrief, Outcome: OutcomeAdvance, Markdown: "## Other\nbody"})
 	if err != nil {
