@@ -439,6 +439,8 @@ func TestIntentCorpus(t *testing.T) {
 		{text: "commit after each fix and refactor the router across all packages", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
 		{text: "use glm this time and implement the retry queue", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
 		{text: "switch the provider abstraction to an interface across all clients", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
+		{text: "lets just do clean up and delete deadcode and refactor for huge dedups", label: "substantial-new", fresh: true, afterDone: true},
+		{text: "remove the dead code in the storage layer", label: "substantial-new", fresh: true, afterDone: true},
 		{text: "thanks", label: "approval-chat", fresh: false, afterDone: false},
 		{text: "now, without interrupting current sessions, i want us to \"compile\" this entire workflow into one binary, if that makes sense?", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
 		{text: "refactor the session store across all packages, okay?", label: "substantial-new", fresh: true, afterDone: true},

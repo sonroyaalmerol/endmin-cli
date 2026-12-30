@@ -8,10 +8,10 @@ import (
 	"unicode"
 )
 
-const actionPrefix = `(?i)^(?:(?:please|now|first|also|then|next|after(?:wards)?|actually|btw|alright|finally|just|simply)\s*[,;:]?\s*|(?:can|could|would|will) you\s+|(?:(?:i|we) (?:want|need)(?: you| us)? to|let(?:'|’)s)\s+|(?:yes|ok|okay|sure|go ahead(?: and)?)\s*[,;:.!]?\s*|make sure(?: (?:to|we|that you))?\s+)*`
+const actionPrefix = `(?i)^(?:(?:please|now|first|also|then|next|after(?:wards)?|actually|btw|alright|finally|just|simply)\s*[,;:]?\s*|(?:can|could|would|will) you\s+|(?:(?:i|we) (?:want|need)(?: you| us)? to|let(?:'|’)?s)\s+|(?:yes|ok|okay|sure|go ahead(?: and)?)\s*[,;:.!]?\s*|make sure(?: (?:to|we|that you))?\s+)*`
 
 const (
-	largerTaskVerbPattern = `\b(?:implement|refactor|redesign|rewrite|migrate|port (?:the|this|that|our|it|all|everything)|debug|investigate|optimize|resolve|overhaul|research|deduplicate|consolidate|nuke|load[- ]balance|cut-?over)\b`
+	largerTaskVerbPattern = `\b(?:implement|refactor|redesign|rewrite|migrate|port (?:the|this|that|our|it|all|everything)|debug|investigate|optimize|resolve|overhaul|research|deduplicate|consolidate|nuke|load[- ]balance|cut-?over)\b|\bdead[- ]?code\b|\b(?:dedups?|duplicate code|code duplication|duplication)\b`
 	scopeWordPattern      = `\b(?:across|entire|whole|everything|significantly|completely|thoroughly)\b|\b(?:all|every) (?:the |our |of the )?(?:services|packages|modules|files|callers|call sites|endpoints|handlers|components|clients|dependencies|tests)\b`
 	largerTaskConjPattern = `\b(?:and|then)\s+(?:add|change|clean up|fix|implement|make|migrate|remove|test|update|verify|wire)\b`
 	modelTokenPattern     = `(?:\b(?:kimi|glm|z\.ai|claude|gpt|gemini|clef|deepseek|qwen|gemma|astra|antigravity|ollama(?:-cloud)?|opencode(?:-go)?|codex|sonnet|opus|haiku|grok|llama|mistral)[\w.-]*\b|\b[a-z]+-?[a-z]?\d+(?:\.\d+)*(?:-[\w.]+)*\b|[\w.-]+/[\w.-]+)`
@@ -29,7 +29,7 @@ func intentPattern(pattern string) func() *regexp.Regexp {
 }
 
 var (
-	directActionRe   = intentPattern(actionPrefix + `(?:\w+ly\s+)?(?:(?:i|we) (?:want|need) an? (?:\w+ )?(?:refactor|rewrite|redesign|overhaul|migration)\b|do (?:some )?research\b|(?:i|we) (?:want|need) (?:the|our) [\w./-]+(?: [\w./-]+){0,3} to (?:also )?\w+|do an? (?:\w+ )?cut-?over (?:for|of|to)\b|load[- ]balance\b|nuke\b|clean up\b|consolidate|deduplicate|improve|overhaul|remove|research|add|build|change|debug|design|evaluate|fix|implement|investigate|migrate|optimize|port|redesign|refactor|replace|resolve|rewrite|solve|support|trace|update|wire)\b`)
+	directActionRe   = intentPattern(actionPrefix + `(?:\w+ly\s+)?(?:(?:i|we) (?:want|need) an? (?:\w+ )?(?:refactor|rewrite|redesign|overhaul|migration)\b|do (?:some )?research\b|(?:i|we) (?:want|need) (?:the|our) [\w./-]+(?: [\w./-]+){0,3} to (?:also )?\w+|do an? (?:\w+ )?cut-?over (?:for|of|to)\b|load[- ]balance\b|nuke\b|(?:do )?(?:a |some )?clean-?\s?up\b|consolidate|deduplicate|delete|improve|overhaul|remove|research|add|build|change|debug|design|evaluate|fix|implement|investigate|migrate|optimize|port|redesign|refactor|replace|resolve|rewrite|solve|support|trace|update|wire)\b`)
 	largerTaskVerbRe = intentPattern(`(?i)` + largerTaskVerbPattern)
 	scopeWordRe      = intentPattern(`(?i)` + scopeWordPattern)
 	largerTaskConjRe = intentPattern(`(?i)` + largerTaskConjPattern)
