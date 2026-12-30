@@ -21,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	graph "github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph/leftovers"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
 
@@ -32,6 +33,7 @@ const (
 	CodeCalleesTool    = "code_callees"
 	CodeImpactTool     = "code_impact"
 	CodeDependencyTool = "code_dependency"
+	CodeLeftoversTool  = "code_leftovers"
 
 	GetSymbolsLabel     = "Outline file symbols"
 	CodeSymbolsLabel    = "Search code graph symbols"
@@ -40,6 +42,7 @@ const (
 	CodeCalleesLabel    = "Find code callees"
 	CodeImpactLabel     = "Estimate change impact"
 	CodeDependencyLabel = "Inspect a dependency"
+	CodeLeftoversLabel  = "Find unused and repeated code"
 
 	GetSymbolsSchema     = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`
 	CodeSymbolsSchema    = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":200},"limit":{"type":"integer","minimum":1,"maximum":100}}}`
@@ -48,6 +51,7 @@ const (
 	CodeCalleesSchema    = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"depth":{"type":"integer","minimum":1,"maximum":5},"to":{"type":"string","minLength":1,"maxLength":300}}}`
 	CodeImpactSchema     = `{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"symbols":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"diff":{"type":"boolean"}}}`
 	CodeDependencySchema = `{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string","minLength":1,"maxLength":300},"graph":{"type":"boolean"}}}`
+	CodeLeftoversSchema  = `{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string"},"diff":{"type":"boolean"}}}`
 
 	ErrCodeNoStage      = "The code graph tools need an active workflow run for their working directory."
 	ErrCodeQuery        = "A code graph search needs a nonempty query."
@@ -56,6 +60,7 @@ const (
 	ErrCodeDiff         = "Could not read the pending diff from the run working directory."
 	ErrCodeMissing      = "No declaration matches that symbol."
 	ErrCodeDependency   = "code_dependency needs the name of a package."
+	ErrLeftoversPath    = "code_leftovers only looks inside the workspace."
 	ErrGetSymbolsPath   = "get_symbols needs a nonempty file or directory path."
 	ErrGetSymbolsEscape = "get_symbols only reads paths inside the workspace."
 	ErrGetSymbolsFile   = "not an indexed source file"
@@ -65,6 +70,8 @@ const (
 	noCallPathFmt          = "The graph has no chain of calls from %s to %s. Calls through interfaces or reflection may be missing."
 	sourcePrefix           = "tools/codegraph/"
 	defaultHits            = 20
+	leftoversShown         = 60
+	noLeftovers            = "No unused or repeated code found."
 	maxDiffBytes           = 2 << 20
 	getSymbolsDefaultLimit = 200
 	getSymbolsMaxLimit     = 500
@@ -90,6 +97,7 @@ var definitions = []definition{
 	{name: CodeCalleesTool, label: CodeCalleesLabel, description: prompt.New(sourcePrefix+CodeCalleesTool, "List the transitive callees of a symbol from the static code graph, up to depth {{.MaxGraphDepth}}. Give to, another symbol, for a shortest chain of calls that reaches it at any depth instead. Every edge is labelled exact or heuristic."), schema: CodeCalleesSchema, run: CodeCallees},
 	{name: CodeImpactTool, label: CodeImpactLabel, description: prompt.New(sourcePrefix+CodeImpactTool, "Estimate the declarations, packages and tests affected by files, symbols or the pending diff (git diff HEAD). Uses reverse call edges and labels the graph precision."), schema: CodeImpactSchema, run: CodeImpact},
 	{name: CodeDependencyTool, label: CodeDependencyLabel, description: prompt.New(sourcePrefix+CodeDependencyTool, "Inspect a dependency of the project by its package name: the versions its manifests declare, the versions its lock files resolve and what requires them, and the source files that import it. Reads Go, npm, Cargo and Python projects, nested ones included, without running a package manager. Lock files it cannot read are named. With graph true, show direct imports and importers of the named package in the static graph."), schema: CodeDependencySchema, run: CodeDependency},
+	{name: CodeLeftoversTool, label: CodeLeftoversLabel, description: prompt.New(sourcePrefix+CodeLeftoversTool, "Find code a clean-up can remove: functions, methods and types nothing reaches from an entry point, those only tests use, and code repeated in several places. Give path to look below one file or directory. Set diff for only what the pending changes wrote, stopped using or copied. Names decide, so check each candidate for callers by reflection, templates, generated code or build tags before deleting it, and run it again after a removal: what only the removed code used shows up then. It does not list constants, variables or fields: the project's linter does."), schema: CodeLeftoversSchema, run: CodeLeftovers},
 }
 
 func (d definition) spec() adapter.ToolSpec {
@@ -405,6 +413,49 @@ func CodeDependency(ctx context.Context, cwd string, opts graph.Options, raw jso
 		return "", err
 	}
 	return report.String(), nil
+}
+
+func CodeLeftovers(ctx context.Context, cwd string, opts graph.Options, raw json.RawMessage) (string, error) {
+	var params struct {
+		Path string `json:"path"`
+		Diff bool   `json:"diff"`
+	}
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return "", err
+	}
+	path := strings.TrimSpace(params.Path)
+	if filepath.IsAbs(path) {
+		rel, err := filepath.Rel(cwd, path)
+		if err != nil || !filepath.IsLocal(rel) {
+			return "", errors.New(ErrLeftoversPath)
+		}
+		path = rel
+	}
+	g, err := graph.Build(ctx, cwd, opts)
+	if err != nil {
+		return "", err
+	}
+	report, err := leftovers.Find(ctx, g)
+	if err != nil {
+		return "", err
+	}
+	if params.Diff {
+		diff, err := PendingDiff(ctx, g.Root)
+		if err != nil {
+			return "", err
+		}
+		change := leftovers.ChangeOf(diff)
+		created, err := git.Open(g.Root, git.WithEnv(opts.Env)).Untracked(ctx)
+		if err != nil {
+			return "", errors.New(ErrCodeDiff)
+		}
+		change.Create(created...)
+		report = report.After(change)
+	}
+	if report = report.Under(path); report.Empty() {
+		return withSummary(noLeftovers, g), nil
+	}
+	return withSummary(report.Format(leftoversShown), g), nil
 }
 
 func PendingDiff(ctx context.Context, cwd string) (string, error) {

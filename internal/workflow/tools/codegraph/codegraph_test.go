@@ -63,6 +63,7 @@ func TestToolsOfferEveryCodeGraphToolInParallel(t *testing.T) {
 		codegraph.CodeCalleesTool,
 		codegraph.CodeImpactTool,
 		codegraph.CodeDependencyTool,
+		codegraph.CodeLeftoversTool,
 	}
 	names := make([]string, 0, len(tools))
 	for _, tool := range tools {
@@ -86,6 +87,7 @@ func TestLoopToolsOfferEveryCodeGraphToolInParallel(t *testing.T) {
 		codegraph.CodeCalleesTool,
 		codegraph.CodeImpactTool,
 		codegraph.CodeDependencyTool,
+		codegraph.CodeLeftoversTool,
 	}
 	names := make([]string, 0, len(tools))
 	for _, tool := range tools {

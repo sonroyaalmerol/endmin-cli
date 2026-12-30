@@ -18,8 +18,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"golang.org/x/mod/modfile"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 type Options struct {
@@ -503,7 +504,7 @@ func walkPackages(ctx context.Context, root string) ([]goPackage, error) {
 		name := entry.Name()
 		hidden := strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
 		if entry.IsDir() {
-			if path != root && (hidden || name == "testdata" || skipWalkDir(name)) {
+			if path != root && (hidden || name == "testdata" || SkipDir(name)) {
 				return fs.SkipDir
 			}
 			return nil
@@ -591,7 +592,8 @@ func moduleImportPath(modules map[string]string, dir string) string {
 	}
 }
 
-func skipWalkDir(name string) bool {
+// SkipDir says whether the graph leaves out the folders of this name.
+func SkipDir(name string) bool {
 	switch name {
 	case ".git", ".endmin", "node_modules", "vendor", "dist", "build", "target":
 		return true
@@ -996,7 +998,7 @@ func indexGeneric(ctx context.Context, root string, prev map[string]genericFile)
 			return nil
 		}
 		if entry.IsDir() {
-			if path != root && (skipWalkDir(entry.Name()) || entry.Name() == "testdata") {
+			if path != root && (SkipDir(entry.Name()) || entry.Name() == "testdata") {
 				return fs.SkipDir
 			}
 			return nil

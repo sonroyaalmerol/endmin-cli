@@ -31,6 +31,7 @@ const (
 	ToolCodeCallees    = codegraphtools.CodeCalleesTool
 	ToolCodeImpact     = codegraphtools.CodeImpactTool
 	ToolCodeDependency = codegraphtools.CodeDependencyTool
+	ToolCodeLeftovers  = codegraphtools.CodeLeftoversTool
 
 	ToolCodeReferences      = codegraphtools.CodeReferencesTool
 	ToolCodeImplementations = codegraphtools.CodeImplementationsTool

@@ -124,7 +124,7 @@ func walkSignature(root string, counts func(name string) bool) string {
 			return nil
 		}
 		if entry.IsDir() {
-			if path != root && skipWalkDir(entry.Name()) {
+			if path != root && SkipDir(entry.Name()) {
 				return fs.SkipDir
 			}
 			return nil

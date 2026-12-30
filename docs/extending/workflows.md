@@ -98,7 +98,7 @@ A session can use only the tools its stage or workflow lists:
 - Files: `read_file`, `ls`, `glob_files`, `grep_search`, `edit_file`, `write`.
 - Commands: `run_program`, `background`, `run_script`, `project_check`, `git_inspect`, `wait_until`.
 - Web: `web_search`, `fetch_content`.
-- Code: `code_symbols`, `code_definition`, `code_callers`, `code_callees`, `code_impact`, `code_dependency`.
+- Code: `code_symbols`, `code_definition`, `code_callers`, `code_callees`, `code_impact`, `code_dependency`, `code_leftovers`.
 - MCP servers: `mcp:<server>:<tool>`. The user approves each call. See [MCP servers](mcp.md).
 
 Every session can also ask the user, keep a list of steps, read skills, use memory, look up earlier results and start other workflows. Commands and file changes go through the same approvals, sandbox and `/undo` as those of the built-in workflows.

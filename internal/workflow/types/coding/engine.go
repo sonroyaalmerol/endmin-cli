@@ -337,7 +337,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 	case memorytool.HandoffName, memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName:
 		text, err := e.memorySession().Call(ctx, tool, params)
 		return adapter.ToolResult{Text: text}, err
-	case ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolCodeDependency:
+	case ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolCodeDependency, ToolCodeLeftovers:
 		return e.codeTool(ctx, tool, params)
 	case ToolCodeReferences, ToolCodeImplementations, ToolCodeDiagnostics, ToolCodeRename:
 		return e.semanticTool(ctx, tool, params)
@@ -536,9 +536,9 @@ func ToolSets(desc adapter.Description) (all, active []string) {
 	return all, active
 }
 
-var exposedToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolWorkflowControl, ToolWorkflowHandoff, memorytool.HandoffName, ToolWorkflowCheck, ToolWorkflowEvidence, ToolWorkflowDelta, memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolCodeDependency, ToolCodeReferences, ToolCodeImplementations, ToolCodeDiagnostics, ToolCodeRename, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName}
+var exposedToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolWorkflowControl, ToolWorkflowHandoff, memorytool.HandoffName, ToolWorkflowCheck, ToolWorkflowEvidence, ToolWorkflowDelta, memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolCodeDependency, ToolCodeLeftovers, ToolCodeReferences, ToolCodeImplementations, ToolCodeDiagnostics, ToolCodeRename, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName}
 
-var ownToolNames = []string{browser.Name, design.Name, glossarytool.Name, memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", memorytool.HandoffName, "workflow_check", "workflow_evidence", ToolWorkflowDelta, "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolCodeDependency, ToolCodeReferences, ToolCodeImplementations, ToolCodeDiagnostics, ToolCodeRename, ToolDiscoverWorkerName}
+var ownToolNames = []string{browser.Name, design.Name, glossarytool.Name, memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", memorytool.HandoffName, "workflow_check", "workflow_evidence", ToolWorkflowDelta, "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolCodeDependency, ToolCodeLeftovers, ToolCodeReferences, ToolCodeImplementations, ToolCodeDiagnostics, ToolCodeRename, ToolDiscoverWorkerName}
 
 func ownTool(name string) (string, bool) {
 	if slices.Contains(exposedToolNames, name) {
