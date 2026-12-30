@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/jsonrpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	corespec "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/contract"
@@ -819,8 +820,8 @@ func TestDriverTimesOutHangingRPCAndCancels(t *testing.T) {
 func TestDriverFailsOnMalformedJSONResponse(t *testing.T) {
 	drv := newHelperDriver(t, map[string]string{helperMalformedEnv: methodExecute}, "", adapter.Deps{})
 	_, err := drv.Execute(t.Context(), helperToolName, "call-1", json.RawMessage(helperToolArgsJSON), nil)
-	if !errors.Is(err, errMalformedMessage) {
-		t.Fatalf("Execute error = %v; want errMalformedMessage", err)
+	if !errors.Is(err, jsonrpc.ErrMalformed) {
+		t.Fatalf("Execute error = %v; want jsonrpc.ErrMalformed", err)
 	}
 }
 
@@ -839,9 +840,9 @@ func TestDriverReportsChildCrashWithStderr(t *testing.T) {
 func TestDriverPropagatesRPCError(t *testing.T) {
 	drv := newHelperDriver(t, map[string]string{helperRPCErrorEnv: methodExecute}, "", adapter.Deps{})
 	_, err := drv.Execute(t.Context(), helperToolName, "call-1", json.RawMessage(helperToolArgsJSON), nil)
-	var rpcErr *rpcError
+	var rpcErr *jsonrpc.Error
 	if !errors.As(err, &rpcErr) {
-		t.Fatalf("Execute error = %v; want a *rpcError", err)
+		t.Fatalf("Execute error = %v; want a *jsonrpc.Error", err)
 	}
 	if rpcErr.Code != helperRPCErrorCode || rpcErr.Message != "child failure" {
 		t.Fatalf("rpc error = %+v; want code %d and child failure", rpcErr, helperRPCErrorCode)
@@ -999,7 +1000,7 @@ func TestDriverCancelsRequestQueuedAfterTimeout(t *testing.T) {
 		_, err := os.Stat(cancelPath)
 		return err == nil
 	}, "cancel notification after the child resumes reading")
-	want := strings.Join([]string{methodDescribe, methodExecute, methodCancelRequest}, "\n") + "\n"
+	want := strings.Join([]string{methodDescribe, methodExecute, jsonrpc.CancelMethod}, "\n") + "\n"
 	if got := readTrace(t, trace); got != want {
 		t.Fatalf("trace = %q; want %q", got, want)
 	}
@@ -1027,16 +1028,14 @@ func TestDriverReceivesReplyBeforeChildExit(t *testing.T) {
 func TestRPCConnDemuxesOutOfOrderReplies(t *testing.T) {
 	clientReader, serverWriter := io.Pipe()
 	serverReader, clientWriter := io.Pipe()
-	conn := newRPCConn(clientReader, clientWriter)
+	conn := newRPCConn(clientReader, clientWriter, func() error { return errConnClosed })
 	var wg sync.WaitGroup
 	t.Cleanup(func() {
-		conn.failAll(errConnClosed)
+		conn.Fail(errConnClosed)
 		_ = serverReader.Close()
 		_ = serverWriter.Close()
 		wg.Wait()
 	})
-	wg.Go(conn.readLoop)
-	wg.Go(conn.writeLoop)
 	serverErr := make(chan error, 1)
 	wg.Go(func() { serverErr <- serveOutOfOrderReplies(serverReader, serverWriter) })
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -1049,7 +1048,7 @@ func TestRPCConnDemuxesOutOfOrderReplies(t *testing.T) {
 	results := make(chan callResult, 2)
 	for _, method := range []string{"first", "second"} {
 		go func(method string) {
-			raw, err := conn.call(ctx, method, nil)
+			raw, err := conn.Call(ctx, method, nil)
 			reply := ""
 			if err == nil {
 				var payload struct {
@@ -1081,12 +1080,12 @@ func TestRPCConnDemuxesOutOfOrderReplies(t *testing.T) {
 
 func serveOutOfOrderReplies(reader io.Reader, writer io.Writer) error {
 	scanner := bufio.NewScanner(reader)
-	requests := make([]rpcMessage, 0, 2)
+	requests := make([]helperMessage, 0, 2)
 	for len(requests) < 2 {
 		if !scanner.Scan() {
 			return fmt.Errorf("read request %d: %v", len(requests), scanner.Err())
 		}
-		var msg rpcMessage
+		var msg helperMessage
 		if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil {
 			return err
 		}
@@ -1099,7 +1098,7 @@ func serveOutOfOrderReplies(reader io.Reader, writer io.Writer) error {
 		if err != nil {
 			return err
 		}
-		payload, err := json.Marshal(rpcMessage{JSONRPC: "2.0", ID: requests[i].ID, Result: result})
+		payload, err := json.Marshal(helperMessage{JSONRPC: "2.0", ID: requests[i].ID, Result: result})
 		if err != nil {
 			return err
 		}
@@ -1197,7 +1196,7 @@ func runHelperDriver() {
 		if trace := os.Getenv(helperTraceEnv); trace != "" {
 			appendHelperTrace(trace, req.Method)
 		}
-		if req.Method == methodCancelRequest {
+		if req.Method == jsonrpc.CancelMethod {
 			if path := os.Getenv(helperCancelPathEnv); path != "" {
 				_ = os.WriteFile(path, []byte("cancelled"), 0o600)
 			}
@@ -1220,15 +1219,15 @@ func runHelperDriver() {
 			continue
 		}
 		if rpcErrorMethod != "" && req.Method == rpcErrorMethod {
-			writeHelperReply(req.ID, nil, &rpcError{Code: helperRPCErrorCode, Message: "child failure"})
+			writeHelperReply(req.ID, nil, &jsonrpc.Error{Code: helperRPCErrorCode, Message: "child failure"})
 			continue
 		}
 		if noDescribe && req.Method == methodDescribe {
-			writeHelperReply(req.ID, nil, &rpcError{Code: codeMethodNotFound, Message: "method not found"})
+			writeHelperReply(req.ID, nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "method not found"})
 			continue
 		}
 		if noHooks && helperOptionalMethod(req.Method) {
-			writeHelperReply(req.ID, nil, &rpcError{Code: codeMethodNotFound, Message: "method not found"})
+			writeHelperReply(req.ID, nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "method not found"})
 			continue
 		}
 		handleHelperMethod(req)
@@ -1269,11 +1268,18 @@ type helperRequest struct {
 	Params json.RawMessage `json:"params"`
 }
 
+type helperMessage struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+}
+
 type helperWire struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`
 	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *rpcError       `json:"error,omitempty"`
+	Error   *jsonrpc.Error  `json:"error,omitempty"`
 }
 
 type helperToolResult struct {
@@ -1319,7 +1325,7 @@ func appendHelperTrace(path, method string) {
 	_ = file.Close()
 }
 
-func writeHelperReply(id json.RawMessage, result json.RawMessage, rpcErr *rpcError) {
+func writeHelperReply(id json.RawMessage, result json.RawMessage, rpcErr *jsonrpc.Error) {
 	payload, err := json.Marshal(helperWire{JSONRPC: "2.0", ID: id, Result: result, Error: rpcErr})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -1348,7 +1354,7 @@ func handleHelperMethod(req helperRequest) {
 	case methodStart:
 		var params briefPayload
 		if err := json.Unmarshal(req.Params, &params); err != nil {
-			writeHelperReply(req.ID, nil, &rpcError{Code: helperInvalidParams, Message: err.Error()})
+			writeHelperReply(req.ID, nil, &jsonrpc.Error{Code: helperInvalidParams, Message: err.Error()})
 			return
 		}
 		result := startResult{Finished: &finishedPayload{
@@ -1369,7 +1375,7 @@ func handleHelperMethod(req helperRequest) {
 	case methodSuspend:
 		var params callPayload
 		if err := json.Unmarshal(req.Params, &params); err != nil {
-			writeHelperReply(req.ID, nil, &rpcError{Code: helperInvalidParams, Message: err.Error()})
+			writeHelperReply(req.ID, nil, &jsonrpc.Error{Code: helperInvalidParams, Message: err.Error()})
 			return
 		}
 		result := suspendResult{Checkpoint: fmt.Sprintf("cp:%s:%s:%s", params.Workflow, params.Why, params.Brief.Task)}
@@ -1378,7 +1384,7 @@ func handleHelperMethod(req helperRequest) {
 	case methodResume:
 		var params returnPayload
 		if err := json.Unmarshal(req.Params, &params); err != nil {
-			writeHelperReply(req.ID, nil, &rpcError{Code: helperInvalidParams, Message: err.Error()})
+			writeHelperReply(req.ID, nil, &jsonrpc.Error{Code: helperInvalidParams, Message: err.Error()})
 			return
 		}
 		result := startResult{Finished: &finishedPayload{
@@ -1395,7 +1401,7 @@ func handleHelperMethod(req helperRequest) {
 	case methodExecute:
 		var params executeParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
-			writeHelperReply(req.ID, nil, &rpcError{Code: helperInvalidParams, Message: err.Error()})
+			writeHelperReply(req.ID, nil, &jsonrpc.Error{Code: helperInvalidParams, Message: err.Error()})
 			return
 		}
 		text := fmt.Sprintf("echo:%s:%s:%s", params.Tool, params.CallID, string(params.Params))
@@ -1423,7 +1429,7 @@ func handleHelperMethod(req helperRequest) {
 	case methodOnToolCall:
 		var params onToolCallParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
-			writeHelperReply(req.ID, nil, &rpcError{Code: helperInvalidParams, Message: err.Error()})
+			writeHelperReply(req.ID, nil, &jsonrpc.Error{Code: helperInvalidParams, Message: err.Error()})
 			return
 		}
 		var result helperToolCallResult
@@ -1437,7 +1443,7 @@ func handleHelperMethod(req helperRequest) {
 	case methodOnInput:
 		var params onInputParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
-			writeHelperReply(req.ID, nil, &rpcError{Code: helperInvalidParams, Message: err.Error()})
+			writeHelperReply(req.ID, nil, &jsonrpc.Error{Code: helperInvalidParams, Message: err.Error()})
 			return
 		}
 		result := adapter.InputResult{Action: adapter.InputContinue}
@@ -1451,7 +1457,7 @@ func handleHelperMethod(req helperRequest) {
 	case methodClose:
 		writeHelperReply(req.ID, helperEmptyResult, nil)
 	default:
-		writeHelperReply(req.ID, nil, &rpcError{Code: codeMethodNotFound, Message: "method not found"})
+		writeHelperReply(req.ID, nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "method not found"})
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/jsonrpc"
 	otelmetrics "github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics/otel"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
@@ -395,11 +396,11 @@ func isMethodNotFound(err error) bool {
 	if err == nil {
 		return false
 	}
-	var rpcErr *rpcError
+	var rpcErr *jsonrpc.Error
 	if !errors.As(err, &rpcErr) {
 		return false
 	}
-	return rpcErr.Code == codeMethodNotFound
+	return rpcErr.Code == jsonrpc.CodeMethodNotFound
 }
 
 func briefPayloadOf(brief adapter.Brief) briefPayload {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/jsonrpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 )
 
@@ -31,15 +32,13 @@ type childProcess struct {
 	stdin  *os.File
 	stderr *stderrBuffer
 	tree   *process.ProcTree
-	rpc    *rpcConn
+	rpc    *jsonrpc.Conn
 
-	done      chan struct{}
-	readDone  chan struct{}
-	loopsDone chan struct{}
-	exited    chan struct{}
-	wg        sync.WaitGroup
-	waitErr   error
-	treeErr   error
+	done    chan struct{}
+	exited  chan struct{}
+	wg      sync.WaitGroup
+	waitErr error
+	treeErr error
 
 	closeStdoutOnce sync.Once
 	stdoutErr       error
@@ -76,28 +75,15 @@ func startProcess(m *Manifest, dir string, baseEnv []string) (*childProcess, err
 		return nil, errors.Join(attachErr, stdoutR.Close(), stdinW.Close(), base.IgnoreClosed(cmd.Process.Kill()), base.IgnoreClosed(cmd.Wait()))
 	}
 	p := &childProcess{
-		name:      m.Name,
-		stdout:    stdoutR,
-		stdin:     stdinW,
-		stderr:    stderr,
-		tree:      tree,
-		done:      make(chan struct{}),
-		readDone:  make(chan struct{}),
-		loopsDone: make(chan struct{}),
-		exited:    make(chan struct{}),
+		name:   m.Name,
+		stdout: stdoutR,
+		stdin:  stdinW,
+		stderr: stderr,
+		tree:   tree,
+		done:   make(chan struct{}),
+		exited: make(chan struct{}),
 	}
-	p.rpc = newRPCConn(stdoutR, stdinW)
-	p.rpc.onEOF = p.exitOrDefault
-	p.wg.Go(func() {
-		var loops sync.WaitGroup
-		loops.Go(func() {
-			defer close(p.readDone)
-			p.rpc.readLoop()
-		})
-		loops.Go(p.rpc.writeLoop)
-		loops.Wait()
-		close(p.loopsDone)
-	})
+	p.rpc = newRPCConn(stdoutR, stdinW, p.exitOrDefault)
 	p.wg.Go(func() {
 		p.waitErr = cmd.Wait()
 		if tree != nil {
@@ -110,7 +96,7 @@ func startProcess(m *Manifest, dir string, baseEnv []string) (*childProcess, err
 		}
 		close(p.exited)
 		p.drainReader()
-		p.rpc.failAll(p.exitError())
+		p.rpc.Fail(p.exitError())
 		close(p.done)
 	})
 	return p, nil
@@ -120,7 +106,7 @@ func (p *childProcess) drainReader() {
 	timer := time.NewTimer(stdoutDrainGrace)
 	defer timer.Stop()
 	select {
-	case <-p.readDone:
+	case <-p.rpc.Done():
 	case <-timer.C:
 	}
 }
@@ -185,7 +171,11 @@ func (p *childProcess) call(ctx context.Context, timeout time.Duration, method s
 		callCtx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	result, err := p.rpc.call(callCtx, method, params)
+	var sent any
+	if params != nil {
+		sent = params
+	}
+	result, err := p.rpc.Call(callCtx, method, sent)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			err = fmt.Errorf("timeout: %w", err)
@@ -196,14 +186,7 @@ func (p *childProcess) call(ctx context.Context, timeout time.Duration, method s
 }
 
 func (p *childProcess) callTimeout(timeout time.Duration, method string, params json.RawMessage) (json.RawMessage, error) {
-	result, err := p.rpc.callTimeout(timeout, method, params)
-	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			err = fmt.Errorf("timeout: %w", err)
-		}
-		return nil, p.wrapError(method, err)
-	}
-	return result, nil
+	return p.call(context.Background(), timeout, method, params)
 }
 
 func (p *childProcess) wrapError(method string, err error) error {
@@ -229,18 +212,18 @@ func (p *childProcess) waitExit(timeout time.Duration) bool {
 	remaining := time.Until(deadline)
 	if remaining <= 0 {
 		select {
-		case <-p.loopsDone:
+		case <-p.rpc.Done():
 			return true
 		default:
 			return false
 		}
 	}
-	loops := time.NewTimer(remaining)
-	defer loops.Stop()
+	reading := time.NewTimer(remaining)
+	defer reading.Stop()
 	select {
-	case <-p.loopsDone:
+	case <-p.rpc.Done():
 		return true
-	case <-loops.C:
+	case <-reading.C:
 		return false
 	}
 }
@@ -275,7 +258,7 @@ func (p *childProcess) close() error {
 		errs = append(errs, stdinErr)
 	}
 	if closeErr != nil {
-		var rpcErr *rpcError
+		var rpcErr *jsonrpc.Error
 		if errors.As(closeErr, &rpcErr) || errors.Is(closeErr, context.DeadlineExceeded) {
 			errs = append(errs, closeErr)
 		}
