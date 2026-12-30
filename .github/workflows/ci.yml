@@ -31,6 +31,12 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      # C: is slow on the Windows runners.
+      - if: runner.os == 'Windows'
+        run: |
+          mkdir -p /d/go/build /d/go/mod /d/tmp
+          printf '%s\n' 'GOCACHE=D:\go\build' 'GOMODCACHE=D:\go\mod' 'TMP=D:\tmp' 'TEMP=D:\tmp' >> "$GITHUB_ENV"
+
       # setup-go saves its cache once per go.sum, so everything changed since
       # would be compiled again on every push.
       - id: go
